@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import QRCode from "qrcode";
 import { business } from "./catalog.mjs";
 import { tl } from "./legal.mjs";
-import { documentPdf } from "./mail-pdf.mjs";
+import { documentPdf, ticketPdf } from "./mail-pdf.mjs";
 
 export const LOGO_CID = "logo@rotakarsturizm.com";
 export const QR_CID = "qr@rotakarsturizm.com";
@@ -142,10 +142,31 @@ const button = (safeUrl) =>
   `<p style="margin:8px 0 18px"><a href="${escape(safeUrl)}" style="display:inline-block;background:#c2342b;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:4px">${actionLabel(safeUrl)}</a></p>
 <p style="margin:0 0 14px;font-size:12px;color:#47536e;word-break:break-all">${escape(safeUrl)}</p>`;
 
+// PDF biletin satırları (e-postadaki bilet kartıyla aynı bilgiler).
+const ticketRows = (t) => [
+  ["Yolcu", t.name],
+  [t.kind === "transfer" ? "Alınış" : "Buluşma", t.pickup],
+  ["Transfer", t.transfer],
+  ["Alınış yeri", t.pickupAddress],
+  ["Çocuk", t.children],
+  t.kind === "transfer" ? null : [(t.seats || []).length > 1 ? "Koltuklar" : "Koltuk", (t.seats || []).join(", ")],
+  ["Rezervasyon", t.reference],
+  ["Ödenen", t.paid > 0 ? tl(t.paid) : ""],
+  ["Kalan bakiye", t.balance > 0 ? tl(t.balance) : ""],
+].filter(Boolean);
+// Bilet PDF'i ve QR görseli: e-postaya eklenir, bilet sayfasından da indirilir.
+export const ticketQrPng = (url) => qrPng(url);
+export const ticketPdfFile = async (t, qr) =>
+  ticketPdf({ tour: t.tour, when: longDate(t.date, t.time), rows: ticketRows(t), qr, status: t.status, reference: t.reference });
+
 async function renderTicketMail({ recipient, subject, url, ticket: t, documents }) {
   const safeUrl = url && /^https?:\/\//.test(url) ? url : null;
-  const qr = t.status === "confirmed" && safeUrl;
-  const [qrContent, pdfs] = await Promise.all([qr ? qrPng(safeUrl) : null, Promise.all(documents.map((d) => documentPdf(d)))]);
+  // QR her zaman bileti açar; düğme başka bir yere (ör. ödeme bağlantısı) gidebilir.
+  const qrUrl = t.ticketUrl && /^https?:\/\//.test(t.ticketUrl) ? t.ticketUrl : safeUrl;
+  const qr = t.status === "confirmed" && qrUrl;
+  const [qrContent, pdfs] = await Promise.all([qr ? qrPng(qrUrl) : null, Promise.all(documents.map((d) => documentPdf(d)))]);
+  const ticketFile = qrContent ? await ticketPdfFile(t, qrContent) : null;
+  const ticketName = `Bilet-${t.reference}.pdf`;
   const names = documents.map((d) => d.title);
   const amountText =
     t.status === "confirmed"
@@ -167,8 +188,9 @@ async function renderTicketMail({ recipient, subject, url, ticket: t, documents 
     t.children ? `Çocuk: ${t.children}` : "",
     t.note ? `Notunuz: ${t.note}` : "",
     amountText,
+    t.extra || "",
     url || "",
-    names.length ? `Ekler: ${names.join(", ")} (PDF)` : "",
+    ticketFile ? `Ekler: ${[ticketName, ...names].join(", ")}` : names.length ? `Ekler: ${names.join(", ")} (PDF)` : "",
     // İki dilli transfer e-postası: Türkçenin altında İngilizce özet.
     t.english?.length ? "\n— English —\n" + t.english.join("\n") : "",
   ]
@@ -177,7 +199,9 @@ async function renderTicketMail({ recipient, subject, url, ticket: t, documents 
   const content = `<p style="margin:0 0 6px;font-size:20px;font-weight:700;color:#1a2846;line-height:1.3">${escape(t.headline)}</p>
 <p style="margin:0 0 14px;font-size:15px;color:#1a2846">Merhaba ${escape(t.name)},</p>
 ${ticketCard(t, { qr })}
+${t.extra ? paragraphs(t.extra) : ""}
 ${safeUrl ? button(safeUrl) : ""}
+${ticketFile ? `<p style="margin:0 0 14px;font-size:13px;color:#47536e">Biletiniz ekte PDF olarak da var (${escape(ticketName)}); internetsiz de açılır, yazdırabilir ya da ekran görüntüsü alabilirsiniz.</p>` : ""}
 ${names.length ? `<p style="margin:0 0 14px;font-size:13px;color:#47536e">Ekler: ${names.map((n) => escape(n) + " (PDF)").join(" · ")}</p>` : ""}
 ${
   t.english?.length
@@ -192,6 +216,7 @@ ${
     attachments: [
       logoAttachment(),
       ...(qrContent ? [{ filename: "bilet-qr.png", content: qrContent, contentType: "image/png", cid: QR_CID }] : []),
+      ...(ticketFile ? [{ filename: ticketName, content: ticketFile, contentType: "application/pdf" }] : []),
       ...documents.map((d, i) => ({ filename: d.filename, content: pdfs[i], contentType: "application/pdf" })),
     ],
   };

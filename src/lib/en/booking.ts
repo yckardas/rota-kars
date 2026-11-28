@@ -258,6 +258,11 @@ export const booking: Record<string, string> = {
   "Kodu okutan güncel onay durumunu görür. Binişte rehberimiz de bu kodu okutur.":
     "Scanning the code shows the current confirmation status. Your guide will also scan it at boarding.",
   "Belgeyi doğrula": "Verify document",
+  "Bilet QR kodu": "Ticket QR code",
+  "Girişte bu kodu gösterin": "Show this code when boarding",
+  "Bileti telefonunuza kaydedin; binişte internet olmasa da açılır.": "Save the ticket to your phone; it opens even without internet when boarding.",
+  "PDF olarak indir": "Download as PDF",
+  "QR kodu görsel olarak kaydet": "Save QR code as image",
   "Yazdır / PDF kaydet": "Print / save as PDF",
   "Tur tarihi {date}, {time}": "Tour date {date}, {time}",
   "Tur tarihi": "Tour date",

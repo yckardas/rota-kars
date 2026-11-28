@@ -172,6 +172,10 @@ export async function createWorkflow(
             paid: r.net_paid || 0,
             balance: r.balance_due ?? r.total,
             status: r.status === "confirmed" ? "confirmed" : "pending",
+            // QR kod her zaman bileti açar (düğme ödeme bağlantısı olsa da).
+            ticketUrl: ticketUrl(r),
+            // Kalan ödeme gibi ek bilgi bilet kartının altına yazılır.
+            extra: extra || null,
             // Transfer: koltuk yok, "Buluşma" yerine "Alınış"; altında İngilizce özet.
             ...(r.kind === "transfer"
               ? { kind: "transfer", english: transferEnglish(r, TRANSFER_EN[event] || "").filter(Boolean) }
@@ -1113,6 +1117,8 @@ export async function createWorkflow(
               "departure_reminder",
               "Transferiniz yaklaşıyor. Alınış bilgilerinizi kontrol edin.",
               `departure_reminder:${r.reference}:${l.type}:${l.date}`,
+              // Bilet kartı, QR ve PDF bilet: binişte e-postadan gösterilir.
+              { ticket: true },
             );
         }
       }
@@ -1147,7 +1153,8 @@ export async function createWorkflow(
           "departure_reminder",
           "Yolculuğunuz yaklaşıyor. Buluşma bilgilerinizi kontrol edin.",
           `departure_reminder:${r.reference}:${r.departure_id}`,
-          { extra, actionUrl: payUrl },
+          // Bilet kartı, QR ve PDF bilet: binişte e-postadan gösterilir.
+          { extra, actionUrl: payUrl, ticket: true },
         );
       }
     },
