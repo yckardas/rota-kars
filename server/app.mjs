@@ -341,6 +341,14 @@ export function createApp(
       bankFetch,
     }),
     paymentStatus = payments.config;
+  // Turdan önceki hatırlatma e-postası: kalan bakiye varsa güvenli ödeme bağlantısı.
+  // Yalnız tam adresli (PUBLIC_BASE_URL) bağlantı e-postaya girer.
+  store.workflow.useBalanceLink?.(async (r) => {
+    if (!payments.provider || !payments.dueAmount(r)) return null;
+    const link = await payments.paymentLink(r),
+      url = link.startsWith("/") ? String(env.PUBLIC_BASE_URL || "").replace(/\/$/, "") + link : link;
+    return /^https?:\/\//.test(url) ? url : null;
+  });
   // Giriş denemesi sınırları: IP başına limite ek olarak hesap (e-posta) başına ve
   // IP'den bağımsız toplam sınır; sahte X-Forwarded-For ile dağıtık deneme işe yaramaz.
   const failures = new Map();

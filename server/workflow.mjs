@@ -126,12 +126,16 @@ export async function createWorkflow(
   // ticket: true → mail kısa bilet kartı olarak gider (onay/ön rezervasyon);
   // documents: [{ title, filename, text }] PDF eki olur, gövdeye yazılmaz.
   // extra: konu satırına girmeyen ayrıntı; gövdede başlığın altına yazılır.
+  const ticketUrl = (r) => (env.PUBLIC_BASE_URL || "") + "/bilet/" + r.ticket_token;
+  // Kalan bakiye için kartla ödeme bağlantısı üreten işlev (online ödeme açıksa
+  // uygulama kurulurken bağlanır; ödenecek tutar yoksa null döner).
+  let balanceLink = null;
   const notify = async (
     r,
     event,
     text,
     dedupeKey = event + ":" + r.reference,
-    { ticket = false, documents = null, extra = "" } = {},
+    { ticket = false, documents = null, extra = "", actionUrl = null } = {},
   ) =>
     r.email &&
     notifications.enqueue({
@@ -147,7 +151,7 @@ export async function createWorkflow(
               .map((line) => "\n" + line)
               .join("")) +
         (documents?.length ? `\nEkler: ${documents.map((d) => d.title).join(", ")} (PDF).` : ""),
-      actionUrl: (env.PUBLIC_BASE_URL || "") + "/bilet/" + r.ticket_token,
+      actionUrl: actionUrl || ticketUrl(r),
       kind: event,
       dedupeKey,
       ticket: ticket
@@ -290,6 +294,10 @@ export async function createWorkflow(
     };
   };
   const api = {
+    // Hatırlatma e-postasına eklenecek ödeme bağlantısının üreticisi (server/app.mjs).
+    useBalanceLink(fn) {
+      balanceLink = fn;
+    },
     async get(reference, { fresh = true } = {}) {
       if (fresh) await cleanup();
       return parse(
@@ -1120,14 +1128,27 @@ export async function createWorkflow(
       for (const { reference } of upcoming) {
         const r = await api.get(reference, { fresh: false });
         const start = Date.parse(r.date + "T" + r.start_time + ":00+03:00");
-        if (start > now && start <= now + hours * 3600000)
-          // Sefer değişirse (taşıma) yeni sefer için yeniden hatırlatılır.
-          await notify(
-            r,
-            "departure_reminder",
-            "Yolculuğunuz yaklaşıyor. Buluşma bilgilerinizi kontrol edin.",
-            `departure_reminder:${r.reference}:${r.departure_id}`,
-          );
+        if (!(start > now && start <= now + hours * 3600000)) continue;
+        // Kalan bakiye varsa tutar yazılır; online ödeme açıksa e-postanın düğmesi
+        // güvenli ödeme bağlantısı olur, bilet bağlantısı gövdede kalır.
+        const balance = Math.max(0, Number(r.balance_due) || 0),
+          payUrl = balance > 0 && r.email && balanceLink ? await balanceLink(r).catch(() => null) : null,
+          extra =
+            balance > 0
+              ? `Kalan ödemeniz ${tl(balance)} TL. ` +
+                (payUrl
+                  ? "Hareketten önce aşağıdaki güvenli ödeme bağlantısından kartla (3D Secure) ödeyebilirsiniz. Acentemiz telefonla, e-postayla veya mesajla kart bilgisi istemez."
+                  : "Lütfen tur günü hareketten önce ödeyin.") +
+                (payUrl ? `\nBiletiniz: ${ticketUrl(r)}` : "")
+              : "";
+        // Sefer değişirse (taşıma) yeni sefer için yeniden hatırlatılır.
+        await notify(
+          r,
+          "departure_reminder",
+          "Yolculuğunuz yaklaşıyor. Buluşma bilgilerinizi kontrol edin.",
+          `departure_reminder:${r.reference}:${r.departure_id}`,
+          { extra, actionUrl: payUrl },
+        );
       }
     },
     async report(date) {

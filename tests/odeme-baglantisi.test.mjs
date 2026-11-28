@@ -192,3 +192,61 @@ test("ödeme bağlantısı iptal edilen rezervasyonda ödeme açmaz", async (t) 
   assert.equal(after.status, 409);
   assert.equal(after.json.redirectUrl, undefined);
 });
+
+test("turdan 1 gün önceki hatırlatma kalan bakiyeyi ve güvenli ödeme bağlantısını içerir", async (t) => {
+  const { store, call, r, pay, advance } = await fixture(t);
+  await pay();
+  const paid = await store.workflow.get(r.reference);
+  assert.equal(paid.status, "confirmed");
+  assert.ok(paid.balance_due > 0);
+  // Tur 24 Ekim 09:00; hatırlatma penceresi (24 saat) 23 Ekim 09:00'da açılır.
+  advance(6 * 86400000 + 3600000);
+  await store.workflow.reminders();
+  const reminder = (await store.notifications.list()).items.find((n) => n.kind === "departure_reminder");
+  assert.ok(reminder, "hatırlatma gitmeli");
+  assert.match(reminder.action_url, /^https:\/\/rotakarsturizm\.com\/odeme\/bakiye\/[a-f0-9]{48}$/);
+  const amount = (paid.balance_due / 100).toLocaleString("tr-TR", { minimumFractionDigits: 2 });
+  assert.match(reminder.body, new RegExp("Kalan ödemeniz " + amount.replace(".", "\\.") + " TL"));
+  // Bilet bağlantısı gövdede kalır.
+  assert.match(reminder.body, new RegExp("/bilet/" + paid.ticket_token));
+  // E-postadaki bağlantı ödemeyi açar ve kalanı tahsil eder.
+  const start = await call("/payments/start-ticket", { token: reminder.action_url.split("/").pop() });
+  assert.equal(start.status, 200, JSON.stringify(start.json));
+  assert.equal(start.json.amount, paid.balance_due);
+  const id = start.json.redirectUrl.split("/").pop();
+  assert.equal((await call(`/payments/test/${id}/result`, { result: "paid" })).json.status, "paid");
+  assert.equal((await store.workflow.get(r.reference)).balance_due, 0);
+});
+
+test("bakiyesi olmayan kayıtta hatırlatma bilete gider, ödeme bağlantısı içermez", async (t) => {
+  const { store, call, r, pay, advance } = await fixture(t);
+  await pay();
+  const link = await call(`/admin/reservations/${r.reference}/payment-link`, {}, { admin: true });
+  const start = await call("/payments/start-ticket", { token: link.json.url.split("/").pop() });
+  await call(`/payments/test/${start.json.redirectUrl.split("/").pop()}/result`, { result: "paid" });
+  assert.equal((await store.workflow.get(r.reference)).balance_due, 0);
+  advance(6 * 86400000 + 3600000);
+  await store.workflow.reminders();
+  const reminder = (await store.notifications.list()).items.find((n) => n.kind === "departure_reminder");
+  assert.match(reminder.action_url, /\/bilet\//);
+  assert.doesNotMatch(reminder.body, /Kalan ödemeniz/);
+});
+
+test("ödeme bağlantısı tur tarihi geçtikten sonra da kalan ödemeyi açar", async (t) => {
+  const { store, call, r, pay, advance, startPayment } = await fixture(t);
+  await pay();
+  const before = await store.workflow.get(r.reference);
+  // Tur 24 Ekim'deydi; 25 Ekim'de hâlâ bakiye var.
+  advance(8 * 86400000);
+  await call("/admin/login", { password: "ilk-kurulum-parolasi" });
+  const link = await call(`/admin/reservations/${r.reference}/payment-link`, {}, { admin: true });
+  assert.equal(link.status, 200, JSON.stringify(link.json));
+  assert.equal(link.json.amount, before.balance_due);
+  const start = await call("/payments/start-ticket", { token: link.json.url.split("/").pop() });
+  assert.equal(start.status, 200, JSON.stringify(start.json));
+  // Rezervasyonum'dan (referans + e-posta) da ödenebilir.
+  assert.equal((await startPayment()).status, 200);
+  const id = start.json.redirectUrl.split("/").pop();
+  assert.equal((await call(`/payments/test/${id}/result`, { result: "paid" })).json.status, "paid");
+  assert.equal((await store.workflow.get(r.reference)).balance_due, 0);
+});
