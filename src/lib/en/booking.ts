@@ -213,8 +213,6 @@ export const booking: Record<string, string> = {
   "Ödeme bağlantısı geçersiz.": "This payment link is not valid.",
   "Bu rezervasyonun ödemesi zaten alınmış.": "This booking has already been paid.",
   "Bu rezervasyon için online ödeme alınamaz.": "Online payment is not available for this booking.",
-  "Tur tarihi geçti; kalan ödeme için acenteyle iletişime geçin.":
-    "The tour date has passed; please contact the agency about the balance.",
   "Ödeme alınınca rezervasyonunuz anında onaylanır ve QR kodlu biletiniz geçerli olur.":
     "Once paid, your booking is confirmed instantly and your QR ticket becomes valid.",
   "Kartla öde": "Pay by card",

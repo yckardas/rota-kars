@@ -441,8 +441,7 @@ export function createPayments(
       );
     if (!payable(r))
       throw new AppError(409, "Bu rezervasyon için online ödeme alınamaz.");
-    if (r.status === "confirmed" && r.date < localDate(clock()))
-      throw new AppError(409, "Tur tarihi geçti; kalan ödeme için acenteyle iletişime geçin.");
+    // Tur tarihi geçmiş olsa da onaylı kaydın kalan bakiyesi ödenebilir.
     const amount = due(r);
     if (!amount)
       throw new AppError(409, "Bu rezervasyonun ödemesi zaten alınmış.");
@@ -503,11 +502,11 @@ export function createPayments(
     },
     // Şu an online ödenebilecek tutar (0: ödenecek tutar yok veya ödeme alınamaz).
     dueAmount(r) {
-      return payable(r) && !(r.status === "confirmed" && r.date < localDate(clock())) ? due(r) : 0;
+      return payable(r) ? due(r) : 0;
     },
     // Ödeme bağlantısının adresi (panelde kopyalanır, WhatsApp / e-postayla gider).
-    // Belirteç ilk istekte üretilir ve sabit kalır; ödeme bitince, iptalde ya da tur
-    // tarihi geçince bağlantı ödeme açmaz (openSession).
+    // Belirteç ilk istekte üretilir ve sabit kalır; ödeme bitince ya da iptalde bağlantı
+    // ödeme açmaz (openSession). Tur tarihi geçse de kalan bakiye için açık kalır.
     async paymentLink(r) {
       const row = await db.one("reservations", { reference: r.reference });
       if (!row) throw new AppError(404, "Rezervasyon bulunamadı.");
