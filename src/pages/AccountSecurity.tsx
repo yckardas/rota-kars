@@ -241,6 +241,27 @@ export function TicketVerification() {
                 <dd>{data.pickup}</dd>
               </div>
             </dl>
+            {/* Müşteri binişte bu kodu gösterir; PDF ya da görsel olarak telefona kaydedebilir. */}
+            {data.valid && !detail && (
+              <div className="ticket-qr">
+                <img
+                  src={`/api/tickets/${token}/qr.png`}
+                  alt={t("Bilet QR kodu")}
+                  width="164"
+                  height="164"
+                />
+                <div>
+                  <strong>{t("Girişte bu kodu gösterin")}</strong>
+                  <p>{t("Bileti telefonunuza kaydedin; binişte internet olmasa da açılır.")}</p>
+                  <a className="text-link" href={`/api/tickets/${token}/pdf`} download>
+                    {t("PDF olarak indir")}
+                  </a>
+                  <a className="text-link" href={`/api/tickets/${token}/qr.png`} download>
+                    {t("QR kodu görsel olarak kaydet")}
+                  </a>
+                </div>
+              </div>
+            )}
             {detail && (
               <div className="ticket-staff ticket-boarding">
                 {/* Rehber/yönetici: koltuklar biletten okunur; kaydet, yolcuları o koltuklara bindirir. */}

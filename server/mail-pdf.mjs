@@ -86,3 +86,46 @@ export function documentPdf({ title, text }) {
     doc.end();
   });
 }
+
+// Tek sayfalık PDF bilet: logo, tur adı, tarih, bilgi satırları ve QR kod. Binişte
+// telefondan (internetsiz de) gösterilir ya da yazdırılır. rows: [[etiket, değer]].
+export function ticketPdf({ tour, when, rows = [], qr = null, status = "confirmed", reference = "" }) {
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({
+      size: "A5",
+      margins: { top: 36, bottom: 36, left: 36, right: 36 },
+      info: { Title: `Bilet ${reference}`.trim(), Author: "Rota Kars Turizm" },
+      font: PDF_FONT_PATH,
+    });
+    const chunks = [];
+    doc.on("data", (c) => chunks.push(c));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+    const left = doc.page.margins.left,
+      width = doc.page.width - left - doc.page.margins.right;
+
+    doc.image(LOGO_PATH, left, doc.y, { width: 96 });
+    doc.moveDown(3);
+    if (status !== "confirmed")
+      doc.fillColor("#7a5a00").fontSize(9).text("ONAY BEKLİYOR · binişte geçerli bilet değildir", { width });
+    doc.fillColor(INK).fontSize(15).text(pdfSafe(String(tour || "").toLocaleUpperCase("tr-TR")), { width });
+    doc.fillColor("#c2342b").fontSize(11).text(pdfSafe(when), { width });
+    doc.moveDown(0.6);
+    doc.moveTo(left, doc.y).lineTo(left + width, doc.y).strokeColor(RULE).stroke();
+    doc.moveDown(0.5);
+    for (const [label, value] of rows) {
+      if (!value) continue;
+      doc.fillColor(MUTED).fontSize(8).text(pdfSafe(label).toLocaleUpperCase("tr-TR"), { width });
+      doc.fillColor(INK).fontSize(10.5).text(pdfSafe(value), { width, lineGap: 1 });
+      doc.moveDown(0.35);
+    }
+    if (qr) {
+      const size = 150;
+      doc.moveDown(0.4);
+      doc.image(qr, left + (width - size) / 2, doc.y, { width: size, height: size });
+      doc.y += size + 4;
+      doc.fillColor(MUTED).fontSize(9).text("Girişte bu kodu gösterin", left, doc.y, { width, align: "center" });
+    }
+    doc.end();
+  });
+}

@@ -8,6 +8,7 @@ import { localDate } from "./departures.mjs";
 import { siteBase as configuredBase } from "./seo.mjs";
 import { maskDetails, passengerDetail } from "./passenger-id.mjs";
 import { pickupAddressSchema } from "./trip-info.mjs";
+import { ticketPdfFile, ticketQrPng } from "./mail-template.mjs";
 export const siteBase = (q, env) => configuredBase(env, q);
 // customer: true → müşteriye dönen yanıt; tahsilat satırları (personel adı, dekont
 // notu, iç referans) ve kaydı açan yöneticinin kimliği çıkarılır. Toplamlar kalır.
@@ -463,6 +464,45 @@ export function attachAdvancedApi(
   app.get(
     "/api/tickets/:token",
     route(async (q, r) => r.json(await store.workflow.ticket(q.params.token))),
+  );
+  // Bilet sayfasından indirme: QR görseli ve PDF bilet. Belirteci bilen (QR'ı gören)
+  // zaten bilet sayfasını açabildiği için yalnız oradaki bilgiler girer; ad, iletişim
+  // ve tutar gibi kişisel veriler bu dosyalarda yoktur.
+  const ticketFiles = async (q) => {
+    const info = await store.workflow.ticket(q.params.token);
+    return { info, url: siteBase(q, env) + "/bilet/" + q.params.token };
+  };
+  app.get(
+    "/api/tickets/:token/qr.png",
+    route(async (q, r) => {
+      const { info, url } = await ticketFiles(q);
+      r.set("Cache-Control", "private, no-store");
+      r.attachment(`Bilet-QR-${info.reference}.png`);
+      r.type("png").send(await ticketQrPng(url));
+    }),
+  );
+  app.get(
+    "/api/tickets/:token/pdf",
+    route(async (q, r) => {
+      const { info, url } = await ticketFiles(q);
+      const pdf = await ticketPdfFile(
+        {
+          tour: info.tourName,
+          date: info.date,
+          time: info.startTime,
+          pickup: info.pickup,
+          seats: info.seats,
+          reference: info.reference,
+          kind: info.kind,
+          transfer: info.transferLines?.join("\n") || null,
+          status: info.valid ? "confirmed" : "pending",
+        },
+        info.valid ? await ticketQrPng(url) : null,
+      );
+      r.set("Cache-Control", "private, no-store");
+      r.attachment(`Bilet-${info.reference}.pdf`);
+      r.type("pdf").send(pdf);
+    }),
   );
   app.get(
     "/api/admin/tickets/:token",

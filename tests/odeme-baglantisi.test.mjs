@@ -46,6 +46,7 @@ async function fixture(t) {
       cookie = r.headers.get("set-cookie").split(";")[0];
     return { status: r.status, json: await r.json().catch(() => null) };
   };
+  call.raw = (path) => fetch(root + path);
   await call("/admin/login", { password: "ilk-kurulum-parolasi" });
   const d = await store.departures.save({
     tourId: "ani-cildir",
@@ -249,4 +250,40 @@ test("ödeme bağlantısı tur tarihi geçtikten sonra da kalan ödemeyi açar",
   const id = start.json.redirectUrl.split("/").pop();
   assert.equal((await call(`/payments/test/${id}/result`, { result: "paid" })).json.status, "paid");
   assert.equal((await store.workflow.get(r.reference)).balance_due, 0);
+});
+
+test("hatırlatma e-postası bilet kartı, bileti açan QR ve PDF bilet ekiyle gider", async (t) => {
+  const { renderMail, QR_CID } = await import("../server/mail-template.mjs");
+  const { store, r, pay, advance } = await fixture(t);
+  await pay();
+  const paid = await store.workflow.get(r.reference);
+  advance(6 * 86400000 + 3600000);
+  await store.workflow.reminders();
+  const reminder = await store.db.one("notification_outbox", { kind: "departure_reminder" });
+  assert.ok(reminder.ticket, "bilet kartı olarak gitmeli");
+  assert.equal(reminder.ticket.ticketUrl, "https://rotakarsturizm.com/bilet/" + paid.ticket_token);
+  assert.match(reminder.action_url, /\/odeme\/bakiye\//);
+  const mail = await renderMail(reminder);
+  assert.match(mail.html, new RegExp("cid:" + QR_CID.replace(/\./g, "\\.")));
+  assert.match(mail.html, /Kalan ödemeniz/);
+  assert.match(mail.html, /Ödemeyi yapın/);
+  const pdf = mail.attachments.find((a) => a.filename === `Bilet-${r.reference}.pdf`);
+  assert.ok(pdf, "PDF bilet eki");
+  assert.equal(pdf.content.subarray(0, 4).toString(), "%PDF");
+  assert.ok(mail.attachments.some((a) => a.cid === QR_CID));
+});
+
+test("bilet sayfasından QR görseli ve PDF bilet indirilir", async (t) => {
+  const { store, call, r, pay } = await fixture(t);
+  await pay();
+  const { ticket_token } = await store.workflow.get(r.reference);
+  const qr = await call.raw("/tickets/" + ticket_token + "/qr.png");
+  assert.equal(qr.status, 200);
+  assert.equal(qr.headers.get("content-type"), "image/png");
+  assert.match(qr.headers.get("content-disposition"), /Bilet-QR-/);
+  const pdf = await call.raw("/tickets/" + ticket_token + "/pdf");
+  assert.equal(pdf.status, 200);
+  assert.equal(pdf.headers.get("content-type"), "application/pdf");
+  assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 4).toString(), "%PDF");
+  assert.equal((await call.raw("/tickets/" + "a".repeat(48) + "/pdf")).status, 404);
 });

@@ -84,7 +84,7 @@ test("confirmed ticket: short card with date, seat, reference, embedded QR and P
   assert.equal(qr.contentType, "image/png");
   assert.ok(qr.content.length > 500);
   const pdfs = mail.attachments.filter((a) => a.contentType === "application/pdf");
-  assert.deepEqual(pdfs.map((a) => a.filename), ["Tur-Hizmet-Sozlesmesi-RK-06AE3816FE.pdf", "On-Bilgilendirme-Formu-RK-06AE3816FE.pdf"]);
+  assert.deepEqual(pdfs.map((a) => a.filename), ["Bilet-RK-06AE3816FE.pdf", "Tur-Hizmet-Sozlesmesi-RK-06AE3816FE.pdf", "On-Bilgilendirme-Formu-RK-06AE3816FE.pdf"]);
   assert.ok(pdfs.every((a) => a.content.subarray(0, 5).toString() === "%PDF-"));
   assert.match(mail.html, /Tur Hizmet Sözleşmesi/, "ek adları mailde listelenir");
   assert.ok(mail.text.length < 600, `düz metin kısa (${mail.text.length})`);
