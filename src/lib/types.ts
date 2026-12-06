@@ -272,6 +272,15 @@ export type Reservation = {
   vehicle?: Vehicle | null;
   subtotal?: number;
   discount_amount?: number;
+  discount_percent?: number;
+  coupon_id?: string | null;
+  // Kullanılan üyelik kuponu (panel yanıtında; kupon yoksa null).
+  coupon?: {
+    kind: "percent" | "amount";
+    percent: number;
+    amount: number;
+    source: string;
+  } | null;
   transfer?: PricedTransfer | null;
   transfer_amount?: number;
   // Turdan bağımsız online transfer: koltuk yok (seats boş), kişi ve güzergâh ayrıntısı.

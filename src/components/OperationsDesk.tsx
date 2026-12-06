@@ -803,6 +803,19 @@ const AUDIT_LABELS: Record<string, string> = {
   no_show: "Gelmedi olarak işaretlendi",
   payment_link_sent: "Kartla ödeme bağlantısı e-postayla gönderildi",
 };
+// Kupon özeti: "%10 · Şans çarkı" / "150 ₺ · Arkadaş daveti".
+const couponLabel = (r: Reservation) => {
+  const c = r.coupon,
+    value = c
+      ? c.kind === "amount"
+        ? currency(c.amount)
+        : "%" + c.percent
+      : r.discount_percent
+        ? "%" + r.discount_percent
+        : "";
+  const source = c?.source === "wheel" ? "Şans çarkı" : c?.source?.startsWith("referral") ? "Arkadaş daveti" : c ? "Üyelik kuponu" : "";
+  return [value, source].filter(Boolean).join(" · ");
+};
 // Tahsilat / iade yöntemi adı (kayıtlar ve geçmiş).
 const methodLabel = (m: string) =>
   m === "cash"
@@ -1118,6 +1131,12 @@ export function ReservationManager({
                   )}
                   <td>
                     {currency(r.total)}
+                    {Number(r.discount_amount) > 0 && (
+                      <small className="coupon-note">
+                        Kupon −{currency(r.discount_amount || 0)}
+                        {couponLabel(r) && ` (${couponLabel(r)})`}
+                      </small>
+                    )}
                     <small>Net tahsilat: {currency(r.net_paid || 0)}</small>
                     {Number(r.balance_due) > 0 && <small>Kalan: {currency(r.balance_due || 0)}</small>}
                   </td>
@@ -1554,6 +1573,7 @@ function BookingControls({
             <strong>{currency(r.deposit)}</strong>
           </div>
         </div>
+        <PriceBreakdown r={r} />
         <div className="desk-action-buttons">
           {r.status === "pending_agency" && (
             <button
@@ -2346,5 +2366,44 @@ export function NotificationManager() {
         </>
       )}
     </>
+  );
+}
+
+// Toplamın dökümü: tur bedeli, kupon indirimi, transfer, kesinti. Acente tahsilatta
+// müşterinin hangi indirimden yararlandığını görür. Yalnız döküm toplamdan farklıysa çıkar.
+function PriceBreakdown({ r }: { r: Reservation }) {
+  const discount = Number(r.discount_amount) || 0,
+    transfer = Number(r.transfer_amount) || 0,
+    fee = Number(r.cancellation_fee) || 0;
+  if (r.kind === "transfer" || !r.subtotal || (!discount && !transfer && !fee)) return null;
+  return (
+    <dl className="price-breakdown" aria-label="Fiyat dökümü">
+      <div>
+        <dt>Tur bedeli</dt>
+        <dd>{currency(r.subtotal)}</dd>
+      </div>
+      {discount > 0 && (
+        <div className="discount">
+          <dt>Kupon indirimi{couponLabel(r) ? ` (${couponLabel(r)})` : ""}</dt>
+          <dd>−{currency(discount)}</dd>
+        </div>
+      )}
+      {transfer > 0 && (
+        <div>
+          <dt>Transfer</dt>
+          <dd>+{currency(transfer)}</dd>
+        </div>
+      )}
+      {fee > 0 && (
+        <div>
+          <dt>Yolcu çıkarma kesintisi</dt>
+          <dd>+{currency(fee)}</dd>
+        </div>
+      )}
+      <div className="total">
+        <dt>Toplam</dt>
+        <dd>{currency(r.total)}</dd>
+      </div>
+    </dl>
   );
 }

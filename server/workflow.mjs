@@ -72,9 +72,21 @@ export async function createWorkflow(
       refunded = ledger
         .filter((p) => p.kind === "refund")
         .reduce((n, p) => n + Number(p.amount), 0),
-      net = paid - refunded;
+      net = paid - refunded,
+      // Panelde tahsilat dökümünde kuponun türü ve kaynağı gösterilir.
+      couponRow = r.coupon_id
+        ? await db.one("member_coupons", { _id: r.coupon_id })
+        : null;
     return {
       ...r,
+      coupon: couponRow
+        ? {
+            kind: couponRow.kind === "amount" ? "amount" : "percent",
+            percent: couponRow.percent || 0,
+            amount: couponRow.amount || 0,
+            source: couponRow.source,
+          }
+        : null,
       seats: fromJson(r.seats, []),
       passengers: fromJson(r.passengers, []),
       passenger_details: pii
