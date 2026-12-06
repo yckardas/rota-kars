@@ -485,6 +485,15 @@ export function Contact({ catalog }: { catalog: Catalog }) {
               <strong>{b.phone}</strong>
             </div>
           </a>
+          {b.mobile2 && (
+            <a href={telHref(b.mobile2)}>
+              <Phone />
+              <div>
+                <span>{t("Cep telefonu")}</span>
+                <strong>{b.mobile2}</strong>
+              </div>
+            </a>
+          )}
           <a href={"mailto:" + b.email}>
             <Mail />
             <div>
@@ -736,7 +745,7 @@ function legalRows(b: Catalog["business"], t: (s: string, v?: Record<string, str
     [t("Ticaret sicili"), `${b.tradeRegistry} · ${t("Sicil No")} ${b.tradeRegistryNo}`],
     [t("Meslek odası"), `${b.chamber} · ${t("Oda Sicil No")} ${b.chamberNo}`],
     [t("Vergi dairesi / no"), `${t("{office} Vergi Dairesi", { office: b.taxOffice })} · ${b.taxNo}`],
-    [t("Telefon"), `${b.phone} · ${b.mobile}`],
+    [t("Telefon"), [b.phone, b.mobile, b.mobile2].filter(Boolean).join(" · ")],
     [t("E-posta"), b.email],
     ["KEP", b.kep],
   ] as const;

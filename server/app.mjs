@@ -2507,6 +2507,7 @@ export function createApp(
   const businessContent = z.object({
     phone: line(30).min(7),
     mobile: line(30),
+    mobile2: line(30).default(""),
     email: z.string().trim().email().max(200),
     address: line(200).min(5),
     hours: line(120),

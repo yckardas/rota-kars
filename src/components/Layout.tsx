@@ -373,6 +373,12 @@ export function Layout({
               <Phone size={16} />
               {b.mobile}
             </a>
+            {b.mobile2 && (
+              <a href={telHref(b.mobile2)}>
+                <Phone size={16} />
+                {b.mobile2}
+              </a>
+            )}
             <a href={whatsappLink(b.whatsapp)} target="_blank" rel="noreferrer">
               <MessageCircle size={16} />
               WhatsApp {b.whatsappLabel}

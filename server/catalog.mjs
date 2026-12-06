@@ -2,6 +2,8 @@ export const business = {
   name: "Rota Kars Turizm",
   phone: "0474 223 65 44",
   mobile: "0545 935 34 10",
+  // Panelden eklenen ikinci cep numarası; boşken sitede görünmez.
+  mobile2: "",
   email: "info@rotakarsturizm.com",
   address:
     "Yeni Mah. Cumhuriyet Cad. Köşk Apt. No:26 İç Kapı:13, Merkez / Kars",

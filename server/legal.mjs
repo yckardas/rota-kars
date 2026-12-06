@@ -118,7 +118,7 @@ export function legalEntity(b = business) {
     `Acenta unvanı: ${b.name} · T.C. Kültür ve Turizm Bakanlığı ${b.licenseGroup} Grubu Seyahat Acentası, belge no ${b.tursabNo} · TÜRSAB üyesi`,
     `Adres: ${b.address}`,
     `MERSİS: ${b.mersis} · ${b.taxOffice} V.D. ${b.taxNo} · ${b.tradeRegistry} ${b.tradeRegistryNo}`,
-    `Telefon: ${b.phone} · ${b.mobile} · E-posta: ${b.email} · KEP: ${b.kep}`,
+    `Telefon: ${[b.phone, b.mobile, b.mobile2].filter(Boolean).join(" · ")} · E-posta: ${b.email} · KEP: ${b.kep}`,
   ];
 }
 
