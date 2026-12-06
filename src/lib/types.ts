@@ -118,6 +118,7 @@ export type Catalog = {
     name: string;
     phone: string;
     mobile: string;
+    mobile2: string;
     email: string;
     address: string;
     mapsUrl: string;

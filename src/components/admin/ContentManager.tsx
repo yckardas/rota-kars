@@ -52,7 +52,7 @@ type TourFields = {
   privateTour?: PrivateTourConfig;
 };
 type BusinessFields = Record<
-  "phone" | "mobile" | "email" | "address" | "hours" | "whatsapp" | "whatsappLabel" | "instagram" | "facebook" | "mapsUrl",
+  "phone" | "mobile" | "mobile2" | "email" | "address" | "hours" | "whatsapp" | "whatsappLabel" | "instagram" | "facebook" | "mapsUrl",
   string
 >;
 type AnnouncementFields = { enabled: boolean; text: string; textEn: string; link: string };
@@ -1030,6 +1030,7 @@ function BusinessEditor({ onSaved }: { onSaved: () => void }) {
       <div className="form-grid">
         {field("phone", "Sabit telefon", { type: "tel", required: true })}
         {field("mobile", "Cep telefonu", { type: "tel" })}
+        {field("mobile2", "İkinci cep telefonu (boşsa sitede görünmez)", { type: "tel" })}
         {field("whatsapp", "WhatsApp (ülke koduyla, yalnız rakam)", { inputMode: "numeric", pattern: "\\d{10,15}", required: true })}
         {field("whatsappLabel", "WhatsApp görünen numara")}
         {field("email", "E-posta", { type: "email", required: true })}

@@ -47,6 +47,7 @@ export const emptyPrivateTour = () => ({ enabled: false, groupName: "", priceTex
 export const BUSINESS_FIELDS = [
   "phone",
   "mobile",
+  "mobile2",
   "email",
   "address",
   "hours",

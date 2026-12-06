@@ -436,6 +436,7 @@ export const site: Record<string, string> = {
   Ofisimiz: "Our office",
   "Google Haritalar’da yol tarifi": "Directions on Google Maps",
   "Sabit hat": "Landline",
+  "Cep telefonu": "Mobile",
   "Çalışma saatleri": "Working hours",
   "Bize yazın": "Write to us",
   "E-posta": "Email",

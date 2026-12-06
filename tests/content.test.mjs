@@ -92,17 +92,23 @@ test("tour content edits reach catalog, SEO title and can be reset", async (t) =
 test("business contact info: owner only, validated, survives a restart", async (t) => {
   const { store, call, owner, ops } = await fixture(t);
   const current = (await call("/admin/content/business", { cookie: owner })).json.current;
-  const next = { ...current, whatsapp: "905551112233", hours: "Her gün 08:00–22:00" };
+  const next = { ...current, whatsapp: "905551112233", hours: "Her gün 08:00–22:00", mobile2: "0555 111 22 33" };
   assert.equal((await call("/admin/content/business", { body: next, cookie: ops })).status, 403);
   assert.equal((await call("/admin/content/business", { body: { ...next, whatsapp: "+90 555" }, cookie: owner })).status, 400);
   assert.equal((await call("/admin/content/business", { body: { ...next, instagram: "https://evil.example/rota" }, cookie: owner })).status, 400);
   assert.equal((await call("/admin/content/business", { body: next, cookie: owner })).status, 200);
   assert.equal((await call("/catalog")).json.business.whatsapp, "905551112233");
+  assert.equal((await call("/catalog")).json.business.mobile2, "0555 111 22 33");
+  // İkinci cep numarası isteğe bağlıdır: gönderilmezse boş kaydedilir.
+  const { mobile2: _omit, ...withoutMobile2 } = next;
+  assert.equal((await call("/admin/content/business", { body: withoutMobile2, cookie: owner })).json.current.mobile2, "");
+  await call("/admin/content/business", { body: next, cookie: owner });
   // Yeniden başlatma: katalog varsayılana döner, açılışta düzenleme yeniden uygulanır.
   const { business } = await import("../server/catalog.mjs");
   business.whatsapp = "0";
   await store.content.apply();
   assert.equal(business.whatsapp, "905551112233");
+  assert.equal(business.mobile2, "0555 111 22 33");
   await call("/admin/content/business", { body: current, cookie: owner });
 });
 
