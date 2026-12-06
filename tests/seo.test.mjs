@@ -97,6 +97,8 @@ test("HTTP: robots, sitemap, meta API and HTML statuses", async (t) => {
   const html = await fetch(base + "/turlar/sarikamis", { headers: { Accept: "text/html" } });
   assert.equal(html.status, 200);
   assert.match(await html.text(), /<title>Sarıkamış/);
+  // Yayından sonra eski paket adları istenmesin: HTML önbellekten doğrulanmadan kullanılmaz.
+  assert.equal(html.headers.get("cache-control"), "no-cache");
   const missing = await fetch(base + "/yok-boyle-sayfa", { headers: { Accept: "text/html" } });
   assert.equal(missing.status, 404);
   assert.match(await missing.text(), /noindex/);

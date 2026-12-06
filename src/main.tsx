@@ -1,4 +1,4 @@
-import React, { Suspense, lazy, useEffect, useMemo, useState } from "react";
+import React, { Suspense, useEffect, useMemo, useState } from "react";
 import ReactDOM from "react-dom/client";
 import {
   BrowserRouter,
@@ -41,49 +41,51 @@ import {
   Information,
 } from "./pages/OtherPages";
 import { MemberProvider } from "./lib/member";
+import { lazyPage, reloadOnceForChunk } from "./lib/lazyPage";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Services } from "./pages/Services";
 // Müşterilerin çoğu bu sayfaları hiç açmaz: ayrı paketlerde, gerekince yüklenir.
-const Guide = lazy(() => import("./pages/Guide").then((m) => ({ default: m.Guide })));
-const ArticlePage = lazy(() => import("./pages/Guide").then((m) => ({ default: m.ArticlePage })));
-const Discover = lazy(() => import("./pages/Discover").then((m) => ({ default: m.Discover })));
-const GuestReview = lazy(() =>
+const Guide = lazyPage(() => import("./pages/Guide").then((m) => ({ default: m.Guide })));
+const ArticlePage = lazyPage(() => import("./pages/Guide").then((m) => ({ default: m.ArticlePage })));
+const Discover = lazyPage(() => import("./pages/Discover").then((m) => ({ default: m.Discover })));
+const GuestReview = lazyPage(() =>
   import("./pages/GuestReview").then((m) => ({ default: m.GuestReview })),
 );
-const Admin = lazy(() =>
+const Admin = lazyPage(() =>
   import("./pages/Admin").then((m) => ({ default: m.Admin })),
 );
-const Booking = lazy(() =>
+const Booking = lazyPage(() =>
   import("./pages/Booking").then((m) => ({ default: m.Booking })),
 );
-const Membership = lazy(() =>
+const Membership = lazyPage(() =>
   import("./pages/Membership").then((m) => ({ default: m.Membership })),
 );
-const Account = lazy(() =>
+const Account = lazyPage(() =>
   import("./pages/Membership").then((m) => ({ default: m.Account })),
 );
-const AccountSecurity = lazy(() =>
+const AccountSecurity = lazyPage(() =>
   import("./pages/AccountSecurity").then((m) => ({
     default: m.AccountSecurity,
   })),
 );
-const TicketVerification = lazy(() =>
+const TicketVerification = lazyPage(() =>
   import("./pages/AccountSecurity").then((m) => ({
     default: m.TicketVerification,
   })),
 );
-const TestPayment = lazy(() =>
+const TestPayment = lazyPage(() =>
   import("./pages/Payment").then((m) => ({ default: m.TestPayment })),
 );
-const CardPayment = lazy(() =>
+const CardPayment = lazyPage(() =>
   import("./pages/Payment").then((m) => ({ default: m.CardPayment })),
 );
-const BalancePayment = lazy(() =>
+const BalancePayment = lazyPage(() =>
   import("./pages/Payment").then((m) => ({ default: m.BalancePayment })),
 );
-const OpenPayment = lazy(() =>
+const OpenPayment = lazyPage(() =>
   import("./pages/Payment").then((m) => ({ default: m.OpenPayment })),
 );
-const PaymentResult = lazy(() =>
+const PaymentResult = lazyPage(() =>
   import("./pages/Payment").then((m) => ({ default: m.PaymentResult })),
 );
 const PageLoading = () => {
@@ -147,12 +149,14 @@ function App() {
     );
   if (location.pathname === "/yonetim")
     return (
-      <Suspense fallback={<PageLoading />}>
-        <Admin
-          catalog={catalog}
-          refreshCatalog={() => api<Catalog>("/catalog").then(setCatalog)}
-        />
-      </Suspense>
+      <ErrorBoundary resetKey={location.pathname}>
+        <Suspense fallback={<PageLoading />}>
+          <Admin
+            catalog={catalog}
+            refreshCatalog={() => api<Catalog>("/catalog").then(setCatalog)}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   const pages = (
     <>
@@ -258,17 +262,23 @@ function App() {
     <>
     <NativeReturnBar />
     <Layout catalog={shown!}>
-      <Suspense fallback={<PageLoading />}>
-        <Routes>
-          {/* Aynı sayfalar Türkçe kökte ve İngilizce /en altında. */}
-          <Route path="/en">{pages}</Route>
-          <Route path="/">{pages}</Route>
-        </Routes>
-      </Suspense>
+      <ErrorBoundary resetKey={location.pathname} lang={lang}>
+        <Suspense fallback={<PageLoading />}>
+          <Routes>
+            {/* Aynı sayfalar Türkçe kökte ve İngilizce /en altında. */}
+            <Route path="/en">{pages}</Route>
+            <Route path="/">{pages}</Route>
+          </Routes>
+        </Suspense>
+      </ErrorBoundary>
     </Layout>
     </>
   );
 }
+// Vite'ın ön yükleme hatası (yayından önce açılmış sekme): bir kez yenilenir.
+window.addEventListener("vite:preloadError", (event) => {
+  if (reloadOnceForChunk()) event.preventDefault();
+});
 // Ekrana girince oynayan hareketler yalnız betik çalışıyorsa bekletilir (src/lib/reveal.ts).
 document.documentElement.classList.add("js-motion");
 ReactDOM.createRoot(document.getElementById("root")!).render(

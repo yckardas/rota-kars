@@ -565,6 +565,10 @@ test("moving to another departure keeps a fixed-amount coupon", async (t) => {
   const { coupon } = await s.members.spin(m.id),
     r = await booking(s, d, m, 1, { couponId: coupon.id });
   assert.equal(r.total, 123400 - 20000);
+  // Panel tahsilat dökümü kuponu görür: tutar, türü ve kaynağı.
+  const listed = (await s.workflow.list({ all: true })).find((x) => x.reference === r.reference);
+  assert.equal(listed.discount_amount, 20000);
+  assert.deepEqual(listed.coupon, { kind: "amount", percent: 0, amount: 20000, source: "wheel" });
   const moved = await s.workflow.move(r.reference, { departureId: d2.id, seats: [3] });
   assert.equal(moved.total, 140000 - 20000, "TL kuponu taşımada düşmez");
 });

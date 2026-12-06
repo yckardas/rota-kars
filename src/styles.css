@@ -8177,6 +8177,41 @@ kbd {
 .booking-money strong {
   font-size: 17px;
 }
+/* Toplamın dökümü (tur bedeli, kupon indirimi, transfer). */
+.price-breakdown {
+  margin: 8px 0 4px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.price-breakdown > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 2px 0;
+}
+.price-breakdown dt {
+  color: var(--muted);
+}
+.price-breakdown dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.price-breakdown .discount dd,
+.price-breakdown .discount dt,
+.coupon-note {
+  color: var(--lichen, #4b6740);
+}
+.price-breakdown .total {
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px;
+  font-weight: 600;
+}
+.price-breakdown .total dt {
+  color: inherit;
+}
 .audit-timeline {
   list-style: none;
   padding: 0;

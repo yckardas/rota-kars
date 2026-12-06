@@ -22,10 +22,26 @@ export type Coupon = {
   // Tutar kuponu (kuruş).
   amount?: number;
   source: string;
-  policy_json?: string;
+  // Sunucu nesne olarak döndürür; çok eski kayıtlarda JSON metni olabilir.
+  policy_json?: string | { minTotal?: number; tourIds?: string[] } | null;
   expires_at: number;
   used_reservation: string | null;
 };
+// Kupon koşulunu güvenle okur. Nesneyi JSON.parse'a vermek sayfayı çökertiyordu
+// (Hesabım beyaz kalıyordu); bozuk metin de sessizce yok sayılır.
+export function couponPolicy(raw: Coupon["policy_json"]): {
+  minTotal?: number;
+  tourIds?: string[];
+} {
+  if (!raw) return {};
+  if (typeof raw === "object") return raw;
+  try {
+    const p = JSON.parse(raw);
+    return p && typeof p === "object" ? p : {};
+  } catch {
+    return {};
+  }
+}
 export type MemberDashboard = {
   member: Member;
   coupons: Coupon[];

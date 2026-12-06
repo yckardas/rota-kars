@@ -27,7 +27,12 @@ import {
 import { api, post } from "../lib/api";
 import { safeNextPath } from "../lib/phone";
 import { currency, dateLabel, type Catalog } from "../lib/types";
-import { useMember, type MemberDashboard, type Coupon } from "../lib/member";
+import {
+  couponPolicy,
+  useMember,
+  type MemberDashboard,
+  type Coupon,
+} from "../lib/member";
 function GoogleMark() {
   return (
     <svg width="19" height="19" viewBox="0 0 24 24" aria-hidden="true">
@@ -683,7 +688,7 @@ export function Account({ catalog }: { catalog?: Catalog }) {
                   {c.policy_json && (
                     <small>
                       {(() => {
-                        const p = JSON.parse(c.policy_json!);
+                        const p = couponPolicy(c.policy_json);
                         return (
                           (p.minTotal
                             ? t("Minimum {amount}.", {

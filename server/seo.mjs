@@ -688,6 +688,8 @@ export function seoHtmlHandler(env, getTemplate, getCatalog = null) {
       // Katalog alınamazsa sayfa yine döner; istemci /api/catalog'a düşer.
       const catalog = getCatalog ? await getCatalog().catch(() => null) : null;
       const html = renderHtml(await getTemplate(req.originalUrl), meta, base, catalog);
+      // Sayfa her açılışta güncel paket adlarını alsın (eski /assets dosyası istenmesin).
+      res.set("Cache-Control", "no-cache");
       res.status(meta.status).type("html").send(html);
     } catch (e) {
       next(e);
