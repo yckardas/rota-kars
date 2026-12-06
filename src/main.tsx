@@ -129,6 +129,12 @@ function App() {
     () => (catalog && lang === "en" ? localizeCatalog(catalog) : catalog),
     [catalog, lang],
   );
+  // Gruba özel turlar listelerde (ana sayfa, turlar, menü, arama) görünmez; yalnız
+  // bağlantıyla açılan tur, rezervasyon ve ödeme sayfaları tam kataloğu alır.
+  const listed = useMemo(
+    () => (shown ? { ...shown, tours: shown.tours.filter((t) => !t.privateTour?.enabled) } : shown),
+    [shown],
+  );
   configureTurnstile(catalog?.turnstileSiteKey);
   if (error)
     return (
@@ -160,7 +166,7 @@ function App() {
     );
   const pages = (
     <>
-          <Route index element={<Home catalog={shown!} />} />
+          <Route index element={<Home catalog={listed!} />} />
           <Route
             path="gorsel-kaynaklari"
             element={
@@ -171,7 +177,7 @@ function App() {
                   Görseller web için boyutlandırılmıştır; kartlarda kırpılarak
                   gösterilir.
                 </p>
-                {shown!.photoCredits.map((photo) => (
+                {listed!.photoCredits.map((photo) => (
                   <article key={photo.id}>
                     <img src={photo.path} alt={photo.title} loading="lazy" />
                     <div>
@@ -195,10 +201,10 @@ function App() {
               </section>
             }
           />
-          <Route path="hizmetler" element={<Services catalog={shown!} />} />
+          <Route path="hizmetler" element={<Services catalog={listed!} />} />
           <Route
             path="hizmetler/:id"
-            element={<Services catalog={shown!} />}
+            element={<Services catalog={listed!} />}
           />
           <Route path="uyelik" element={<Membership />} />
           <Route
@@ -224,7 +230,7 @@ function App() {
           />
           <Route path="odeme/sonuc/:id" element={<PaymentResult catalog={shown!} />} />
           <Route path="hesabim" element={<Account catalog={shown!} />} />
-          <Route path="turlar" element={<Tours catalog={shown!} />} />
+          <Route path="turlar" element={<Tours catalog={listed!} />} />
           <Route
             path="turlar/:id"
             element={<TourDetail catalog={shown!} />}
@@ -234,15 +240,15 @@ function App() {
             element={<Booking catalog={shown!} />}
           />
           <Route path="rezervasyonum" element={<Lookup catalog={shown!} />} />
-          <Route path="konaklama" element={<Hotels catalog={shown!} />} />
-          <Route path="kesfet/:slug" element={<Discover catalog={shown!} />} />
+          <Route path="konaklama" element={<Hotels catalog={listed!} />} />
+          <Route path="kesfet/:slug" element={<Discover catalog={listed!} />} />
           <Route path="rehber" element={<Guide />} />
-          <Route path="rehber/:slug" element={<ArticlePage catalog={shown!} />} />
-          <Route path="hakkimizda" element={<About catalog={shown!} />} />
-          <Route path="iletisim" element={<Contact catalog={shown!} />} />
+          <Route path="rehber/:slug" element={<ArticlePage catalog={listed!} />} />
+          <Route path="hakkimizda" element={<About catalog={listed!} />} />
+          <Route path="iletisim" element={<Contact catalog={listed!} />} />
           <Route
             path="bilgilendirme"
-            element={<Information catalog={shown!} />}
+            element={<Information catalog={listed!} />}
           />
           <Route
             path="*"
@@ -261,7 +267,7 @@ function App() {
   return (
     <>
     <NativeReturnBar />
-    <Layout catalog={shown!}>
+    <Layout catalog={listed!}>
       <ErrorBoundary resetKey={location.pathname} lang={lang}>
         <Suspense fallback={<PageLoading />}>
           <Routes>

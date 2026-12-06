@@ -25,6 +25,7 @@ import { createGuestReviews } from "./guest-reviews.mjs";
 import { describeRequest, formMailPerDay, REQUEST_KINDS, statusLabel } from "./requests.mjs";
 import { applyStandardTransfer, priceTransfer } from "./transfer.mjs";
 import { childrenRecord } from "./trip-info.mjs";
+import { priceParty } from "./stay.mjs";
 import { createTransferBookings } from "./transfer-booking.mjs";
 import {
   applyAniMinibus,
@@ -448,6 +449,8 @@ export async function openStore(
       pickupAddress = "",
       children = null,
       note = "",
+      // Oda dağılımı ve çocuk sayısı (bkz. stay.mjs); ayar kapalı turda yok sayılır.
+      party = null,
     }) {
       return tx(async () => {
         await cleanup();
@@ -476,7 +479,13 @@ export async function openStore(
           );
         const id = randomUUID(),
           reference = "RK-" + randomBytes(5).toString("hex").toUpperCase(),
-          subtotal = d.price * seats.length,
+          priced = priceParty(
+            tours.find((t) => t.id === d.tour_id),
+            d.price,
+            seats.length,
+            party || {},
+          ),
+          subtotal = priced.subtotal,
           discounted = await members.priceCoupon(
             memberId,
             couponId,
@@ -535,6 +544,8 @@ export async function openStore(
           member_id: memberId,
           coupon_id: couponId,
           subtotal,
+          // Oda/çocuk dökümü (ayar kapalı turda null).
+          party: priced.party,
           discount_amount: discounted.discount,
           ticket_token: randomBytes(24).toString("hex"),
           discount_percent: discounted.coupon?.percent || 0,
@@ -573,7 +584,12 @@ export async function openStore(
         const d = await departures.get(input.departureId, { allowClosed: true });
         if (input.passengers.length !== input.seats.length)
           throw new AppError(400, "Her seçili koltuk için bir yolcu adı girin.");
-        const total = d.price * input.seats.length,
+        const total = priceParty(
+            tours.find((t) => t.id === d.tour_id),
+            d.price,
+            input.seats.length,
+            input.party || {},
+          ).subtotal,
           deposit = input.paymentMode === "on_tour" ? 0 : input.paymentMode === "deposit" ? depositFor(total) : total,
           paid = input.payment?.amount || 0;
         if (paid > total) throw new AppError(400, "Tahsilat tutarı rezervasyon toplamını aşamaz.");
@@ -596,6 +612,7 @@ export async function openStore(
             agent,
             notes: input.notes,
             confirmNow: Boolean(input.confirm),
+            party: input.party || null,
           });
           if (input.payment)
             await workflow.payment(r.reference, {

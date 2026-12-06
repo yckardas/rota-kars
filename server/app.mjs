@@ -45,7 +45,8 @@ import {
   freeCancelDays,
   REFUND_DAYS,
 } from "./legal.mjs";
-import { announcement, currentEn, EN_FIELDS, TOUR_SLUG } from "./content.mjs";
+import { announcement, currentEn, emptyPrivateTour, EN_FIELDS, TOUR_SLUG } from "./content.mjs";
+import { emptyChildPrice, emptyRooms, partyChoiceSchema, priceParty } from "./stay.mjs";
 import { attachSocialAuth, cookieValue } from "./social-auth.mjs";
 import { createTurnstile } from "./turnstile.mjs";
 import { fcmHint, webPushEndpointOk } from "./push.mjs";
@@ -183,6 +184,8 @@ const bookingSchema = z.object({
     .optional(),
   // İsteğe bağlı transfer (havalimanı / otogar / gar); fiyat sunucuda hesaplanır.
   transfer: transferChoiceSchema.optional(),
+  // Konaklamalı turda oda dağılımı ve çocuk sayısı; fiyat sunucuda hesaplanır.
+  party: partyChoiceSchema.optional(),
   // İsteğe bağlı yolculuk bilgileri: alınış yeri, çocuklar ve not (fiyatı değiştirmez).
   ...tripInfoSchema,
 });
@@ -273,6 +276,15 @@ const TOUR_LABELS = {
   minParticipants: "Asgari katılımcı sayısı",
   minNoticeHours: "İptal bildirim süresi",
   cardLabel: "Kart şeridi yazısı",
+  rooms: "Oda fiyatları",
+  childPrice: "Çocuk fiyatı",
+  privateTour: "Özel tur",
+};
+// Nesne alanlarının alt etiketleri (rooms.single → "Tek kişilik oda farkı").
+const NESTED_LABELS = {
+  rooms: { single: "Tek kişilik oda farkı", triple: "Üç kişilik oda indirimi" },
+  childPrice: { maxAge: "Çocuk yaş sınırı", infantMaxAge: "Bebek yaş sınırı", value: "Çocuk fiyatı / indirimi" },
+  privateTour: { groupName: "Özel tur grup adı", priceText: "Özel tur fiyat metni" },
 };
 const STEP_LABELS = { time: "saati", title: "başlığı", text: "açıklaması" };
 const LIST_ITEMS = {
@@ -290,6 +302,12 @@ const tourIssueMessage = (issue) => {
   }
   const [field, index, part] = issue.path;
   if (issue.code === "custom" || !TOUR_LABELS[field]) return issue.message;
+  if (NESTED_LABELS[field]) {
+    const label = NESTED_LABELS[field][index] || TOUR_LABELS[field];
+    if (issue.origin === "string" && issue.code === "too_big")
+      return `${label} en fazla ${issue.maximum} karakter olabilir.`;
+    return `${label} geçersiz.`;
+  }
   let label = TOUR_LABELS[field];
   if (index !== undefined) label += `, ${index + 1}. ${LIST_ITEMS[field]}`;
   if (STEP_LABELS[part]) label += " " + STEP_LABELS[part];
@@ -781,12 +799,19 @@ export function createApp(
             .regex(/^[a-f0-9]{32}$/)
             .optional(),
           transfer: transferChoiceSchema.optional(),
+          party: partyChoiceSchema.optional(),
         })
         .parse(q.body);
       const available = await store.availability(input.departureId);
       if (input.count > available.vehicle.sellableSeats)
         throw new AppError(400, "Yolcu sayısı araç kapasitesini aşıyor.");
-      const subtotal = available.departure.price * input.count;
+      const priced = priceParty(
+        tours.find((t) => t.id === available.departure.tour_id),
+        available.departure.price,
+        input.count,
+        input.party || {},
+      );
+      const subtotal = priced.subtotal;
       const quote = await store.members.priceCoupon(
         q.member?.id,
         input.couponId,
@@ -801,6 +826,7 @@ export function createApp(
       const total = quote.total + (transfer?.amount || 0);
       r.json({
         subtotal,
+        party: priced.party,
         discount: quote.discount,
         transfer,
         total,
@@ -835,13 +861,14 @@ export function createApp(
             .regex(/^[a-f0-9]{32}$/)
             .optional(),
           transfer: transferChoiceSchema.optional(),
+          party: partyChoiceSchema.optional(),
         })
         .parse(q.body);
       const { departure: d } = await store.availability(input.departureId);
       const tour = tours.find((t) => t.id === d.tour_id);
       if (!tour) throw new AppError(404, "Tur bulunamadı.");
       const count = input.seats.length,
-        subtotal = d.price * count,
+        { subtotal, party } = priceParty(tour, d.price, count, input.party || {}),
         priced = await store.members.priceCoupon(q.member?.id, input.couponId, subtotal, d.tour_id),
         transfer = priceTransfer((await store.operations.get(d.tour_id)).transfer, input.transfer, count),
         total = priced.total + (transfer?.amount || 0),
@@ -860,6 +887,7 @@ export function createApp(
         })),
         unitPrice: d.price,
         count,
+        party,
         discount: priced.discount,
         transfer,
         total,
@@ -1750,6 +1778,32 @@ export function createApp(
   );
   // Yolcu çıkarma, isteğe bağlı iadeyle birlikte. waive: acente kararı, kesinti yapılmaz.
   // İade en çok yeni bedeli aşan tahsilat kadardır.
+  // Panelden rezervasyona yolcu ekleme (aynı sefer, boş koltuk).
+  const additionInput = z.object({
+    seats: seatList,
+    party: partyChoiceSchema.optional(),
+  });
+  app.post(
+    "/api/admin/reservations/:reference/addition-quote",
+    requireAdmin,
+    route(async (q, r) => {
+      r.json(await store.workflow.additionQuote(q.params.reference, additionInput.parse(q.body || {})));
+    }),
+  );
+  app.post(
+    "/api/admin/reservations/:reference/add-passengers",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = additionInput
+        .extend({
+          passengers: z.array(z.string().trim().min(2, "Yolcu adı en az 2 karakter olmalı.").max(120)).min(1).max(53),
+          passengerDetails: z.array(passengerDetail.nullable()).max(53).optional(),
+        })
+        .parse(q.body || {});
+      const updated = await store.workflow.addPassengers(q.params.reference, input);
+      r.json({ reservation: await receipt(updated, q, env) });
+    }),
+  );
   app.post(
     "/api/admin/reservations/:reference/remove-passengers",
     requireAdmin,
@@ -2335,6 +2389,38 @@ export function createApp(
     minParticipants: z.number().int().min(0).max(60).default(0),
     minNoticeHours: z.number().int().min(0).max(720).default(0),
     cardLabel: line(24).default(""),
+    // Oda dağılımı ve çocuk fiyatı (kuruş; bkz. stay.mjs).
+    rooms: z
+      .object({
+        enabled: z.boolean(),
+        single: z.number().int().min(0).max(100000000),
+        triple: z.number().int().min(0).max(100000000),
+      })
+      .default(emptyRooms()),
+    childPrice: z
+      .object({
+        enabled: z.boolean(),
+        maxAge: z.number().int().min(1).max(17),
+        infantMaxAge: z.number().int().min(0).max(6),
+        mode: z.enum(["percent", "fixed"]),
+        value: z.number().int().min(0).max(100000000),
+      })
+      .refine((c) => c.mode !== "percent" || c.value <= 100, {
+        message: "Çocuk indirimi yüzde 100'ü aşamaz.",
+        path: ["value"],
+      })
+      .refine((c) => c.maxAge > c.infantMaxAge, {
+        message: "Çocuk yaş sınırı bebek yaş sınırından büyük olmalı.",
+        path: ["maxAge"],
+      })
+      .default(emptyChildPrice()),
+    privateTour: z
+      .object({
+        enabled: z.boolean(),
+        groupName: line(80).default(""),
+        priceText: line(160).default(""),
+      })
+      .default(emptyPrivateTour()),
     en: tourEnContent.optional(),
     enConfirm: z.array(z.enum(EN_FIELDS)).max(EN_FIELDS.length).optional(),
   }).refine((t) => !t.minParticipants || t.minNoticeHours >= 1, {

@@ -7,6 +7,16 @@ import { useLocation, useParams, useSearchParams } from "react-router-dom";
 import { Link, localPath, useLang } from "../lib/i18n";
 import { TourLink } from "../lib/tour-transition";
 import { TransferPicker } from "../components/TransferPicker";
+import { StayPicker } from "../components/StayPicker";
+import {
+  defaultRooms,
+  offersStay,
+  roomCapacity,
+  partyLineLabel,
+  roomsLabel,
+  type Party,
+  type PartyChoice,
+} from "../lib/stay";
 import { InterestForm } from "../components/InterestForm";
 import { RequestForm } from "../components/RequestForm";
 import { whatsappLink } from "../lib/whatsapp";
@@ -174,6 +184,7 @@ export function Booking({ catalog }: { catalog: Catalog }) {
     [couponId, setCouponId] = useState(""),
     [quote, setQuote] = useState<{
       subtotal: number;
+      party?: Party | null;
       discount: number;
       transfer?: PricedTransfer | null;
       total: number;
@@ -181,6 +192,8 @@ export function Booking({ catalog }: { catalog: Catalog }) {
     } | null>(null),
     // İsteğe bağlı transfer (yolcu adımında seçilir; fiyatı sunucu hesaplar).
     [transfer, setTransfer] = useState<TransferChoice | null>(null),
+    // Konaklamalı turda oda dağılımı ve koltuklu çocuk sayısı (fiyatı sunucu hesaplar).
+    [party, setParty] = useState<PartyChoice>({}),
     // Dolu sefer için bekleme listesi ya da talep toplamadaki tur için ön kayıt formu.
     [interest, setInterest] = useState<"prereg" | "waitlist" | null>(null),
     [couponError, setCouponError] = useState(""),
@@ -212,6 +225,27 @@ export function Booking({ catalog }: { catalog: Catalog }) {
     stepHeading.current?.focus({ preventScroll: true });
   }, [step]);
   const vehicle = activeVehicle || tour?.vehicle || catalog.vehicle;
+  // Oda dağılımı yolcu sayısı değişince varsayılana döner; çocuk sayısı en çok yolcu − 1.
+  useEffect(() => {
+    if (!offersStay(tour)) return setParty({});
+    setParty((p) => ({
+      ...(tour?.rooms?.enabled ? { rooms: defaultRooms(count) } : {}),
+      ...(tour?.childPrice?.enabled
+        ? { childCount: Math.min(p.childCount || 0, Math.max(0, count - 1)) }
+        : {}),
+    }));
+  }, [count, tour?.id]);
+  // Sunucuya giden seçim: oda dağılımı yolcu sayısını tutmuyorsa (kullanıcı düzenlerken)
+  // teklif varsayılan dağılımla hesaplanır; sonraki adıma geçiş ayrıca engellenir.
+  const partyBody = offersStay(tour)
+      ? {
+          party: {
+            ...(party.rooms && roomCapacity(party.rooms) === count ? { rooms: party.rooms } : {}),
+            ...(party.childCount ? { childCount: party.childCount } : {}),
+          },
+        }
+      : {},
+    partyKey = JSON.stringify(partyBody);
   useEffect(() => {
     setCount((current) =>
       Math.min(current, vehicle.sellableSeats, MAX_SEATS),
@@ -275,6 +309,7 @@ export function Booking({ catalog }: { catalog: Catalog }) {
     setQuoteBusy(true);
     post<{
       subtotal: number;
+      party?: Party | null;
       discount: number;
       transfer?: PricedTransfer | null;
       total: number;
@@ -282,6 +317,7 @@ export function Booking({ catalog }: { catalog: Catalog }) {
     }>("/reservations/quote", {
       departureId: vehicleId,
       count,
+      ...partyBody,
       ...(couponId ? { couponId } : {}),
       ...(transfer
         ? {
@@ -313,6 +349,7 @@ export function Booking({ catalog }: { catalog: Catalog }) {
     transfer?.point,
     transfer?.destination,
     transfer?.direction,
+    partyKey,
   ]);
   // 3. adım: sunucunun ürettiği ön bilgilendirme formu (kayıtta aynı metin saklanır).
   useEffect(() => {
@@ -334,6 +371,7 @@ export function Booking({ catalog }: { catalog: Catalog }) {
           };
         }),
         paymentMode: mode,
+        ...partyBody,
         ...(couponId ? { couponId } : {}),
         ...(transfer ? { transfer } : {}),
       },
@@ -662,6 +700,7 @@ export function Booking({ catalog }: { catalog: Catalog }) {
         consents,
         ...(count > 1 ? { othersDeclaration } : {}),
         marketingConsent,
+        ...partyBody,
         ...(couponId ? { couponId } : {}),
         ...(transfer ? { transfer } : {}),
         ...(pickupOffered && trip.pickupAddress.trim()
@@ -1281,6 +1320,13 @@ export function Booking({ catalog }: { catalog: Catalog }) {
                   );
                   return;
                 }
+                if (party.rooms && roomCapacity(party.rooms) !== count) {
+                  setError(
+                    t("Oda dağılımı {n} yolcuya göre olmalı. Lütfen odaları düzenleyin.", { n: count }),
+                  );
+                  document.querySelector(".stay-picker")?.scrollIntoView({ block: "center" });
+                  return;
+                }
                 goStep(2);
               }}
             >
@@ -1537,6 +1583,16 @@ export function Booking({ catalog }: { catalog: Catalog }) {
                   />
                 </label>
               </div>
+              {offersStay(tour) && (
+                <StayPicker
+                  rooms={tour?.rooms}
+                  childPrice={tour?.childPrice}
+                  unitPrice={departure?.price || tour?.price || 0}
+                  count={count}
+                  value={party}
+                  onChange={setParty}
+                />
+              )}
               {/* Yolculuk ayrıntıları: hepsi isteğe bağlı, fiyatı değiştirmez. Acente
                   her rezervasyondan sonra bunları sormak için aramak zorunda kalmasın. */}
               <div
@@ -1607,9 +1663,13 @@ export function Booking({ catalog }: { catalog: Catalog }) {
                       <span>{t("Çocuk koltuğu gerekiyor")}</span>
                     </label>
                     <small className="trip-hint">
-                      {t(
-                        "Koltuk kullanan her çocuk yolcu sayısına dahildir. Fiyat bu adımda değişmez; çocuk indirimi ve çocuk koltuğu için acentemiz sizinle iletişime geçer.",
-                      )}
+                      {tour?.childPrice?.enabled
+                        ? t(
+                            "Koltuk kullanan her çocuk yolcu sayısına dahildir. Çocuk fiyatı yukarıdaki çocuk sayısına göre hesaplanır; çocuk koltuğu için acentemiz sizinle iletişime geçer.",
+                          )
+                        : t(
+                            "Koltuk kullanan her çocuk yolcu sayısına dahildir. Fiyat bu adımda değişmez; çocuk indirimi ve çocuk koltuğu için acentemiz sizinle iletişime geçer.",
+                          )}
                     </small>
                   </div>
                 )}
@@ -2046,6 +2106,17 @@ export function Booking({ catalog }: { catalog: Catalog }) {
                 <p className="error" role="alert">
                   {quoteError}
                 </p>
+              )}
+              {quote?.party && (
+                <div className="summary-party">
+                  {quote.party.lines.map((l) => (
+                    <div key={l.key}>
+                      <span>{partyLineLabel(l, quote.party!, t)}</span>
+                      <span>{l.amount < 0 ? "−" + currency(-l.amount) : currency(l.amount)}</span>
+                    </div>
+                  ))}
+                  {quote.party.rooms && <small>{roomsLabel(quote.party.rooms, t)}</small>}
+                </div>
               )}
               {quote && quote.discount > 0 && (
                 <div className="coupon-savings">

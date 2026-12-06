@@ -17,7 +17,10 @@ import {
   Expand,
   FileCheck2,
   BellRing,
+  BedDouble,
+  Lock,
 } from "lucide-react";
+import { childUnitPrice } from "../lib/stay";
 import { Reviews } from "../components/Reviews";
 import { RequestForm } from "../components/RequestForm";
 import { api } from "../lib/api";
@@ -39,6 +42,7 @@ import {
   type Departure,
   type Hotel,
   type Article,
+  type Tour,
   DEFAULT_PICKUP,
 } from "../lib/types";
 export function TourDetail({ catalog }: { catalog: Catalog }) {
@@ -229,6 +233,19 @@ export function TourDetail({ catalog }: { catalog: Catalog }) {
               </div>
             )}
           </div>
+          {t.privateTour?.enabled && (
+            <p className="private-tour-banner" role="note">
+              <Lock size={16} />
+              <span>
+                <strong>
+                  {t.privateTour.groupName
+                    ? tx("{group} için özel tur", { group: t.privateTour.groupName })
+                    : tx("Gruba özel tur")}
+                </strong>
+                {tx("Bu tur yalnız bağlantıyı paylaştığımız misafirler için hazırlandı; sitede listelenmez.")}
+              </span>
+            </p>
+          )}
           <div className="kp-strip kp-detail-strip" ref={strip}>
             <dl className="kp-facts">
               <div>
@@ -497,14 +514,18 @@ export function TourDetail({ catalog }: { catalog: Catalog }) {
                   <strong>{currency(startingPrice)}</strong>
                   <span>{demand ? tx("tahmini kişi başı fiyat") : tx("kişi başı başlangıç fiyatı")}</span>
                 </>
-              ) : (
+              ) : t.privateTour?.enabled && t.privateTour.priceText ? null : (
                 <>
                   <strong className="booking-price-ask">{tx("Fiyat için arayın")}</strong>
                   <span>{tx("Fiyat, tur tarihi kesinleşince duyurulur.")}</span>
                 </>
               )}
+              {t.privateTour?.enabled && t.privateTour.priceText && (
+                <p className="private-price-text">{t.privateTour.priceText}</p>
+              )}
             </div>
           </div>
+          <StayPriceNote tour={t} unitPrice={startingPrice} />
           {demand ? (
             <div className="demand-note">
               <p>
@@ -692,5 +713,53 @@ export function TourDetail({ catalog }: { catalog: Catalog }) {
         />
       )}
     </>
+  );
+}
+
+// Konaklama ve çocuk fiyatı bilgisi: tek kişilik farkı rezervasyondan önce açıkça yazar.
+function StayPriceNote({ tour, unitPrice }: { tour: Tour; unitPrice: number }) {
+  const { t: tx } = useLang(),
+    rooms = tour.rooms?.enabled ? tour.rooms : null,
+    child = tour.childPrice?.enabled ? tour.childPrice : null;
+  if (!rooms && !child) return null;
+  return (
+    <div className="stay-price-note">
+      <h3>
+        <BedDouble size={16} /> {rooms ? tx("Konaklama ve çocuk fiyatları") : tx("Çocuk fiyatı")}
+      </h3>
+      <ul>
+        {rooms && <li>{tx("Fiyat çift kişilik odada kişi başıdır.")}</li>}
+        {rooms && rooms.single > 0 && (
+          <li>
+            {tx("Tek kişilik konaklamada oda başı {amount} fiyat farkı alınır.", {
+              amount: currency(rooms.single),
+            })}
+          </li>
+        )}
+        {rooms && rooms.triple > 0 && (
+          <li>
+            {tx("Üç kişilik odada kişi başı {amount} indirim uygulanır.", { amount: currency(rooms.triple) })}
+          </li>
+        )}
+        {child && (
+          <li>
+            {child.mode === "fixed"
+              ? tx("{from}–{to} yaş çocuk: {amount}", {
+                  from: child.infantMaxAge + 1,
+                  to: child.maxAge,
+                  amount: currency(childUnitPrice(child, unitPrice || tour.price)),
+                })
+              : tx("{from}–{to} yaş çocuk: %{p} indirimli", {
+                  from: child.infantMaxAge + 1,
+                  to: child.maxAge,
+                  p: child.value,
+                })}
+          </li>
+        )}
+        {child && (
+          <li>{tx("{age} yaş ve altı bebekler koltuk almaz, ücretsizdir.", { age: child.infantMaxAge })}</li>
+        )}
+      </ul>
+    </div>
   );
 }

@@ -3517,3 +3517,49 @@ html:has(.kp .site-header) {
     transition: none;
   }
 }
+/* Gruba özel tur: fiyat metni, sayfa üstü notu; konaklama/çocuk fiyat bilgisi */
+.kp .rk-price-card .private-price-text {
+  position: relative;
+  margin: 10px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.kp .private-tour-banner {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 14px 0 0;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--tone, #1a2846) 10%, #fff);
+  color: var(--kp-ink, #1a2846);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.kp .private-tour-banner svg {
+  flex: none;
+  margin-top: 3px;
+}
+.kp .private-tour-banner strong {
+  display: block;
+}
+.kp .stay-price-note {
+  margin: 0 0 18px;
+  padding: 14px 16px;
+  border: 1px dashed var(--kp-rule, #c9d2dc);
+  border-radius: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.kp .stay-price-note h3 {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+.kp .stay-price-note ul {
+  margin: 0;
+  padding-left: 18px;
+}

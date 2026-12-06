@@ -509,4 +509,47 @@ export const booking: Record<string, string> = {
   "ön kayıt": "pre-registration",
   "Bu tarih yeterli talep olursa yapılacak; şu an koltuk satılmıyor.":
     "This date runs if enough people sign up; seats aren't on sale yet.",
+  // Konaklama, oda dağılımı, çocuk fiyatı ve gruba özel tur (Aralık 2026)
+  "Konaklama ve çocuklar": "Rooms and children",
+  "Çocuk yolcular": "Child passengers",
+  "Koltuklu çocuk ({from}–{to} yaş)": "Children with a seat (ages {from}–{to})",
+  "Çocuk fiyatı {price}": "Child price {price}",
+  "{age} yaş ve altı bebekler koltuk almaz, ücretsizdir; yolcu sayısına eklemeyin.":
+    "Infants aged {age} and under travel free without a seat; don't count them as passengers.",
+  "Fiyat çift kişilik odada kişi başıdır.": "Prices are per person in a double room.",
+  "Tek kişilik odada {amount} fark alınır.": "A single room costs {amount} extra.",
+  "Üç kişilik odada kişi başı {amount} indirim.": "A triple room is {amount} less per person.",
+  "Çift kişilik oda": "Double room",
+  "Üç kişilik oda": "Triple room",
+  "Tek kişilik oda": "Single room",
+  "+{amount} oda başı": "+{amount} per room",
+  "{n} yolcunun hepsi odalara yerleşti.": "All {n} passengers have a room.",
+  "{n} yolcu daha bir odaya yerleşmeli.": "{n} more passenger(s) need a room.",
+  "Odalar yolcu sayısından {n} kişi fazla.": "The rooms hold {n} more than the passengers.",
+  "{label}: azalt": "{label}: decrease",
+  "{label}: artır": "{label}: increase",
+  "{n} çift": "{n} double",
+  "{n} üç kişilik": "{n} triple",
+  "{n} tek kişilik": "{n} single",
+  oda: "room(s)",
+  "{n} yetişkin": "{n} adult(s)",
+  "{n} çocuk": "{n} child(ren)",
+  "Tek kişilik oda farkı × {n}": "Single room supplement × {n}",
+  "Üç kişilik oda indirimi × {n} kişi": "Triple room discount × {n} people",
+  "Oda dağılımı {n} yolcuya göre olmalı. Lütfen odaları düzenleyin.":
+    "The rooms must fit {n} passengers. Please adjust the rooms.",
+  "Koltuk kullanan her çocuk yolcu sayısına dahildir. Çocuk fiyatı yukarıdaki çocuk sayısına göre hesaplanır; çocuk koltuğu için acentemiz sizinle iletişime geçer.":
+    "Every child using a seat counts as a passenger. The child price follows the number of children above; we'll contact you about a child seat.",
+  "{group} için özel tur": "Private tour for {group}",
+  "Gruba özel tur": "Private group tour",
+  "Bu tur yalnız bağlantıyı paylaştığımız misafirler için hazırlandı; sitede listelenmez.":
+    "This tour was prepared only for guests we shared the link with; it isn't listed on the site.",
+  "Konaklama ve çocuk fiyatları": "Room and child prices",
+  "Çocuk fiyatı": "Child price",
+  "Tek kişilik konaklamada oda başı {amount} fiyat farkı alınır.":
+    "A single room costs {amount} extra per room.",
+  "Üç kişilik odada kişi başı {amount} indirim uygulanır.": "A triple room is {amount} less per person.",
+  "{from}–{to} yaş çocuk: {amount}": "Children aged {from}–{to}: {amount}",
+  "{from}–{to} yaş çocuk: %{p} indirimli": "Children aged {from}–{to}: {p}% off",
+  "{age} yaş ve altı bebekler koltuk almaz, ücretsizdir.": "Infants aged {age} and under travel free without a seat.",
 };

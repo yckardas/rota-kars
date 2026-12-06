@@ -6840,3 +6840,83 @@ html:has(.kp) {
     transform: none;
   }
 }
+/* 2. adım: oda dağılımı ve koltuklu çocuk sayısı (konaklamalı turlar) */
+.kp .stay-picker {
+  display: grid;
+  gap: 6px;
+  margin: 8px 0 18px;
+}
+.kp .stay-picker .trip-hint {
+  display: flex;
+  gap: 6px;
+  align-items: flex-start;
+  margin: 2px 0 6px;
+}
+.kp .stay-picker .trip-hint svg {
+  flex: none;
+  margin-top: 3px;
+}
+.kp .stay-stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--kp-hair);
+  font-size: 15px;
+}
+.kp .stay-stepper > span {
+  display: grid;
+  gap: 2px;
+}
+.kp .stay-stepper small {
+  font-size: 13px;
+  color: var(--kp-ink-2);
+}
+.kp .stay-stepper-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.kp .stay-stepper-controls button {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--kp-rule);
+  border-radius: 50%;
+  background: var(--kp-card);
+  color: var(--kp-ink);
+  cursor: pointer;
+}
+.kp .stay-stepper-controls button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.kp .stay-stepper-controls output {
+  min-width: 1.5ch;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.kp .stay-check {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: var(--kp-red-d);
+}
+.kp .stay-check.ok {
+  color: var(--kp-ink-2);
+}
+/* Özet: oda/çocuk dökümü */
+.kp .summary-party {
+  display: grid;
+  gap: 2px;
+  margin: 8px 0;
+  font-size: 13px;
+  color: var(--kp-ink-2);
+}
+.kp .summary-party div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}

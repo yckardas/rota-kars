@@ -394,8 +394,9 @@ export function pageMeta(path, base) {
     };
   }
   const tourMatch = p.match(/^\/turlar\/([^/]+)$/);
-  const tour = tourMatch && publicTours().find((t) => t.id === tourMatch[1]);
+  const tour = tourMatch && visibleTours().find((t) => t.id === tourMatch[1]);
   if (tour) {
+    const privateTour = Boolean(tour.privateTour?.enabled);
     graph.push(
       tourLd(base, tour),
       crumbs(base, [
@@ -405,7 +406,7 @@ export function pageMeta(path, base) {
     );
     return {
       status: 200,
-      index: true,
+      index: !privateTour,
       path: p,
       alternate: "/en" + p,
       type: "product",
@@ -596,8 +597,11 @@ export function robotsTxt(base, env) {
   ].join("\n");
 }
 
-// Sitede görünen turlar: panelden kopyalanıp yayınlanmamış (taslak) turlar hariç.
-const publicTours = () => tours.filter((t) => !t.hidden);
+// Bağlantıyla açılabilen turlar: panelden kopyalanıp yayınlanmamış (taslak) turlar hariç.
+const visibleTours = () => tours.filter((t) => !t.hidden);
+// Sitede listelenen turlar: gruba özel turlar da hariç (yalnız bağlantıyla açılır,
+// site haritasına ve arama motoru dizinine girmez).
+const publicTours = () => visibleTours().filter((t) => !t.privateTour?.enabled);
 export function sitemapXml(base) {
   const paths = [
     ...Object.keys(STATIC),

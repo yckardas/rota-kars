@@ -1,4 +1,5 @@
 import { localeOf } from "./i18n";
+import type { ChildPriceConfig, Party, PrivateTourConfig, RoomsConfig } from "./stay";
 import type {
   PricedTransfer,
   TransferBooking,
@@ -57,6 +58,11 @@ export type Tour = {
   documents?: string[];
   minParticipants?: number;
   minNoticeHours?: number;
+  // Oda dağılımı ve çocuk fiyatı (panelden; bkz. lib/stay.ts).
+  rooms?: RoomsConfig;
+  childPrice?: ChildPriceConfig;
+  // Gruba özel tur: listelenmez, yalnız bağlantıyla açılır.
+  privateTour?: PrivateTourConfig;
   source: string;
 };
 export type Story = {
@@ -273,6 +279,8 @@ export type Reservation = {
   subtotal?: number;
   discount_amount?: number;
   discount_percent?: number;
+  // Oda/çocuk dökümü (konaklamalı turda; ayar kapalıysa null).
+  party?: Party | null;
   coupon_id?: string | null;
   // Kullanılan üyelik kuponu (panel yanıtında; kupon yoksa null).
   coupon?: {

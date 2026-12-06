@@ -97,6 +97,7 @@ test("copy starts as a hidden draft with the source's content and vehicle plan",
     name: "Günübirlik Tiflis",
     custom: true,
     hidden: true,
+    private: false,
     sourceId: "tiflis",
   });
   assert.equal(list.find((x) => x.id === "tiflis").custom, false);
