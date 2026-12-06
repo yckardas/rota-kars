@@ -1,4 +1,4 @@
-import { normalizeTransfer, tierFor, transferLine } from "./transfer.mjs";
+import { normalizeTransfer, priceTransfer, tierFor, transferLine } from "./transfer.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { AppError } from "./store.mjs";
 import { fromJson } from "./database.mjs";
@@ -18,6 +18,7 @@ import { pickupOf, transferDetailLines, transferEnglish, transferTitle } from ".
 import { countryName } from "./passenger-id.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
+import { choiceOf, priceParty } from "./stay.mjs";
 const longExpiry = (now) => now + 365 * 86400000;
 const MANUAL_METHODS = ["cash", "bank_transfer", "pos"];
 // Binen koltuklar: eski kayıtlarda (koltuk listesi yokken) okutulan biletin tüm
@@ -242,6 +243,73 @@ export async function createWorkflow(
       kind,
       dedupeKey: kind + ":" + r.reference,
     });
+  // Kayıttaki oda/çocuk seçimi; yolcu sayısı değiştiyse (yolcu çıkarma) oda dağılımı
+  // geçersizdir, varsayılan dağılım kullanılır.
+  const partyChoice = (r, count = r.seats.length) => {
+    const choice = choiceOf(r.party);
+    if (r.party && r.party.count !== count)
+      return { childCount: Math.min(choice.childCount || 0, Math.max(0, count - 1)) };
+    return choice;
+  };
+  // Yolcu ekleme hesabı (yolcu çıkarmanın tersi; yalnız panel). Yeni yolcular aynı
+  // sefere, seferin güncel fiyatıyla eklenir. Oda/çocuk fiyatı açık turda bütün kayıt
+  // yeni dağılımla hesaplanır, fark eklenir (tek kişilik odada kalan yolcuya eş
+  // eklenince tek kişilik farkı düşer). Kupon indirimi aynen kalır (yeni yolculara
+  // ek indirim yapılmaz). Transfer grup fiyatı yeni kişi kademesine göre güncellenir;
+  // tabloda fiyat yoksa aynen kalır.
+  const additionPlan = async (r, { seats, party = null }) => {
+    if (r.kind === "transfer")
+      throw new AppError(409, "Transfer rezervasyonuna yolcu eklenemez; kişi sayısı değişecekse iptal edip yeniden oluşturun.");
+    if (!["pending_agency", "confirmed"].includes(r.status))
+      throw new AppError(409, "Bu kayda yolcu eklenemez.");
+    const added = [...new Set(seats)];
+    if (!added.length || added.length !== seats.length)
+      throw new AppError(400, "Eklenecek her yolcu için ayrı bir koltuk seçin.");
+    const d = await departures.get(r.departure_id, { allowClosed: true, allowPast: true }),
+      sellable = (fromJson(r.vehicle_json, null) || d.vehicle)?.sellableSeats || d.vehicle.sellableSeats;
+    if (added.some((n) => n < 1 || n > sellable))
+      throw new AppError(400, `Yalnızca 1–${sellable} numaralı yolcu koltukları seçilebilir.`);
+    if (added.some((n) => r.seats.includes(n)))
+      throw new AppError(400, "Seçilen koltuk zaten bu rezervasyonda.");
+    const taken = await db.one("seat_locks", {
+      _id: { $in: added.map((n) => `${r.departure_id}:${n}`) },
+      expires_at: { $gt: clock() },
+    });
+    if (taken) throw new AppError(409, `Koltuk ${taken.seat} dolu. Boş bir koltuk seçin.`);
+    const tour = tours.find((t) => t.id === r.tourId),
+      oldCount = r.seats.length,
+      count = oldCount + added.length,
+      oldTransfer = r.transfer_amount || 0,
+      kept = r.discount_amount || 0,
+      fee = r.cancellation_fee || 0,
+      oldSubtotal = r.subtotal ?? r.total - oldTransfer + kept - fee,
+      // Önceki yolcular sözleşmedeki fiyatla kalır; fark seferin güncel fiyatıyla eklenir.
+      before = priceParty(tour, d.price, oldCount, partyChoice(r)),
+      after = priceParty(tour, d.price, count, party || partyChoice(r, count)),
+      extra = Math.max(0, after.subtotal - before.subtotal),
+      subtotal = oldSubtotal + extra;
+    let transfer = r.transfer || null;
+    if (transfer) {
+      const config = normalizeTransfer((await operations?.get(r.tourId))?.transfer);
+      try {
+        transfer = priceTransfer(config, transfer, count) || transfer;
+      } catch {
+        // Yeni kişi sayısı için tabloda fiyat yok: eski transfer tutarı korunur.
+      }
+    }
+    const total = subtotal - kept + (transfer?.amount || 0) + fee;
+    return {
+      seats: added,
+      count,
+      price: d.price,
+      extra,
+      subtotal,
+      party: after.party,
+      transfer,
+      total,
+      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+    };
+  };
   // Yolcu çıkarma (kısmi iptal) hesabı. Kişi başı bedel kayıttaki sözleşme fiyatıdır (tur
   // fiyatı sonradan değişmiş olsa da). Yüzde kuponu kalan yolculara yeniden uygulanır, TL
   // kuponu kalan bedeli aşmayacak şekilde korunur. Transfer grup fiyatıdır: kişi kademesi
@@ -727,7 +795,10 @@ export async function createWorkflow(
           transfer = r.transfer_amount || 0,
           kept = r.discount_amount || 0,
           fee = r.cancellation_fee || 0,
-          subtotal = sameDeparture ? (r.subtotal ?? r.total - transfer + kept - fee) : d.price * seats.length,
+          repriced = sameDeparture
+            ? null
+            : priceParty(tours.find((t) => t.id === d.tour_id), d.price, seats.length, partyChoice(r)),
+          subtotal = sameDeparture ? (r.subtotal ?? r.total - transfer + kept - fee) : repriced.subtotal,
           discount = sameDeparture
             ? kept
             : r.discount_percent
@@ -765,6 +836,7 @@ export async function createWorkflow(
               : {}),
             vehicle_json: d.vehicle,
             subtotal,
+            ...(repriced ? { party: repriced.party } : {}),
             discount_amount: subtotal - tourTotal,
             total,
             // Turda ödenecek kayıt kapora istemez; tam ödeme tam, kapora %30 kalır.
@@ -944,6 +1016,73 @@ export async function createWorkflow(
                 ? `\nKesintisiz iptal süresi geçtiği için çıkarılan yolcuların kapora payı ${tl(plan.fee)} TL iade edilmez.`
                 : "") +
               (refundNote ? "\n" + refundNote : ""),
+          },
+        );
+        return updated;
+      });
+    },
+    // Panelden yolcu ekleme önizlemesi.
+    async additionQuote(reference, input) {
+      const r = await api.get(reference),
+        plan = await additionPlan(r, input);
+      return { ...plan, totalBefore: r.total, netPaid: r.net_paid, balance: Math.max(0, plan.total - r.net_paid) };
+    },
+    // Yeni yolcular aynı sefere eklenir: koltukları kayda kilitlenir, bedel ve kapora
+    // yeniden yazılır, müşteriye e-posta gider. passengerDetails isteğe bağlıdır
+    // (U-ETDS için sonradan Yolcular sekmesinden tamamlanabilir).
+    async addPassengers(reference, { seats, passengers, passengerDetails = [], party = null }) {
+      return tx(async () => {
+        await cleanup();
+        const r = await api.get(reference);
+        if (passengers.length !== seats.length)
+          throw new AppError(400, "Her eklenen koltuk için bir yolcu adı girin.");
+        const plan = await additionPlan(r, { seats, party }),
+          details = [
+            ...r.seats.map((_, i) => r.passenger_details?.[i] ?? null),
+            ...seats.map((_, i) => passengerDetails[i] ?? null),
+          ],
+          lock = await db.one("seat_locks", { owner: r.reference }),
+          expires = lock?.expires_at || (r.status === "confirmed" || r.net_paid > 0 ? longExpiry(clock()) : r.expires_at);
+        for (const seat of seats)
+          await db.upsert("seat_locks", `${r.departure_id}:${seat}`, {
+            departure_id: r.departure_id,
+            seat,
+            owner: r.reference,
+            expires_at: expires,
+          });
+        await db.update(
+          "reservations",
+          { _id: r.id },
+          {
+            seats: [...r.seats, ...seats],
+            passengers: [...r.passengers, ...passengers],
+            passenger_details: pii ? pii.sealDetails(details) : details,
+            subtotal: plan.subtotal,
+            party: plan.party,
+            transfer: plan.transfer,
+            transfer_amount: plan.transfer?.amount || 0,
+            total: plan.total,
+            deposit: plan.deposit,
+          },
+        );
+        await audit(r, "passengers_added", {
+          seats,
+          names: passengers,
+          amount: plan.total - r.total,
+          totalBefore: r.total,
+          totalAfter: plan.total,
+        });
+        const updated = await api.get(reference);
+        await notify(
+          updated,
+          "passengers_added",
+          "Rezervasyonunuza yolcu eklendi.",
+          "passengers_added:" + r.reference + ":" + randomUUID(),
+          {
+            extra:
+              `Eklenen yolcu: ${passengers.join(", ")} (koltuk ${seats.join(", ")}).\n` +
+              `Güncel tur bedeli: ${tl(plan.total)} TL (önceki ${tl(r.total)} TL).` +
+              (updated.balance_due > 0 ? `\nKalan ödeme: ${tl(updated.balance_due)} TL.` : ""),
           },
         );
         return updated;

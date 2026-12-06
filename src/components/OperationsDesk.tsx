@@ -15,6 +15,7 @@ import {
   MessageCircle,
   UserX,
   UserMinus,
+  UserPlus,
   Trash2,
   Send,
   MapPin,
@@ -40,6 +41,7 @@ import {
   type Departure,
   type FleetVehicle,
   type Reservation,
+  type Tour,
   DEFAULT_PICKUP,
 } from "../lib/types";
 import { SeatMap } from "./SeatMap";
@@ -48,6 +50,8 @@ import { NewReservation } from "./admin/NewReservation";
 import { CardRefunds } from "./admin/CardRefunds";
 import { CancelDialog } from "./admin/CancelDialog";
 import { RemovePassengersDialog } from "./admin/RemovePassengersDialog";
+import { AddPassengersDialog } from "./admin/AddPassengersDialog";
+import { roomsLabel } from "../lib/stay";
 import { PaymentLink } from "./admin/PaymentLink";
 import { DepartureCalendar } from "./admin/DepartureCalendar";
 import { isNativeApp } from "../lib/native";
@@ -796,6 +800,7 @@ const AUDIT_LABELS: Record<string, string> = {
   passengers_updated: "Yolcu adları güncellendi",
   pickup_updated: "Alınış yeri güncellendi",
   passengers_removed: "Yolcu çıkarıldı",
+  passengers_added: "Yolcu eklendi",
   completed: "Tur tamamlandı",
   checked_in: "Bilet okutuldu (bindi)",
   boarding_updated: "Biniş güncellendi",
@@ -1178,6 +1183,7 @@ export function ReservationManager({
           reload={load}
           close={() => setSelected("")}
           paymentsOn={Boolean(catalog.payment?.enabled)}
+          tour={catalog.tours.find((t) => t.id === booking.tourId)}
         />
       )}
     </>
@@ -1309,8 +1315,10 @@ function BookingControls({
   reload,
   close,
   paymentsOn = false,
+  tour,
 }: {
   booking: Reservation;
+  tour?: Tour;
   tourName: string;
   busy: boolean;
   action: (ref: string, path: string, body?: unknown, done?: string) => Promise<boolean>;
@@ -1327,6 +1335,7 @@ function BookingControls({
     [refundKind, setRefundKind] = useState<"card" | "manual">(hasCard ? "card" : "manual"),
     [cancelOpen, setCancelOpen] = useState(false),
     [removeOpen, setRemoveOpen] = useState(false),
+    [addOpen, setAddOpen] = useState(false),
     [departures, setDepartures] = useState<Departure[]>([]),
     [target, setTarget] = useState(""),
     [selected, setSelected] = useState<number[]>([]),
@@ -1606,6 +1615,11 @@ function BookingControls({
               <UserX size={15} /> Gelmedi
             </button>
           )}
+          {activeBooking && r.kind !== "transfer" && (
+            <button className="btn btn-outline btn-small" disabled={busy} onClick={() => setAddOpen(true)}>
+              <UserPlus size={15} /> Yolcu ekle
+            </button>
+          )}
           {activeBooking && r.seats.length > 1 && (
             <button className="btn btn-outline btn-small" disabled={busy} onClick={() => setRemoveOpen(true)}>
               <UserMinus size={15} /> Yolcu çıkar
@@ -1796,6 +1810,9 @@ function BookingControls({
         ) : null}
         {cancelOpen && <CancelDialog booking={r} onClose={() => setCancelOpen(false)} onDone={reload} />}
         {removeOpen && <RemovePassengersDialog booking={r} onClose={() => setRemoveOpen(false)} onDone={reload} />}
+        {addOpen && (
+          <AddPassengersDialog booking={r} tour={tour} onClose={() => setAddOpen(false)} onDone={reload} />
+        )}
       </section>
     </Modal>
   );
@@ -2375,13 +2392,38 @@ function PriceBreakdown({ r }: { r: Reservation }) {
   const discount = Number(r.discount_amount) || 0,
     transfer = Number(r.transfer_amount) || 0,
     fee = Number(r.cancellation_fee) || 0;
-  if (r.kind === "transfer" || !r.subtotal || (!discount && !transfer && !fee)) return null;
+  // Oda/çocuk dökümü yalnız yolcu sayısı kayıttakiyle aynıysa güncel (yolcu çıkarmada eskir).
+  const party = r.party && r.party.count === r.seats.length ? r.party : null;
+  if (r.kind === "transfer" || !r.subtotal || (!discount && !transfer && !fee && !party)) return null;
   return (
     <dl className="price-breakdown" aria-label="Fiyat dökümü">
-      <div>
-        <dt>Tur bedeli</dt>
-        <dd>{currency(r.subtotal)}</dd>
-      </div>
+      {party ? (
+        <>
+          {party.lines.map((l) => (
+            <div key={l.key} className={l.amount < 0 ? "discount" : ""}>
+              <dt>{l.label}</dt>
+              <dd>{l.amount < 0 ? "−" + currency(-l.amount) : currency(l.amount)}</dd>
+            </div>
+          ))}
+          {party.rooms && (
+            <div>
+              <dt>Oda dağılımı</dt>
+              <dd>{roomsLabel(party.rooms, (s, v) => s.replace(/\{(\w+)\}/g, (_, k) => String(v?.[k] ?? "")))}</dd>
+            </div>
+          )}
+          {party.lines.length > 1 && (
+            <div>
+              <dt>Tur bedeli</dt>
+              <dd>{currency(r.subtotal)}</dd>
+            </div>
+          )}
+        </>
+      ) : (
+        <div>
+          <dt>Tur bedeli</dt>
+          <dd>{currency(r.subtotal)}</dd>
+        </div>
+      )}
       {discount > 0 && (
         <div className="discount">
           <dt>Kupon indirimi{couponLabel(r) ? ` (${couponLabel(r)})` : ""}</dt>

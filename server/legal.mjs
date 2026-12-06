@@ -3,6 +3,7 @@
 // kaydına yazılır ve müşteriye e-postayla gider. Kaynak taslaklar: docs/yasal/.
 // Metin değişirse LEGAL_VERSION yükseltilir; kayıtta hangi sürümün onaylandığı kalır.
 import { transferLine } from "./transfer.mjs";
+import { roomsLabel } from "./stay.mjs";
 import { business, tours } from "./catalog.mjs";
 import {
   TRANSFER_FREE_CANCEL_HOURS,
@@ -206,7 +207,7 @@ export function preInfoText(data, b = business) {
         : "",
     ]),
     section("5. Fiyat ve ödeme", [
-      `Kişi başı fiyat: ${tl(data.unitPrice)} × ${data.count} kişi`,
+      ...priceLines(data),
       data.discount ? `Kupon indirimi: -${tl(data.discount)}` : "",
       data.transfer ? `${transferLine(data.transfer)}: ${tl(data.transfer.amount)} (grup başına)` : "",
       `Toplam (KDV dahil): ${tl(data.total)}`,
@@ -290,7 +291,7 @@ export function contractText(data, b = business) {
       `Yolcular ve koltuklar: ${data.passengers.map((p) => `${p.name}${p.seat != null ? " (" + p.seat + ")" : ""}`).join(", ")}`,
     ]),
     section("Madde 4. Fiyat ve ödeme", [
-      `Toplam bedel ${tl(data.total)} (KDV dahil); kişi başı ${tl(data.unitPrice)} × ${data.count} kişi${data.discount ? `, kupon indirimi ${tl(data.discount)}` : ""}${data.transfer ? `, ek hizmet olarak ${transferLine(data.transfer).replace(/^Transfer: /, "transfer (")}) ${tl(data.transfer.amount)}` : ""}.`,
+      `Toplam bedel ${tl(data.total)} (KDV dahil); ${priceSummary(data)}${data.discount ? `, kupon indirimi ${tl(data.discount)}` : ""}${data.transfer ? `, ek hizmet olarak ${transferLine(data.transfer).replace(/^Transfer: /, "transfer (")}) ${tl(data.transfer.amount)}` : ""}.`,
       `Onay için toplam bedelin %${pct}'u kapora olarak ödenir; kalan bedel en geç tur günü hareketten önce ödenir. Müşteri dilerse bedelin tamamını baştan ödeyebilir.`,
       "Ödemeler sitedeki güvenli ödeme formunda kartla (Vakıfbank sanal POS, 3D Secure), Acente'nin banka hesabına havale/EFT ile veya Acente ofisinde nakit yapılır. Kart bilgileri Acente'nin veritabanına yazılmaz ve saklanmaz.",
       "Sözleşme kurulduktan sonra toplam bedel artırılmaz.",
@@ -337,6 +338,22 @@ export function contractText(data, b = business) {
   return parts.filter(Boolean).join("\n\n");
 }
 
+// Tur bedelinin satırları: oda/çocuk dökümü varsa onun satırları, yoksa kişi başı × kişi.
+function priceLines(data) {
+  if (!data.party?.lines?.length)
+    return [`Kişi başı fiyat: ${tl(data.unitPrice)} × ${data.count} kişi`];
+  return [
+    `Kişi başı fiyat (çift kişilik odada): ${tl(data.party.unit)}`,
+    ...data.party.lines.map((l) => `${l.label}: ${l.amount < 0 ? "-" + tl(-l.amount) : tl(l.amount)}`),
+    data.party.rooms ? `Oda dağılımı: ${roomsLabel(data.party.rooms)}` : "",
+  ];
+}
+const priceSummary = (data) =>
+  data.party?.lines?.length
+    ? data.party.lines
+        .map((l) => `${l.label.toLocaleLowerCase("tr-TR")} ${l.amount < 0 ? "-" + tl(-l.amount) : tl(l.amount)}`)
+        .join(", ")
+    : `kişi başı ${tl(data.unitPrice)} × ${data.count} kişi`;
 // Rezervasyon kaydından (workflow.get çıktısı) metin verisi.
 export function legalDataFromReservation(
   r,
@@ -359,6 +376,8 @@ export function legalDataFromReservation(
       ? Math.round((r.subtotal || r.total) / r.seats.length)
       : r.total,
     count: r.seats.length,
+    // Yolcu çıkarmadan sonra döküm eskir; o zaman kişi başı satırı yazılır.
+    party: r.party && r.party.count === r.seats.length ? r.party : null,
     discount: r.discount_amount || 0,
     transfer: r.transfer || null,
     total: r.total,

@@ -13,7 +13,16 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, post } from "../../lib/api";
-import type { Catalog } from "../../lib/types";
+import { currency, type Catalog } from "../../lib/types";
+import {
+  childUnitPrice,
+  emptyChildPrice,
+  emptyPrivateTour,
+  emptyRooms,
+  type ChildPriceConfig,
+  type PrivateTourConfig,
+  type RoomsConfig,
+} from "../../lib/stay";
 import { MediaUploadButton } from "../MediaUpload";
 
 type Itinerary = { time: string; title: string; text: string };
@@ -38,6 +47,9 @@ type TourFields = {
   minParticipants: number;
   minNoticeHours: number;
   cardLabel?: string;
+  rooms?: RoomsConfig;
+  childPrice?: ChildPriceConfig;
+  privateTour?: PrivateTourConfig;
 };
 type BusinessFields = Record<
   "phone" | "mobile" | "email" | "address" | "hours" | "whatsapp" | "whatsappLabel" | "instagram" | "facebook" | "mapsUrl",
@@ -50,7 +62,7 @@ const MAX_VEHICLES = 8,
   MAX_VEHICLE_PHOTOS = 10;
 type Info<T> = { current: T; defaults: T; edited: boolean; updatedAt: number | null; updatedBy: string | null };
 // Paneldeki tur listesi satırı; custom: panelden kopyalanmış, hidden: taslak (sitede yok).
-type TourMeta = { id: string; name: string; custom: boolean; hidden: boolean; sourceId: string | null };
+type TourMeta = { id: string; name: string; custom: boolean; hidden: boolean; private?: boolean; sourceId: string | null };
 // İngilizce (/en): en = panelde girilen, enFallback = girilmeyen alanda kullanılan eski
 // çeviri, enStale = Türkçesi İngilizceden sonra değişen alanlar (bkz. server/content.mjs).
 type EnKey = (typeof EN_KEYS)[number];
@@ -164,6 +176,7 @@ export function ContentManager({
             <option key={t.id} value={t.id}>
               Tur · {t.name}
               {t.custom ? (t.hidden ? " · taslak" : " · kopya") : ""}
+              {t.private ? " · özel" : ""}
             </option>
           ))}
           {isOwner && <option value="business">İletişim bilgileri</option>}
@@ -598,6 +611,18 @@ function TourEditor({
             verilmeden genel ifade kalır; konaklamalı paket turlarda yönetmelik sayı ve sürenin yazılmasını ister.
           </p>
         </fieldset>
+        <StayPricingFields
+          rooms={f.rooms ?? emptyRooms()}
+          childPrice={f.childPrice ?? emptyChildPrice()}
+          price={f.price}
+          onRooms={(v) => set("rooms", v)}
+          onChildPrice={(v) => set("childPrice", v)}
+        />
+        <PrivateTourFields
+          id={id}
+          value={f.privateTour ?? emptyPrivateTour()}
+          onChange={(v) => set("privateTour", v)}
+        />
         <label className="field">
           Özet
           <textarea rows={4} maxLength={1500} value={f.summary} onChange={(e) => set("summary", e.target.value)} />
@@ -1332,5 +1357,198 @@ function ServiceEditor({ id, onSaved }: { id: string; onSaved: () => void }) {
         </button>
       </div>
     </form>
+  );
+}
+
+// TL alanı: kuruş saklanır, TL yazılır.
+function TlInput({ value, onChange, label, hint }: { value: number; onChange: (v: number) => void; label: string; hint?: string }) {
+  return (
+    <label className="field">
+      {label}
+      <input
+        type="number"
+        min={0}
+        step="1"
+        value={value ? value / 100 : ""}
+        placeholder="0"
+        onChange={(e) => onChange(Math.max(0, Math.round(Number(e.target.value) * 100) || 0))}
+      />
+      {hint && <small className="muted">{hint}</small>}
+    </label>
+  );
+}
+// Konaklamalı turda oda dağılımı fiyatı ve çocuk fiyatı (bkz. server/stay.mjs).
+function StayPricingFields({
+  rooms,
+  childPrice,
+  price,
+  onRooms,
+  onChildPrice,
+}: {
+  rooms: RoomsConfig;
+  childPrice: ChildPriceConfig;
+  price: number;
+  onRooms: (v: RoomsConfig) => void;
+  onChildPrice: (v: ChildPriceConfig) => void;
+}) {
+  return (
+    <fieldset className="stay-fields">
+      <legend>Konaklama ve çocuk fiyatları</legend>
+      <label className="checkbox-label">
+        <input type="checkbox" checked={rooms.enabled} onChange={(e) => onRooms({ ...rooms, enabled: e.target.checked })} />
+        <span>Oda tipi seçimi (konaklamalı tur)</span>
+      </label>
+      {rooms.enabled && (
+        <div className="form-grid">
+          <TlInput
+            label="Tek kişilik oda farkı (TL, oda başı)"
+            value={rooms.single}
+            onChange={(v) => onRooms({ ...rooms, single: v })}
+            hint="Tek kişi kalan yolcudan alınır; tek yolculu rezervasyon otomatik tek kişilik oda sayılır."
+          />
+          <TlInput
+            label="Üç kişilik oda indirimi (TL, kişi başı)"
+            value={rooms.triple}
+            onChange={(v) => onRooms({ ...rooms, triple: v })}
+            hint="0 bırakılırsa üç kişilik oda aynı fiyattır."
+          />
+          <p className="muted">
+            Sefer fiyatı çift kişilik odada kişi başı fiyattır. Müşteri rezervasyonda oda dağılımını seçer; tur
+            sayfasında tek kişilik fark açıkça yazılır.
+          </p>
+        </div>
+      )}
+      <label className="checkbox-label">
+        <input
+          type="checkbox"
+          checked={childPrice.enabled}
+          onChange={(e) => onChildPrice({ ...childPrice, enabled: e.target.checked })}
+        />
+        <span>Çocuk fiyatı</span>
+      </label>
+      {childPrice.enabled && (
+        <div className="form-grid">
+          <label className="field">
+            Bebek yaş sınırı (ücretsiz, koltuksuz)
+            <input
+              type="number"
+              min={0}
+              max={6}
+              value={childPrice.infantMaxAge}
+              onChange={(e) => onChildPrice({ ...childPrice, infantMaxAge: Math.max(0, Math.min(6, Math.round(Number(e.target.value) || 0))) })}
+            />
+          </label>
+          <label className="field">
+            Çocuk yaş sınırı (dahil)
+            <input
+              type="number"
+              min={1}
+              max={17}
+              value={childPrice.maxAge}
+              onChange={(e) => onChildPrice({ ...childPrice, maxAge: Math.max(1, Math.min(17, Math.round(Number(e.target.value) || 1))) })}
+            />
+          </label>
+          <label className="field">
+            Çocuk fiyatı türü
+            <select
+              value={childPrice.mode}
+              onChange={(e) => onChildPrice({ ...childPrice, mode: e.target.value as ChildPriceConfig["mode"], value: 0 })}
+            >
+              <option value="percent">Tur fiyatından yüzde indirim</option>
+              <option value="fixed">Sabit çocuk fiyatı</option>
+            </select>
+          </label>
+          {childPrice.mode === "percent" ? (
+            <label className="field">
+              İndirim (%)
+              <input
+                type="number"
+                min={0}
+                max={100}
+                value={childPrice.value || ""}
+                placeholder="ör. 50"
+                onChange={(e) => onChildPrice({ ...childPrice, value: Math.max(0, Math.min(100, Math.round(Number(e.target.value) || 0))) })}
+              />
+            </label>
+          ) : (
+            <TlInput label="Çocuk fiyatı (TL, kişi başı)" value={childPrice.value} onChange={(v) => onChildPrice({ ...childPrice, value: v })} />
+          )}
+          <p className="muted">
+            {childPrice.infantMaxAge + 1}–{childPrice.maxAge} yaş koltuklu çocuk
+            {price > 0 ? ` ${currency(childUnitPrice(childPrice, price))}` : ""} öder; {childPrice.infantMaxAge} yaş ve altı
+            bebek koltuk almaz, ücretsizdir.
+          </p>
+        </div>
+      )}
+    </fieldset>
+  );
+}
+// Gruba özel tur: sitede listelenmez, arama motorlarına kapalıdır; bağlantıyla açılır.
+function PrivateTourFields({
+  id,
+  value,
+  onChange,
+}: {
+  id: string;
+  value: PrivateTourConfig;
+  onChange: (v: PrivateTourConfig) => void;
+}) {
+  const [copied, setCopied] = useState(false),
+    url = location.origin + "/turlar/" + id;
+  return (
+    <fieldset className="private-tour-fields">
+      <legend>Özel tur</legend>
+      <label className="checkbox-label">
+        <input type="checkbox" checked={value.enabled} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />
+        <span>Gruba özel tur (sitede listelenmez, yalnız bağlantıyla açılır)</span>
+      </label>
+      {value.enabled && (
+        <div className="form-grid">
+          <label className="field">
+            Grup / kurum adı
+            <input
+              value={value.groupName}
+              maxLength={80}
+              placeholder="ör. Kars Anadolu Lisesi"
+              onChange={(e) => onChange({ ...value, groupName: e.target.value })}
+            />
+          </label>
+          <label className="field">
+            Fiyat metni (isteğe bağlı)
+            <input
+              value={value.priceText}
+              maxLength={160}
+              placeholder="ör. Grup toplamı 45.000 TL, otel ve yemekler dahil"
+              onChange={(e) => onChange({ ...value, priceText: e.target.value })}
+            />
+            <small className="muted">Tur sayfasındaki fiyat kartında yazar. Kişi başı fiyat 0 ise yalnız bu metin görünür.</small>
+          </label>
+          <div className="private-tour-link">
+            <code>{url}</code>
+            <button
+              type="button"
+              className="btn btn-outline btn-small"
+              onClick={() =>
+                navigator.clipboard
+                  .writeText(url)
+                  .then(() => {
+                    setCopied(true);
+                    setTimeout(() => setCopied(false), 2000);
+                  })
+                  .catch(() => {})
+              }
+            >
+              {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? "Kopyalandı" : "Bağlantıyı kopyala"}
+            </button>
+          </div>
+          <p className="muted">
+            İçerik, program ve fiyat bu ekrandaki alanlardan istendiği gibi düzenlenir. Özel tur ana sayfada, tur
+            listesinde, aramada ve site haritasında görünmez; arama motorları dizine eklemez. Tarihlerini Sefer
+            planından ekleyin; satış açıksa bağlantıyı alan müşteri online rezervasyon yapabilir. Kayıttan sonra geçerli
+            olur.
+          </p>
+        </div>
+      )}
+    </fieldset>
   );
 }

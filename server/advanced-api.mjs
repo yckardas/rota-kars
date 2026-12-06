@@ -8,6 +8,7 @@ import { localDate } from "./departures.mjs";
 import { siteBase as configuredBase } from "./seo.mjs";
 import { maskDetails, passengerDetail } from "./passenger-id.mjs";
 import { pickupAddressSchema } from "./trip-info.mjs";
+import { partyChoiceSchema } from "./stay.mjs";
 import { ticketPdfFile, ticketQrPng } from "./mail-template.mjs";
 export const siteBase = (q, env) => configuredBase(env, q);
 // customer: true → müşteriye dönen yanıt; tahsilat satırları (personel adı, dekont
@@ -334,6 +335,8 @@ export function attachAdvancedApi(
           confirm: z.boolean().default(false),
           // Acente, kapora altı tahsilatta uyarıyı onaylayıp yine de onaylar.
           belowDeposit: z.boolean().default(false),
+          // Konaklamalı turda oda dağılımı / çocuk sayısı (bkz. stay.mjs).
+          party: partyChoiceSchema.optional(),
         })
         .parse(q.body);
       if (q.adminCtx?.bootstrap)

@@ -410,11 +410,14 @@ export function createChatService(
       w = words(last);
     const has = (...terms) => terms.some((s) => q.includes(s));
     // Taslak (yayınlanmamış kopya) turlar önerilmez.
-    const tours = ((await store?.operations?.list()) || catalogTours).filter((t) => !t.hidden);
+    // Gruba özel turlar da önerilmez (yalnız bağlantıyla açılır).
+    const tours = ((await store?.operations?.list()) || catalogTours).filter(
+      (t) => !t.hidden && !t.privateTour?.enabled,
+    );
     const context = contextFor(messages, pageTourId),
       count = context.count;
     const found = context.found
-      .filter((t) => !t.hidden)
+      .filter((t) => !t.hidden && !t.privateTour?.enabled)
       .map((t) => tours.find((current) => current.id === t.id) || t);
     const t = found[0],
       vehicle = t?.vehicle || defaultVehicle;

@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import { tours, business, services } from "./catalog.mjs";
 import { en } from "./catalog-en.mjs";
 import { AppError } from "./store.mjs";
+import { emptyChildPrice, emptyRooms } from "./stay.mjs";
 
 export const TOUR_FIELDS = [
   "name",
@@ -34,7 +35,15 @@ export const TOUR_FIELDS = [
   "minNoticeHours",
   // Kart fotoğrafındaki şerit yazısı; boşsa güzergâhtaki yer adı (ör. "Bakü") yazar.
   "cardLabel",
+  // Konaklamalı turda oda dağılımı fiyatı (tek kişilik fark, üç kişilik indirim) ve
+  // çocuk fiyatı; bkz. server/stay.mjs. Kapalıyken fiyat koltuk × sefer fiyatıdır.
+  "rooms",
+  "childPrice",
+  // Gruba özel tur: sitede listelenmez, yalnız bağlantıyla açılır; tur sayfasında
+  // grup adı ve fiyat yerine serbest fiyat metni gösterilebilir.
+  "privateTour",
 ];
+export const emptyPrivateTour = () => ({ enabled: false, groupName: "", priceText: "" });
 export const BUSINESS_FIELDS = [
   "phone",
   "mobile",
@@ -56,7 +65,17 @@ const DEFAULT_ANNOUNCEMENT = { enabled: false, text: "", textEn: "", link: "" };
 export const announcement = structuredClone(DEFAULT_ANNOUNCEMENT);
 const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== undefined).map((k) => [k, structuredClone(obj[k])]));
 const DEFAULT_TOURS = new Map(
-  tours.map((t) => [t.id, { minParticipants: 0, minNoticeHours: 0, documents: [], cardLabel: "", ...pick(t, TOUR_FIELDS) }]),
+  tours.map((t) => [t.id, {
+      minParticipants: 0,
+      minNoticeHours: 0,
+      documents: [],
+      cardLabel: "",
+      rooms: emptyRooms(),
+      childPrice: emptyChildPrice(),
+      privateTour: emptyPrivateTour(),
+      ...pick(t, TOUR_FIELDS),
+    },
+  ]),
 );
 const DEFAULT_BUSINESS = pick(business, BUSINESS_FIELDS);
 // Siteden kaldırılan araçlar (34 BEH 934 Vito, 61 S 6101 Travego). Panelde daha
@@ -77,7 +96,7 @@ const BASE_FIELDS = ["inquiryOnly", "demandByDefault"];
 // Kopya turun adresi: /turlar/<id>.
 export const TOUR_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // "Varsayılana dön"ün dokunmadığı satış ve sözleşme koşulları.
-const KEPT_ON_RESET = ["price", "minParticipants", "minNoticeHours"];
+const KEPT_ON_RESET = ["price", "minParticipants", "minNoticeHours", "rooms", "childPrice", "privateTour"];
 
 // /en sürümünün çevirileri (catalog-en.mjs) varsayılan Türkçe metne göre yazılmıştır.
 // Panelden değiştirilen alanın çevirisi eskimiş olur (ör. "fiyata dahil"den çıkarılan bir
@@ -282,7 +301,14 @@ export async function createContent(db, { clock = Date.now } = {}) {
       updatedBy: doc?.updated_by || null,
     };
   };
-  const meta = (t) => ({ id: t.id, name: t.name, custom: Boolean(t.custom), hidden: Boolean(t.hidden), sourceId: t.sourceId || null });
+  const meta = (t) => ({
+    id: t.id,
+    name: t.name,
+    custom: Boolean(t.custom),
+    hidden: Boolean(t.hidden),
+    private: Boolean(t.privateTour?.enabled),
+    sourceId: t.sourceId || null,
+  });
   const copyOnly = (id) => {
     if (BUILT_IN.has(id)) throw new AppError(409, "Bu işlem yalnız panelden kopyalanan turlarda yapılabilir.");
     const tour = tours.find((t) => t.id === id);
