@@ -18,6 +18,8 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   // pay_token: acentenin ödeme bağlantısının belirteci; yalnız panelde kullanılır.
   // eslint-disable-next-line no-unused-vars
   const { ledger, created_by, pay_token, ...safe } = reservation;
+  // Özel işte notes acentenin iç notudur; müşteriye yalnız customer_note görünür.
+  if (customer && reservation.kind === "custom") delete safe.notes;
   return {
     ...(customer ? safe : reservation),
     // Müşteriye dönen belgede kimlik numaraları maskelenir.
@@ -293,7 +295,7 @@ export function attachAdvancedApi(
           to: ymd.optional(),
           status: z.enum(["pending_agency", "confirmed", "cancelled", "expired", "completed", "no_show"]).optional(),
           q: z.string().max(80).optional(),
-          flag: z.enum(["cancel_request", "balance", "transfer"]).optional(),
+          flag: z.enum(["cancel_request", "balance", "transfer", "custom"]).optional(),
         })
         .refine((x) => !x.from || !x.to || x.from <= x.to, { message: "Başlangıç tarihi bitişten sonra olamaz." })
         .parse(q.query);

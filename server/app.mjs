@@ -235,6 +235,18 @@ const FIELD_LABELS = {
   bags: "bagaj sayısı",
   address: "otel / adres",
   flight: "uçuş veya sefer bilgisi",
+  // Panelde özel iş formu.
+  title: "başlık",
+  startDate: "başlangıç tarihi",
+  startTime: "başlangıç saati",
+  endDate: "bitiş tarihi",
+  endTime: "bitiş saati",
+  pickup: "alınış yeri",
+  destination: "varış / güzergâh",
+  vehicle: "araç",
+  amount: "tutar",
+  paymentMode: "ödeme şekli",
+  customerNote: "müşteriye görünen not",
 };
 const validationMessage = (err) => {
   const issue = err.issues[0];
@@ -1311,6 +1323,20 @@ export function createApp(
   const customerReceipt = async (res, q) => {
     const out = await receipt(res, q, env, { customer: true });
     if (!["pending_agency", "confirmed"].includes(res.status)) return out;
+    // Özel işin iptal ve iadesini acente belirler: kural hesabı yapılmaz, öneri tam iadedir.
+    if (res.kind === "custom")
+      return {
+        ...out,
+        cancellation_quote: {
+          net_paid: res.net_paid,
+          refund: res.net_paid,
+          retained: 0,
+          late: false,
+          free_until: null,
+          refund_days: REFUND_DAYS,
+          agency_decides: true,
+        },
+      };
     const quote = cancellationQuote({
       tour: tours.find((t) => t.id === res.tourId),
       date: res.date,
@@ -1896,6 +1922,29 @@ export function createApp(
         refund: refundResult,
         refundable: Math.max(0, fresh.net_paid - fresh.total),
       });
+    }),
+  );
+  // Panelden özel iş (özel transfer, kiralık araç, diğer): turdan bağımsız, serbest alanlı ve
+  // serbest fiyatlı kayıt (server/custom-job.mjs). Panel rezervasyonu gibi kişisel hesap ister.
+  const customJobAgent = (q) => {
+    if (q.adminCtx?.bootstrap)
+      throw new AppError(403, "Özel iş için kendi yönetici hesabınızla giriş yapın.");
+    return q.admin;
+  };
+  app.post(
+    "/api/admin/custom-jobs",
+    requireAdmin,
+    route(async (q, r) => {
+      const created = await store.customJobs.create(q.body || {}, customJobAgent(q));
+      r.status(201).json(await receipt(created, q, env));
+    }),
+  );
+  app.post(
+    "/api/admin/custom-jobs/:reference",
+    requireAdmin,
+    route(async (q, r) => {
+      const updated = await store.customJobs.update(q.params.reference, q.body || {}, customJobAgent(q));
+      r.json(await receipt(updated, q, env));
     }),
   );
   // Müşteriye kartla ödeme bağlantısı: adresi döner; send=email ise e-postayla gönderir.

@@ -88,11 +88,12 @@ const METHOD_KEYS = { cash: "cash", bank_transfer: "bankTransfer", pos: "pos", "
 
 // Tur bazında satış (Finans ve Aylık rapor ortak): katalog sırası, sonra katalogdan kalkmış turlar.
 // reservations: dönemdeki canlı rezervasyonlar; departures: dönemdeki seferler.
+// Katalogda olmayan hizmet (online transfer, özel iş, kaldırılmış tur): adı sabit ya da kimliği.
+const serviceName = (tours, id) =>
+  tours.find((t) => t.id === id)?.name ||
+  (id === "transfer" ? "Online transfer" : id === "custom" ? "Özel iş" : id);
 export function tourRows({ tours, departures, reservations }) {
-  // Katalogda olmayan hizmet (online transfer, kaldırılmış tur): adı kayıttan.
-  const name = (id) =>
-    tours.find((t) => t.id === id)?.name ||
-    (id === "transfer" ? "Online transfer" : id);
+  const name = (id) => serviceName(tours, id);
   const ids = [...tours.map((t) => t.id), ...new Set(reservations.map((r) => r.tourId).filter((id) => !tours.some((t) => t.id === id)))];
   return ids
     .map((id) => {
@@ -116,7 +117,7 @@ export function tourRows({ tours, departures, reservations }) {
 }
 
 export function buildFinance({ reservations, ledger, departures, requests, tours, today, from, to, bucket = "day" }) {
-  const tourName = (id) => tours.find((t) => t.id === id)?.name || id;
+  const tourName = (id) => serviceName(tours, id);
   const inRange = (ymd) => ymd >= from && ymd <= to;
   const alive = reservations.filter(live);
   const sold = alive.filter((r) => inRange(r.date));

@@ -33,10 +33,14 @@ const stamp = (ms) =>
 // Rezervasyonun hizmeti: katalogdaki tur ya da turdan bağımsız transfer. Transferde
 // "tur" yerine bu nesne kullanılır; metin üreticileri kind: "transfer"e göre ayrılır.
 export const isTransferService = (tour) => tour?.kind === "transfer";
+// Özel işin (kind: "custom") tur sözleşmesi ve kuralı yoktur: hizmet nesnesi dönmez (panelden
+// "custom" adresli bir tur kopyalanmış olsa da ona düşülmez).
 export const serviceFor = (r) =>
   r?.kind === "transfer"
     ? { id: "transfer", kind: "transfer", name: transferTitle(r.transfer_booking) }
-    : tours.find((t) => t.id === r?.tourId);
+    : r?.kind === "custom"
+      ? undefined
+      : tours.find((t) => t.id === r?.tourId);
 // Yurt dışı turlarda kesintisiz iptal süresi 5, yurt içinde 3 gündür.
 export const isAbroad = (tour) => Boolean(tour?.abroad);
 export const isOvernight = (tour) => /gece/i.test(String(tour?.duration || ""));

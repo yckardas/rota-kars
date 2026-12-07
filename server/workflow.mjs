@@ -15,6 +15,7 @@ import {
   serviceFor,
 } from "./legal.mjs";
 import { pickupOf, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
+import { customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
 import { countryName } from "./passenger-id.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
@@ -54,10 +55,11 @@ export async function createWorkflow(
     guide_name: null,
     guide_phone: null,
   });
+  // Seferi olmayan kayıtlar (isService: online transfer ve özel iş) sefer okumaz.
   const parse = async (r) => {
     if (!r) throw new AppError(404, "Rezervasyon bulunamadı.");
     const d =
-        r.kind === "transfer"
+        isService(r)
           ? null
           : await departures.get(r.departure_id, {
               allowClosed: true,
@@ -108,7 +110,9 @@ export async function createWorkflow(
             guide_name: d.guide_name,
             guide_phone: d.guide_phone,
           }
-        : transferInfo(r)),
+        : r.kind === "custom"
+          ? customInfo(r)
+          : transferInfo(r)),
       paid_total: paid,
       refunded_total: refunded,
       net_paid: net,
@@ -159,6 +163,10 @@ export async function createWorkflow(
         (r.kind === "transfer"
           ? `Merhaba ${r.name},\n${r.reference} · ${tourName(r)}\n${transferDetailLines(r).join("\n")}\n${text}\n${extra ? extra + "\n" : ""}` +
             `\n— English —\n${transferEnglish(r, TRANSFER_EN[event] || "").filter(Boolean).join("\n")}`
+          : // Özel iş: koltuk ve buluşma yok; ayrıntı satırları, İngilizce yalnız İngilizce müşteriye.
+            r.kind === "custom"
+            ? `Merhaba ${r.name},\n${r.reference} · ${tourName(r)}\n${customJobDetailLines(r).join("\n")}\n${text}\n${extra ? extra + "\n" : ""}` +
+              (r.lang === "en" ? `\n— English —\n${customJobEnglish(r, CUSTOM_EN[event] || "").filter(Boolean).join("\n")}` : "")
           : `Merhaba ${r.name},\n${r.reference} · ${tourName(r)}\nTarih: ${r.date} · Saat: ${r.start_time}\nBuluşma: ${r.pickup}\n${text}\n${extra ? extra + "\n" : ""}Koltuklar: ${r.seats.join(", ")}.` +
             (r.transfer ? `\n${transferLine(r.transfer)}.` : "") +
             tripInfoLines(r, { customer: true })
@@ -194,6 +202,16 @@ export async function createWorkflow(
             ...(r.kind === "transfer"
               ? { kind: "transfer", english: transferEnglish(r, TRANSFER_EN[event] || "").filter(Boolean) }
               : {}),
+            // Özel iş: ayrıntı satırları (not, bilet kartında ayrıca "note" olarak yazılır).
+            ...(r.kind === "custom"
+              ? {
+                  kind: "custom",
+                  customLines: customJobDetailLines(r, "tr", { note: false }),
+                  ...(r.lang === "en"
+                    ? { english: customJobEnglish(r, CUSTOM_EN[event] || "").filter(Boolean) }
+                    : {}),
+                }
+              : {}),
           }
         : null,
       documents: documents?.length ? documents : null,
@@ -216,6 +234,12 @@ export async function createWorkflow(
     reservation_cancelled: "Your transfer booking has been cancelled.",
     departure_reminder: "Your transfer is coming up. Please check the pickup details.",
   };
+  // Özel iş e-postalarının İngilizce başlığı (yalnız İngilizce müşteride).
+  const CUSTOM_EN = {
+    reservation_created: "Your booking has been created; it is not confirmed yet.",
+    reservation_confirmed: "Your booking is confirmed.",
+    reservation_cancelled: "Your booking has been cancelled.",
+  };
   const waLink = (phone) => {
     const digits = String(phone || "").replace(/\D/g, "");
     const intl = digits.startsWith("90") ? digits : digits.replace(/^0/, "90");
@@ -229,7 +253,10 @@ export async function createWorkflow(
         `${r.reference} · ${tourName(r)}`,
         ...(r.kind === "transfer"
           ? [...transferDetailLines(r), `Adres: ${r.transfer_booking?.address || ""}`]
-          : [`Tarih: ${r.date} ${r.start_time} · Koltuk: ${r.seats.join(", ")}`]),
+          : r.kind === "custom"
+            ? // Müşteriye görünen not aşağıda (tripInfoLines) "Müşteri notu" olarak yazılır.
+              customJobDetailLines(r, "tr", { note: false })
+            : [`Tarih: ${r.date} ${r.start_time} · Koltuk: ${r.seats.join(", ")}`]),
         `Müşteri: ${r.name} · ${r.phone} · ${r.email}`,
         `Tutar: ${(r.total / 100).toFixed(2)} TL · Durum: ${r.status}`,
         r.transfer && r.kind !== "transfer" && `${transferLine(r.transfer)} · ${(r.transfer.amount / 100).toFixed(2)} TL`,
@@ -259,8 +286,13 @@ export async function createWorkflow(
   // ek indirim yapılmaz). Transfer grup fiyatı yeni kişi kademesine göre güncellenir;
   // tabloda fiyat yoksa aynen kalır.
   const additionPlan = async (r, { seats, party = null }) => {
-    if (r.kind === "transfer")
-      throw new AppError(409, "Transfer rezervasyonuna yolcu eklenemez; kişi sayısı değişecekse iptal edip yeniden oluşturun.");
+    if (isService(r))
+      throw new AppError(
+        409,
+        r.kind === "custom"
+          ? "Özel işe yolcu eklenemez; kişi sayısı değişecekse özel işi düzenleyin."
+          : "Transfer rezervasyonuna yolcu eklenemez; kişi sayısı değişecekse iptal edip yeniden oluşturun.",
+      );
     if (!["pending_agency", "confirmed"].includes(r.status))
       throw new AppError(409, "Bu kayda yolcu eklenemez.");
     const added = [...new Set(seats)];
@@ -318,8 +350,13 @@ export async function createWorkflow(
   // payının kaporası (tam iptaldeki gibi en çok net tahsilat kadar) kesinti olarak toplamda
   // kalır; acente kararıyla (waive) kesinti yapılmaz.
   const removalPlan = async (r, seats, { waive = false } = {}) => {
-    if (r.kind === "transfer")
-      throw new AppError(409, "Transfer rezervasyonunda yolcu çıkarılamaz; kişi sayısı değişecekse iptal edip yeniden oluşturun.");
+    if (isService(r))
+      throw new AppError(
+        409,
+        r.kind === "custom"
+          ? "Özel işte yolcu çıkarılamaz; kişi sayısı değişecekse özel işi düzenleyin."
+          : "Transfer rezervasyonunda yolcu çıkarılamaz; kişi sayısı değişecekse iptal edip yeniden oluşturun.",
+      );
     if (!["pending_agency", "confirmed"].includes(r.status))
       throw new AppError(409, "Bu kayıttan yolcu çıkarılamaz.");
     const removed = [...new Set(seats)];
@@ -490,7 +527,7 @@ export async function createWorkflow(
     async list({ date, from, to, all = false, status, q, flag } = {}) {
       await cleanup();
       const dateFilter = date ? { date } : from || to ? { date: { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) } } : null;
-      // Transfer kayıtlarının sefer yerine kendi tarihi (service_date) vardır.
+      // Seferi olmayan kayıtların (online transfer, özel iş) kendi tarihi (service_date) vardır.
       const filter = dateFilter
         ? {
             $and: [
@@ -503,13 +540,14 @@ export async function createWorkflow(
                       ).map((d) => d.id),
                     },
                   },
-                  { kind: "transfer", service_date: dateFilter.date },
+                  { kind: { $in: ["transfer", "custom"] }, service_date: dateFilter.date },
                 ],
               },
             ],
           }
         : {};
       if (flag === "transfer") filter.kind = "transfer";
+      if (flag === "custom") filter.kind = "custom";
       if (status) filter.status = status;
       // Hızlı filtreler: iptal talebi bekleyenler ve bakiyesi kalan aktif kayıtlar.
       if (flag === "cancel_request")
@@ -843,10 +881,12 @@ export async function createWorkflow(
       return tx(async () => {
         await cleanup();
         const r = await api.get(reference);
-        if (r.kind === "transfer")
+        if (isService(r))
           throw new AppError(
             409,
-            "Transfer rezervasyonu sefere taşınamaz; tarih veya saat değişikliği için müşteriyle görüşüp iptal edin ve yeniden oluşturun.",
+            r.kind === "custom"
+              ? "Özel iş sefere taşınamaz; tarih veya saat değişikliği için özel işi düzenleyin."
+              : "Transfer rezervasyonu sefere taşınamaz; tarih veya saat değişikliği için müşteriyle görüşüp iptal edin ve yeniden oluşturun.",
           );
         if (!["pending_agency", "confirmed"].includes(r.status))
           throw new AppError(409, "Bu kayıt başka sefere taşınamaz.");
@@ -968,6 +1008,8 @@ export async function createWorkflow(
         await cleanup();
         const r = await api.get(reference, { fresh: false });
         if (r.payment_mode === mode) return r;
+        // Yalnız online transfer tam ödemelidir (b). Özel işte kapora ↔ tam ödeme turdaki
+        // kurallarla serbesttir; ön bilgilendirme metni olmadığı için yeniden yazılmaz.
         if (r.kind === "transfer")
           throw new AppError(
             409,
@@ -1003,10 +1045,12 @@ export async function createWorkflow(
       return tx(async () => {
         await cleanup();
         const r = await api.get(reference);
-        if (r.kind === "transfer")
+        if (isService(r))
           throw new AppError(
             409,
-            "Transfer rezervasyonunda yolcu listesi tutulmaz.",
+            r.kind === "custom"
+              ? "Özel işte yolcu listesi tutulmaz; müşteri adı ve kişi sayısı özel iş düzenlemesinden değişir."
+              : "Transfer rezervasyonunda yolcu listesi tutulmaz.",
           );
         if (names.length !== r.seats.length || (details && details.length !== r.seats.length))
           throw new AppError(400, "Yolcu ve koltuk sayıları eşleşmeli.");
@@ -1264,10 +1308,14 @@ export async function createWorkflow(
       return {
         reference: r.reference,
         tourName: tourName(r),
-        kind: r.kind === "transfer" ? "transfer" : "tour",
+        kind: r.kind === "transfer" ? "transfer" : r.kind === "custom" ? "custom" : "tour",
         // Transferde bacaklar (geliş / dönüş), kişi ve bagaj.
         ...(r.kind === "transfer"
           ? { transferLines: transferDetailLines(r), pax: r.pax }
+          : {}),
+        // Özel işte ayrıntı satırları ve kişi; bilet herkese açık olduğundan not yazılmaz.
+        ...(r.kind === "custom"
+          ? { customLines: customJobDetailLines(r, "tr", { note: false }), pax: r.pax }
           : {}),
         date: r.date,
         startTime: r.start_time,

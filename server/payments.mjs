@@ -655,7 +655,7 @@ export function createPayments(
     async cancelQuote(reference) {
       const r = await workflow.get(reference),
         tour = serviceFor(r),
-        q = cancellationQuote({
+        rules = cancellationQuote({
           tour,
           date: r.date,
           startTime: r.start_time,
@@ -666,6 +666,12 @@ export function createPayments(
           depositPercent: DEPOSIT_PERCENT,
           nonRefundable: nonRefundableAmount(r),
         }),
+        // Özel işin iptal kuralı yoktur: müşteri isteğinde de tam iade önerilir, iade
+        // tutarını acente belirler (pencerede değiştirir).
+        q =
+          r.kind === "custom"
+            ? { ...rules, customer: { ...rules.agency }, late: false, freeUntil: null, agencyDecides: true }
+            : rules,
         cp = await cardPaymentsOf(r),
         cardPaid = cp.payments.reduce((n, p) => n + p.amount - p.refunded, 0);
       return {
