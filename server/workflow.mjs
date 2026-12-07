@@ -19,6 +19,7 @@ import { countryName } from "./passenger-id.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
 import { choiceOf, priceParty } from "./stay.mjs";
+import { extraInputSchema, extraLine, extrasAmount, extrasOf, tourBase } from "./extras.mjs";
 const longExpiry = (now) => now + 365 * 86400000;
 const MANUAL_METHODS = ["cash", "bank_transfer", "pos"];
 // Binen koltuklar: eski kayıtlarda (koltuk listesi yokken) okutulan biletin tüm
@@ -279,10 +280,9 @@ export async function createWorkflow(
     const tour = tours.find((t) => t.id === r.tourId),
       oldCount = r.seats.length,
       count = oldCount + added.length,
-      oldTransfer = r.transfer_amount || 0,
       kept = r.discount_amount || 0,
       fee = r.cancellation_fee || 0,
-      oldSubtotal = r.subtotal ?? r.total - oldTransfer + kept - fee,
+      oldSubtotal = tourBase(r),
       // Önceki yolcular sözleşmedeki fiyatla kalır; fark seferin güncel fiyatıyla eklenir.
       before = priceParty(tour, d.price, oldCount, partyChoice(r)),
       after = priceParty(tour, d.price, count, party || partyChoice(r, count)),
@@ -297,7 +297,7 @@ export async function createWorkflow(
         // Yeni kişi sayısı için tabloda fiyat yok: eski transfer tutarı korunur.
       }
     }
-    const total = subtotal - kept + (transfer?.amount || 0) + fee;
+    const total = subtotal - kept + (transfer?.amount || 0) + fee + extrasAmount(r);
     return {
       seats: added,
       count,
@@ -329,10 +329,9 @@ export async function createWorkflow(
       throw new AppError(400, "Bütün yolcular çıkarılamaz; rezervasyonun tamamı için İptal'i kullanın.");
     const keep = r.seats.map((_, i) => i).filter((i) => !removed.includes(r.seats[i])),
       count = r.seats.length,
-      oldTransfer = r.transfer_amount || 0,
       kept = r.discount_amount || 0,
       oldFee = r.cancellation_fee || 0,
-      oldSubtotal = r.subtotal ?? r.total - oldTransfer + kept - oldFee,
+      oldSubtotal = tourBase(r),
       subtotal = Math.round((oldSubtotal * keep.length) / count),
       discount = r.discount_percent
         ? Math.min(kept, Math.round((subtotal * r.discount_percent) / 100))
@@ -346,8 +345,10 @@ export async function createWorkflow(
       if (price)
         transfer = { ...transfer, tier: tier.id, tierLabel: tier.label, amount: Math.min(price, transfer.amount) };
     }
-    const base = subtotal - discount + (transfer?.amount || 0),
-      share = r.total - oldFee - base,
+    // Ekstra kalemler yolcu çıkarmadan etkilenmez: payın dışında kalır, toplamda aynen durur.
+    const ex = extrasAmount(r),
+      base = subtotal - discount + (transfer?.amount || 0),
+      share = r.total - oldFee - ex - base,
       q = cancellationQuote({
         tour: tours.find((t) => t.id === r.tourId),
         date: r.date,
@@ -358,7 +359,7 @@ export async function createWorkflow(
         depositPercent: DEPOSIT_PERCENT,
       }),
       fee = waive ? 0 : q.customer.retained,
-      total = base + oldFee + fee;
+      total = base + ex + oldFee + fee;
     return {
       seats: removed,
       names: removed.map((n) => r.passengers[r.seats.indexOf(n)]),
@@ -376,6 +377,102 @@ export async function createWorkflow(
       // Yeni bedeli aşan tahsilat iade edilebilir.
       refund: Math.max(0, r.net_paid - total),
     };
+  };
+  // Ekstra kalem toplamları: ekle / düzenle / sil aynı hesabı kullanır. Tur, transfer ve
+  // kesinti kısımları dokunulmaz; yalnız ekstra tutarının farkı toplama yansır. Kapora
+  // kuralı yolcu eklemedekiyle aynıdır (turda ödemede 0, tam ödemede toplam, aksi %30).
+  const extraTotals = (r, nextExtras) => {
+    if (r.kind || !["pending_agency", "confirmed"].includes(r.status))
+      throw new AppError(409, r.kind ? "Ekstra kalem yalnız tur rezervasyonuna eklenebilir." : "Bu kayda ekstra eklenemez.");
+    const extras_amount = nextExtras.reduce((n, e) => n + e.amount, 0),
+      total = r.total - extrasAmount(r) + extras_amount;
+    return {
+      extras_amount,
+      total,
+      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+      refundable: Math.max(0, r.net_paid - total),
+    };
+  };
+  const findExtra = (r, id) => {
+    const found = extrasOf(r).find((e) => e.id === id);
+    if (!found) throw new AppError(404, "Ekstra kalem bulunamadı.");
+    return found;
+  };
+  // id yok → ekle; id + input → düzenle; id + input yok → sil.
+  const extraPlan = (r, id, input, by) => {
+    const list = extrasOf(r),
+      now = clock();
+    let entry, next;
+    if (!id) {
+      entry = {
+        id: randomUUID(),
+        type: input.type,
+        label: input.label,
+        amount: input.amount,
+        nonRefundable: Boolean(input.nonRefundable),
+        ...(input.date ? { date: input.date } : {}),
+        created_at: now,
+        created_by: by ? { id: by.id, name: by.name } : null,
+        updated_at: now,
+      };
+      next = [...list, entry];
+    } else {
+      const old = findExtra(r, id);
+      entry = input
+        ? {
+            ...old,
+            type: input.type,
+            label: input.label,
+            amount: input.amount,
+            nonRefundable: Boolean(input.nonRefundable),
+            date: input.date,
+            updated_at: now,
+          }
+        : old;
+      if (input && !input.date) delete entry.date;
+      next = input ? list.map((e) => (e.id === id ? entry : e)) : list.filter((e) => e.id !== id);
+    }
+    return { entry, next, totals: extraTotals(r, next) };
+  };
+  const writeExtra = async (reference, id, input, { by, send, refundNote = "", event, heading }) => {
+    if (input) input = extraInputSchema().parse(input);
+    return tx(async () => {
+      await cleanup();
+      const r = await api.get(reference),
+        { entry, next, totals } = extraPlan(r, id, input, by);
+      await db.update(
+        "reservations",
+        { _id: r.id },
+        { extras: next, extras_amount: totals.extras_amount, total: totals.total, deposit: totals.deposit },
+      );
+      await audit(r, event, {
+        id: entry.id,
+        type: entry.type,
+        amount: entry.amount,
+        totalBefore: r.total,
+        totalAfter: totals.total,
+      });
+      const updated = await api.get(reference);
+      if (send) {
+        const payUrl = updated.balance_due > 0 && updated.email && balanceLink ? await balanceLink(updated).catch(() => null) : null;
+        await notify(
+          updated,
+          "reservation_updated",
+          "Rezervasyonunuz güncellendi.",
+          "reservation_updated:" + r.reference + ":" + randomUUID(),
+          {
+            extra:
+              `${heading}: ${extraLine(entry)}\n` +
+              `Güncel toplam: ${tl(totals.total)} TL (önceki ${tl(r.total)} TL).` +
+              (updated.balance_due > 0 ? `\nKalan ödeme: ${tl(updated.balance_due)} TL.` : "") +
+              (refundNote ? "\n" + refundNote : "") +
+              (payUrl ? `\nGüvenli ödeme bağlantısı: ${payUrl}` : ""),
+            actionUrl: payUrl,
+          },
+        );
+      }
+      return updated;
+    });
   };
   const api = {
     // Hatırlatma e-postasına eklenecek ödeme bağlantısının üreticisi (server/app.mjs).
@@ -798,14 +895,14 @@ export async function createWorkflow(
           repriced = sameDeparture
             ? null
             : priceParty(tours.find((t) => t.id === d.tour_id), d.price, seats.length, partyChoice(r)),
-          subtotal = sameDeparture ? (r.subtotal ?? r.total - transfer + kept - fee) : repriced.subtotal,
+          subtotal = sameDeparture ? tourBase(r) : repriced.subtotal,
           discount = sameDeparture
             ? kept
             : r.discount_percent
               ? Math.round((subtotal * r.discount_percent) / 100)
               : Math.min(kept, subtotal),
           tourTotal = subtotal - discount,
-          total = sameDeparture ? r.total : tourTotal + transfer + fee;
+          total = sameDeparture ? r.total : tourTotal + transfer + fee + extrasAmount(r);
         if (r.net_paid > total)
           throw new AppError(
             409,
@@ -1087,6 +1184,22 @@ export async function createWorkflow(
         );
         return updated;
       });
+    },
+    // Ekstra kalem işlemi: yeni liste, değişen kalem ve toplamlar. Yazmadan önceki iade sınırı
+    // (panel uçları iadeyi bununla sınırlar) ile işlemin kendisi aynı hesabı kullanır.
+    async extraQuote(reference, id, input = null) {
+      const r = await api.get(reference),
+        plan = extraPlan(r, id, input, null);
+      return { totalBefore: r.total, total: plan.totals.total, refundable: plan.totals.refundable };
+    },
+    async addExtra(reference, input, { by = null, notify: send = true } = {}) {
+      return writeExtra(reference, null, input, { by, send, event: "extra_added", heading: "Eklenen ekstra" });
+    },
+    async updateExtra(reference, id, input, { by = null, notify: send = true, refundNote = "" } = {}) {
+      return writeExtra(reference, id, input, { by, send, refundNote, event: "extra_updated", heading: "Güncellenen ekstra" });
+    },
+    async removeExtra(reference, id, { by = null, notify: send = true, refundNote = "" } = {}) {
+      return writeExtra(reference, id, null, { by, send, refundNote, event: "extra_removed", heading: "Kaldırılan ekstra" });
     },
     async complete(reference) {
       return tx(async () => {

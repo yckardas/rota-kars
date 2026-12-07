@@ -64,6 +64,7 @@ import { attachBankSimulator } from "./bank-simulator.mjs";
 import { ARTICLE_CATEGORIES } from "./articles.mjs";
 import { priceTransfer, transferChoiceSchema, transferConfigSchema } from "./transfer.mjs";
 import { tripInfoSchema } from "./trip-info.mjs";
+import { extraInputSchema } from "./extras.mjs";
 const clean = z.string().trim().min(2).max(100),
   email = z.string().trim().email().max(254),
   phone = z
@@ -1816,6 +1817,58 @@ export function createApp(
       await checkRefund(q, reference, input.refund, quote[input.waive ? "agency" : "customer"].refund);
       const updated = await store.workflow.removePassengers(reference, input.seats, {
         waive: input.waive,
+        refundNote: refundNote(input.refund),
+      });
+      const refundResult = await settleRefund(q, reference, input.refund);
+      r.json({
+        reservation: await receipt(input.refund ? await store.workflow.get(reference) : updated, q, env),
+        refund: refundResult,
+      });
+    }),
+  );
+  // Tur rezervasyonuna serbest fiyatlı ekstra kalem (özel transfer, konaklama, diğer).
+  // Silme / düşürmede fazla tahsilat için isteğe bağlı iade, işlemden önce hesaplanan sınırla.
+  const extraBody = z.object({ extra: extraInputSchema(), notify: z.boolean().default(true), refund: refundInput });
+  app.post(
+    "/api/admin/reservations/:reference/extras",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = extraBody.omit({ refund: true }).parse(q.body || {}),
+        updated = await store.workflow.addExtra(q.params.reference, input.extra, { by: q.admin, notify: input.notify });
+      r.status(201).json({ reservation: await receipt(updated, q, env) });
+    }),
+  );
+  app.post(
+    "/api/admin/reservations/:reference/extras/:id",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = extraBody.parse(q.body || {}),
+        { reference, id } = q.params,
+        quote = await store.workflow.extraQuote(reference, id, input.extra);
+      await checkRefund(q, reference, input.refund, quote.refundable);
+      const updated = await store.workflow.updateExtra(reference, id, input.extra, {
+        by: q.admin,
+        notify: input.notify,
+        refundNote: refundNote(input.refund),
+      });
+      const refundResult = await settleRefund(q, reference, input.refund);
+      r.json({
+        reservation: await receipt(input.refund ? await store.workflow.get(reference) : updated, q, env),
+        refund: refundResult,
+      });
+    }),
+  );
+  app.post(
+    "/api/admin/reservations/:reference/extras/:id/remove",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = extraBody.omit({ extra: true }).parse(q.body || {}),
+        { reference, id } = q.params,
+        quote = await store.workflow.extraQuote(reference, id);
+      await checkRefund(q, reference, input.refund, quote.refundable);
+      const updated = await store.workflow.removeExtra(reference, id, {
+        by: q.admin,
+        notify: input.notify,
         refundNote: refundNote(input.refund),
       });
       const refundResult = await settleRefund(q, reference, input.refund);

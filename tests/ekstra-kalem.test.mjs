@@ -126,3 +126,265 @@ test("nonRefundable verilmezse sonuç değişmez", () => {
     }),
   );
 });
+
+// ---- Sunucu: ekle / düzenle / sil (HTTP) ----
+import { once } from "node:events";
+import { openStore } from "../server/store.mjs";
+import { createApp } from "../server/app.mjs";
+import { depositFor } from "../server/payments.mjs";
+
+const OWNER = {
+  email: "sahip@rotakars.test",
+  name: "Sahip",
+  password: "sahip-parolasi-2026",
+};
+async function fixture(t) {
+  const now = Date.parse("2026-10-17T06:00:00Z"),
+    store = await openStore(":memory:", { clock: () => now, env: {} }),
+    server = createApp(store, {
+      env: { ADMIN_PASSWORD: "ilk-kurulum-parolasi" },
+    }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    await store.db.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+  let cookie = "";
+  const call = async (path, body) => {
+    const r = await fetch(base + path, {
+      method: body ? "POST" : "GET",
+      body: body ? JSON.stringify(body) : undefined,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Rota-Client": "web",
+        Cookie: cookie,
+      },
+    });
+    return {
+      status: r.status,
+      json: await r.json().catch(() => null),
+      cookie: r.headers.get("set-cookie")?.split(";")[0],
+    };
+  };
+  cookie = (await call("/admin/login", { password: "ilk-kurulum-parolasi" }))
+    .cookie;
+  cookie = (await call("/admin/users", { ...OWNER, role: "owner" })).cookie;
+  const d = await store.departures.save({
+    tourId: "ani-cildir",
+    date: "2026-10-25",
+    startTime: "12:30",
+    pickup: "Kars Garı",
+    guideName: "Rehber",
+    guidePhone: "05550000000",
+    price: 100000,
+    vehicleModel: "vip-minibus",
+    passengerSeats: 9,
+    active: true,
+  });
+  const book = async (
+    seats,
+    { pay = 0, confirm = false, departure = d } = {},
+  ) => {
+    const h = await store.hold(departure.id, seats),
+      r = await store.reserve({
+        holdToken: h.token,
+        name: "Ayşe Yılmaz",
+        email: "ayse@example.com",
+        phone: "05551112233",
+        passengers: seats.map((n) => "Yolcu " + n),
+        paymentMode: "deposit",
+      });
+    if (pay)
+      await store.workflow.payment(r.reference, {
+        amount: pay,
+        method: "bank_transfer",
+        externalReference: "B-" + r.reference,
+      });
+    if (confirm) await store.workflow.confirm(r.reference);
+    return r;
+  };
+  const input = (extra = {}) => ({
+    type: "accommodation",
+    label: "Kars Otel X, 2 gece",
+    amount: 300000,
+    ...extra,
+  });
+  const mails = async (kind) =>
+    (await store.db.find("notification_outbox", {})).filter(
+      (m) => m.kind === kind,
+    );
+  return { store, call, d, book, input, mails };
+}
+const ex = (r) => `/admin/reservations/${r.reference}/extras`;
+
+test("ekstra ekle: toplam, kapora, kalan ve müşteri e-postası", async (t) => {
+  const { call, book, input, mails } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  assert.equal(r.total, 200000);
+  const res = await call(ex(r), { extra: input() });
+  assert.equal(res.status, 201);
+  const got = res.json.reservation;
+  assert.equal(got.total, 500000);
+  assert.equal(got.extras_amount, 300000);
+  assert.equal(got.deposit, depositFor(500000));
+  assert.equal(got.balance_due, 500000 - 60000);
+  assert.equal(got.extras.length, 1);
+  assert.equal(got.extras[0].created_by.name, "Sahip");
+  const [mail] = await mails("reservation_updated");
+  assert.match(mail.body, /Konaklama — Kars Otel X, 2 gece/);
+  assert.match(
+    mail.body,
+    /Güncel toplam: 5\.000,00 TL \(önceki 2\.000,00 TL\)\./,
+  );
+  assert.match(mail.body, /Kalan ödeme: 4\.400,00 TL\./);
+});
+
+test("ekstra ekle: notify=false e-posta göndermez", async (t) => {
+  const { call, book, input, mails } = await fixture(t),
+    r = await book([1, 2]);
+  assert.equal(
+    (await call(ex(r), { extra: input(), notify: false })).status,
+    201,
+  );
+  assert.equal((await mails("reservation_updated")).length, 0);
+});
+
+test("ekstra düzenle ve sil", async (t) => {
+  const { call, book, input } = await fixture(t),
+    r = await book([1, 2]),
+    added = (await call(ex(r), { extra: input() })).json.reservation,
+    id = added.extras[0].id;
+  const up = await call(`${ex(r)}/${id}`, { extra: input({ amount: 200000 }) });
+  assert.equal(up.status, 200);
+  assert.equal(up.json.reservation.total, 400000);
+  assert.equal(up.json.reservation.extras_amount, 200000);
+  const gone = await call(`${ex(r)}/${id}/remove`, {});
+  assert.equal(gone.status, 200);
+  assert.equal(gone.json.reservation.total, 200000);
+  assert.equal(gone.json.reservation.extras_amount, 0);
+  assert.deepEqual(gone.json.reservation.extras, []);
+  assert.equal((await call(`${ex(r)}/${id}/remove`, {})).status, 404);
+});
+
+test("ekstra yalnız tur kaydına: online transfer ve iptal edilmiş kayıt 409", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    a = await book([1]),
+    b = await book([2]);
+  await store.db.update("reservations", { _id: a.id }, { kind: "transfer" });
+  assert.equal((await call(ex(a), { extra: input() })).status, 409);
+  await store.workflow.cancel(b.reference);
+  assert.equal((await call(ex(b), { extra: input() })).status, 409);
+});
+
+test("ekstra silinince fazla tahsilat iade edilir; sınır aşılamaz", async (t) => {
+  const { call, book, input, store } = await fixture(t);
+  const dear = await store.departures.save({
+    tourId: "ani-cildir",
+    date: "2026-10-27",
+    startTime: "12:30",
+    pickup: "Kars Garı",
+    guideName: "Rehber",
+    guidePhone: "05550000000",
+    price: 350000,
+    vehicleModel: "vip-minibus",
+    passengerSeats: 9,
+    active: true,
+  });
+  const r = await book([1, 2], { pay: 210000, departure: dear });
+  assert.equal(r.total, 700000);
+  const id = (await call(ex(r), { extra: input() })).json.reservation.extras[0]
+    .id;
+  assert.equal(r.total + 300000, 1000000);
+  await store.workflow.payment(r.reference, { amount: 790000, method: "cash" });
+  const before = await store.workflow.get(r.reference);
+  assert.equal(before.net_paid, 1000000);
+  const bad = await call(`${ex(r)}/${id}/remove`, {
+    refund: { amount: 300001, method: "cash" },
+  });
+  assert.equal(bad.status, 409);
+  assert.equal(
+    (await store.workflow.get(r.reference)).total,
+    1000000,
+    "reddedilince değişmez",
+  );
+  const ok = await call(`${ex(r)}/${id}/remove`, {
+    refund: { amount: 300000, method: "cash" },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.reservation.total, 700000);
+  assert.equal(ok.json.reservation.balance_due, 0);
+  assert.equal(ok.json.reservation.net_paid, 700000);
+  assert.equal(ok.json.refund.status, "succeeded");
+});
+
+test("ekstralı kayıtta yolcu çıkar, koltuk değiştir, taşı, yolcu ekle", async (t) => {
+  const { call, book, input, store, d } = await fixture(t),
+    r = await book([1, 2, 3, 4]);
+  await call(ex(r), { extra: input() });
+  const q = await store.workflow.removalQuote(r.reference, [3]);
+  assert.equal(q.share, 100000, "pay ekstrayı içermez");
+  assert.equal(q.customer.total, 600000);
+  const after = await store.workflow.removePassengers(r.reference, [3]);
+  assert.equal(after.total, 600000);
+  assert.equal(after.extras_amount, 300000);
+  assert.equal(after.extras.length, 1);
+
+  const seat = await store.workflow.move(r.reference, {
+    departureId: d.id,
+    seats: [1, 2, 5],
+  });
+  assert.equal(seat.total, 600000);
+
+  const other = await store.departures.save({
+    tourId: "ani-cildir",
+    date: "2026-10-26",
+    startTime: "12:30",
+    pickup: "Kars Garı",
+    guideName: "Rehber",
+    guidePhone: "05550000000",
+    price: 150000,
+    vehicleModel: "vip-minibus",
+    passengerSeats: 9,
+    active: true,
+  });
+  const moved = await store.workflow.move(r.reference, {
+    departureId: other.id,
+    seats: [1, 2, 3],
+  });
+  assert.equal(moved.total, 3 * 150000 + 300000);
+  assert.equal(moved.extras_amount, 300000);
+
+  const added = await store.workflow.addPassengers(r.reference, {
+    seats: [4],
+    passengers: ["Yeni Yolcu"],
+  });
+  assert.equal(added.total, 4 * 150000 + 300000);
+  assert.equal(added.extras_amount, 300000);
+});
+
+test("ekstra düşürülünce iade sınırı yeni toplama göre; denetim kaydı yazılır", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2]);
+  const id = (await call(ex(r), { extra: input() })).json.reservation.extras[0]
+    .id;
+  await store.workflow.payment(r.reference, { amount: 500000, method: "cash" });
+  const over = await call(`${ex(r)}/${id}`, {
+    extra: input({ amount: 200000 }),
+    refund: { amount: 100001, method: "cash" },
+  });
+  assert.equal(over.status, 409);
+  const ok = await call(`${ex(r)}/${id}`, {
+    extra: input({ amount: 200000 }),
+    refund: { amount: 100000, method: "cash" },
+  });
+  assert.equal(ok.status, 200);
+  assert.equal(ok.json.reservation.balance_due, 0);
+  assert.equal(ok.json.reservation.net_paid, 400000);
+  assert.equal((await call(`${ex(r)}/yok`, { extra: input() })).status, 404);
+  assert.equal(
+    (await store.db.find("reservation_audit", { event: "extra_updated" }))
+      .length,
+    1,
+  );
+});
