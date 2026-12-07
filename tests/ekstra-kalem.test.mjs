@@ -68,6 +68,14 @@ test("extraInputSchema: doğrular ve varsayılan uygular", () => {
   );
 });
 
+test("extraInputSchema: geçersiz tarih hata atmaz, doğrulamada düşer", () => {
+  const s = extraInputSchema(),
+    valid = { type: "other", label: "Rehber", amount: 5000 };
+  assert.equal(s.safeParse({ ...valid, date: "2026-13-45" }).success, false);
+  assert.equal(s.safeParse({ ...valid, date: "2026-02-30" }).success, false);
+  assert.equal(s.safeParse({ ...valid, date: "2026-12-10" }).success, true);
+});
+
 const tour = tours.find((x) => x.id === "ani-cildir"), // 3 gün ücretsiz iptal
   same = {
     tour,
@@ -107,4 +115,14 @@ test("nonRefundable verilmezse sonuç değişmez", () => {
   assert.deepEqual(q.customer, { retained: 90000, refund: 210000 });
   assert.equal(q.deposit, 90000);
   assert.equal(q.nonRefundable, 0);
+  assert.deepEqual(
+    q,
+    cancellationQuote({
+      ...rest,
+      netPaid: 300000,
+      total: 300000,
+      now: late,
+      nonRefundable: 0,
+    }),
+  );
 });
