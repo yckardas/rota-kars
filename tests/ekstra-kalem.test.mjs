@@ -460,3 +460,42 @@ test("iade edilmez ekstra: müşteri ve panel iptal hesabında kesilir", async (
   assert.equal(panel.json.agency.refund, 600000);
   assert.equal(panel.json.nonRefundable, 300000);
 });
+
+test("iade edilmez ekstra: geç iptalde kapora + ekstra, ve tahsilat ekstradan azsa sınır", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  await call(ex(r), { extra: input({ nonRefundable: true }) });
+  const full = await store.workflow.get(r.reference);
+  await store.workflow.payment(r.reference, {
+    amount: full.total - full.net_paid,
+    method: "cash",
+  });
+  // Hareketten 1 gün önce: ücretsiz iptal süresi (3 gün) dolmuş.
+  store.clock = () => Date.parse("2026-10-24T09:00:00+03:00");
+  const late = (
+    await call("/reservations/lookup", {
+      reference: r.reference,
+      email: "ayse@example.com",
+    })
+  ).json.cancellation_quote;
+  assert.equal(late.late, true);
+  assert.equal(late.non_refundable, 300000);
+  assert.equal(
+    late.retained,
+    Math.round(((500000 - 300000) * 30) / 100) + 300000,
+  );
+  assert.equal(late.refund, 500000 - late.retained);
+
+  const small = await book([3], { pay: 20000 });
+  await call(ex(small), { extra: input({ nonRefundable: true }) });
+  const cap = (
+    await call("/reservations/lookup", {
+      reference: small.reference,
+      email: "ayse@example.com",
+    })
+  ).json.cancellation_quote;
+  assert.equal(cap.net_paid, 20000);
+  assert.equal(cap.retained, 20000);
+  assert.equal(cap.refund, 0);
+  assert.equal(cap.non_refundable, 20000);
+});
