@@ -1,0 +1,71 @@
+// Tur rezervasyonuna sonradan eklenen serbest fiyatlı ekstra kalemler (özel transfer,
+// konaklama, diğer). Tutarlar tam kuruş (tamsayı) olarak tutulur.
+import { z } from "zod";
+
+export const EXTRA_TYPES = {
+  private_transfer: "Özel transfer",
+  accommodation: "Konaklama",
+  other: "Diğer",
+};
+export const EXTRA_TYPES_EN = {
+  private_transfer: "Private transfer",
+  accommodation: "Accommodation",
+  other: "Other",
+};
+
+const lazy = (build) => {
+  let value;
+  return () => (value ??= build());
+};
+const ymd = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Geçerli bir tarih seçin.")
+  .refine(
+    (s) => new Date(s + "T12:00:00Z").toISOString().slice(0, 10) === s,
+    "Geçerli bir tarih seçin.",
+  );
+
+export const extraInputSchema = lazy(() =>
+  z
+    .object({
+      type: z.enum(Object.keys(EXTRA_TYPES)),
+      label: z.string().trim().min(2).max(200),
+      amount: z.number().int().min(1).max(100000000),
+      nonRefundable: z.boolean().default(false),
+      date: ymd.optional(),
+    })
+    .strict(),
+);
+
+export const extrasOf = (r) => (Array.isArray(r?.extras) ? r.extras : []);
+export const extrasAmount = (r) =>
+  extrasOf(r).reduce((s, e) => s + (Number(e.amount) || 0), 0);
+export const nonRefundableAmount = (r) =>
+  extrasOf(r).reduce(
+    (s, e) => s + (e.nonRefundable ? Number(e.amount) || 0 : 0),
+    0,
+  );
+
+// Turun kendi bedeli: indirim öncesi tur toplamı (transfer, ekstra ve iptal kesintisi hariç).
+export const tourBase = (r) =>
+  r.subtotal ??
+  r.total -
+    (r.transfer_amount || 0) -
+    extrasAmount(r) +
+    (r.discount_amount || 0) -
+    (r.cancellation_fee || 0);
+
+export function extraLine(e, lang = "tr") {
+  const en = lang === "en",
+    name = (en ? EXTRA_TYPES_EN : EXTRA_TYPES)[e.type] || e.type,
+    money = ((Number(e.amount) || 0) / 100).toLocaleString(
+      en ? "en-GB" : "tr-TR",
+      { minimumFractionDigits: 2 },
+    ),
+    note = e.nonRefundable
+      ? en
+        ? " (non-refundable on cancellation)"
+        : " (iptalde iade edilmez)"
+      : "";
+  return `${name} — ${e.label} · ${money} TL${note}`;
+}

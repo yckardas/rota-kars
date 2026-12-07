@@ -85,6 +85,8 @@ export function minNoticeHoursOf(tour) {
 // acenteye ulaştığı an ile hareket saati arasında hesaplanır. Süre içinde ödenen
 // tutarın tamamı, süre geçtiyse kapora (toplam bedelin %30'u) düşülerek iade edilir.
 // Acentenin iptalinde (asgari katılımcı, hava, yol...) kesinti yoktur.
+// nonRefundable: iade edilmez ekstra kalemlerin toplamı; süreden bağımsız kesilir, kapora
+// kalan tutar üzerinden hesaplanır.
 export function cancellationQuote({
   tour,
   date,
@@ -94,19 +96,24 @@ export function cancellationQuote({
   requestedAt = null,
   now = Date.now(),
   depositPercent = DEFAULT_DEPOSIT_PERCENT,
+  nonRefundable = 0,
 }) {
   const start = Date.parse(`${date}T${startTime || "00:00"}:00+03:00`),
     freeUntil = start - freeCancelHours(tour) * 3600000,
     at = requestedAt || now,
     late = Number.isFinite(start) && at > freeUntil,
-    deposit = Math.round((Number(total) * depositPercent) / 100),
+    fixed = Math.max(0, Number(nonRefundable) || 0),
+    deposit = Math.round(
+      (Math.max(0, Number(total) - fixed) * depositPercent) / 100,
+    ),
     paid = Math.max(0, Number(netPaid) || 0),
-    retained = late ? Math.min(paid, deposit) : 0;
+    retained = Math.min(paid, (late ? deposit : 0) + fixed);
   return {
     netPaid: paid,
     freeUntil,
     late,
     deposit,
+    nonRefundable: Math.min(paid, fixed),
     customer: { retained, refund: paid - retained },
     agency: { retained: 0, refund: paid },
   };
