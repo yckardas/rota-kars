@@ -1830,6 +1830,20 @@ export function createApp(
   // Silme / düşürmede fazla tahsilat için isteğe bağlı iade, işlemden önce hesaplanan sınırla.
   const extraBody = z.object({ extra: extraInputSchema(), notify: z.boolean().default(true), refund: refundInput });
   app.post(
+    "/api/admin/reservations/:reference/extras/quote",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = z
+        .object({ id: z.string().min(1).max(100).optional(), extra: extraInputSchema().optional(), remove: z.boolean().optional() })
+        .parse(q.body || {});
+      if (input.id && !input.extra && !input.remove) throw new AppError(400, "Düzenleme için ekstra bilgisi, silme için remove gerekli.");
+      r.json({
+        ...(await payments.extraQuote(q.params.reference, input.id, input.remove ? null : input.extra)),
+        canRefundCard: q.admin.role === "owner",
+      });
+    }),
+  );
+  app.post(
     "/api/admin/reservations/:reference/extras",
     requireAdmin,
     route(async (q, r) => {
@@ -1852,9 +1866,11 @@ export function createApp(
         refundNote: refundNote(input.refund),
       });
       const refundResult = await settleRefund(q, reference, input.refund);
+      const fresh = input.refund ? await store.workflow.get(reference) : updated;
       r.json({
-        reservation: await receipt(input.refund ? await store.workflow.get(reference) : updated, q, env),
+        reservation: await receipt(fresh, q, env),
         refund: refundResult,
+        refundable: Math.max(0, fresh.net_paid - fresh.total),
       });
     }),
   );
@@ -1872,9 +1888,11 @@ export function createApp(
         refundNote: refundNote(input.refund),
       });
       const refundResult = await settleRefund(q, reference, input.refund);
+      const fresh = input.refund ? await store.workflow.get(reference) : updated;
       r.json({
-        reservation: await receipt(input.refund ? await store.workflow.get(reference) : updated, q, env),
+        reservation: await receipt(fresh, q, env),
         refund: refundResult,
+        refundable: Math.max(0, fresh.net_paid - fresh.total),
       });
     }),
   );

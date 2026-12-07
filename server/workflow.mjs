@@ -1187,10 +1187,18 @@ export async function createWorkflow(
     },
     // Ekstra kalem işlemi: yeni liste, değişen kalem ve toplamlar. Yazmadan önceki iade sınırı
     // (panel uçları iadeyi bununla sınırlar) ile işlemin kendisi aynı hesabı kullanır.
-    async extraQuote(reference, id, input = null) {
+    async extraQuote(reference, id = null, input = null) {
+      if (input) input = extraInputSchema().parse(input);
+      else if (!id) throw new AppError(400, "Ekstra kalem bilgisi gerekli.");
       const r = await api.get(reference),
         plan = extraPlan(r, id, input, null);
-      return { totalBefore: r.total, total: plan.totals.total, refundable: plan.totals.refundable };
+      return {
+        totalBefore: r.total,
+        total: plan.totals.total,
+        deposit: plan.totals.deposit,
+        netPaid: r.net_paid,
+        refundable: plan.totals.refundable,
+      };
     },
     async addExtra(reference, input, { by = null, notify: send = true } = {}) {
       return writeExtra(reference, null, input, { by, send, event: "extra_added", heading: "Eklenen ekstra" });

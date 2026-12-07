@@ -295,7 +295,7 @@ test("ekstra silinince fazla tahsilat iade edilir; sınır aşılamaz", async (t
   assert.equal(r.total, 700000);
   const id = (await call(ex(r), { extra: input() })).json.reservation.extras[0]
     .id;
-  assert.equal(r.total + 300000, 1000000);
+  assert.equal((await store.workflow.get(r.reference)).total, 1000000);
   await store.workflow.payment(r.reference, { amount: 790000, method: "cash" });
   const before = await store.workflow.get(r.reference);
   assert.equal(before.net_paid, 1000000);
@@ -387,4 +387,45 @@ test("ekstra düşürülünce iade sınırı yeni toplama göre; denetim kaydı 
       .length,
     1,
   );
+});
+
+test("ekstra önizleme ve iade edilebilir tutar", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2]);
+  const preview = await call(`${ex(r)}/quote`, { extra: input() });
+  assert.equal(preview.status, 200);
+  assert.equal(preview.json.total, 500000);
+  assert.equal(preview.json.refundable, 0);
+  assert.equal(preview.json.deposit, depositFor(500000));
+  assert.equal(preview.json.canRefundCard, true);
+  assert.equal(preview.json.card.paid, 0);
+
+  const id = (await call(ex(r), { extra: input() })).json.reservation.extras[0]
+    .id;
+  await store.workflow.payment(r.reference, { amount: 500000, method: "cash" });
+  const quote = await call(`${ex(r)}/quote`, { id, remove: true });
+  assert.equal(quote.json.refundable, 300000);
+  assert.equal(quote.json.netPaid, 500000);
+  const down = await call(`${ex(r)}/quote`, {
+    id,
+    extra: input({ amount: 100000 }),
+  });
+  assert.equal(down.json.refundable, 200000);
+
+  const gone = await call(`${ex(r)}/${id}/remove`, {});
+  assert.equal(gone.json.reservation.total, quote.json.total);
+  assert.equal(gone.json.reservation.deposit, quote.json.deposit);
+  assert.equal(gone.json.refundable, 300000);
+});
+
+test("ekstra silinip iade kaydedilince refundable sıfırlanır", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2]);
+  const id = (await call(ex(r), { extra: input() })).json.reservation.extras[0]
+    .id;
+  await store.workflow.payment(r.reference, { amount: 500000, method: "cash" });
+  const res = await call(`${ex(r)}/${id}/remove`, {
+    refund: { amount: 300000, method: "cash" },
+  });
+  assert.equal(res.json.refundable, 0);
 });

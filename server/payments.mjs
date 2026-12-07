@@ -697,6 +697,22 @@ export function createPayments(
         },
       };
     },
+    // Ekstra kalem penceresi: yeni toplam, iade edilebilir tutar ve karta iadenin bugün
+    // yapılıp yapılamayacağı (yolcu çıkarma penceresiyle aynı biçimde).
+    async extraQuote(reference, id, input) {
+      const q = await workflow.extraQuote(reference, id, input),
+        cp = await cardPaymentsOf(await workflow.get(reference)),
+        cardPaid = cp.payments.reduce((n, p) => n + p.amount - p.refunded, 0);
+      return {
+        ...q,
+        card: {
+          paid: cardPaid,
+          enabled: Boolean(gateway),
+          blocked: cp.blocked,
+          refund: cardPaid && q.refundable ? cardRefundProblem(cp, Math.min(q.refundable, cardPaid)) : "",
+        },
+      };
+    },
     // Bugün yapılamayacak karta iadeyi bankaya hiçbir şey göndermeden reddeder
     // (iptalden önce denetlenir).
     async checkCardRefund(reference, amount) {
