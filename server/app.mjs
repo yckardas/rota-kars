@@ -64,7 +64,7 @@ import { attachBankSimulator } from "./bank-simulator.mjs";
 import { ARTICLE_CATEGORIES } from "./articles.mjs";
 import { priceTransfer, transferChoiceSchema, transferConfigSchema } from "./transfer.mjs";
 import { tripInfoSchema } from "./trip-info.mjs";
-import { extraInputSchema } from "./extras.mjs";
+import { extraInputSchema, nonRefundableAmount } from "./extras.mjs";
 const clean = z.string().trim().min(2).max(100),
   email = z.string().trim().email().max(254),
   phone = z
@@ -1320,6 +1320,7 @@ export function createApp(
       requestedAt: res.cancellation_requested_at || null,
       now: (store.clock || Date.now)(),
       depositPercent: DEPOSIT_PERCENT,
+      nonRefundable: nonRefundableAmount(res),
     });
     return {
       ...out,
@@ -1327,6 +1328,7 @@ export function createApp(
         net_paid: quote.netPaid,
         refund: quote.customer.refund,
         retained: quote.customer.retained,
+        non_refundable: quote.nonRefundable,
         late: quote.late,
         free_until: quote.freeUntil,
         refund_days: REFUND_DAYS,

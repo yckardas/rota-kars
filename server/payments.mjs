@@ -11,6 +11,7 @@ import {
 } from "./vakifbank.mjs";
 import { simulatorFetch } from "./bank-simulator.mjs";
 import { localDate } from "./departures.mjs";
+import { nonRefundableAmount } from "./extras.mjs";
 import {
   LEGAL_VERSION,
   cancellationQuote,
@@ -663,6 +664,7 @@ export function createPayments(
           requestedAt: r.cancellation_requested_at || null,
           now: clock(),
           depositPercent: DEPOSIT_PERCENT,
+          nonRefundable: nonRefundableAmount(r),
         }),
         cp = await cardPaymentsOf(r),
         cardPaid = cp.payments.reduce((n, p) => n + p.amount - p.refunded, 0);

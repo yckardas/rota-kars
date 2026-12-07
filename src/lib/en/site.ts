@@ -276,6 +276,9 @@ export const site: Record<string, string> = {
     "Your cancellation request will be sent to the agency.",
   "Bugün iptal ederseniz ödediğiniz tutarın tamamı ({paid}) iade edilir.":
     "If you cancel today, everything you paid ({paid}) is refunded.",
+  "İade edilmez ek hizmetler: {amount}": "Non-refundable extras: {amount}",
+  "Bugün iptal ederseniz {refund} iade edilir.":
+    "If you cancel today, {refund} is refunded.",
   "Kesintisiz iptal süresinin sonu: {deadline}.":
     "Free cancellation ends: {deadline}.",
   "Kesintisiz iptal süresi doldu: kapora ({retained}) iade edilmez, {refund} iade edilir.":

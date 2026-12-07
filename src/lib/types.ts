@@ -254,6 +254,8 @@ export type Reservation = {
     net_paid: number;
     refund: number;
     retained: number;
+    non_refundable?: number;
+    agency_decides?: boolean;
     late: boolean;
     free_until: number;
     refund_days: number;

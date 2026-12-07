@@ -538,7 +538,7 @@ export function Contact({ catalog }: { catalog: Catalog }) {
 }
 // Rezervasyona kaydedilen, müşterinin onayladığı belgeler (bağlayıcı metin Türkçe).
 // İptal penceresi ve bekleyen talep: iptal ve iade koşullarına göre iade (sunucu hesaplar).
-function RefundSummary({
+function RefundSummaryBase({
   reservation: r,
   pending = false,
 }: {
@@ -573,6 +573,20 @@ function RefundSummary({
               "Talebiniz kesintisiz iptal süresi dolduktan sonra ulaştığı için iptal ve iade koşullarına göre kapora ({retained}) iade edilmez.",
               { retained: currency(q.retained) },
             )}
+      </>
+    );
+  if (!q.late && q.non_refundable)
+    return (
+      <>
+        <strong>
+          {t("Bugün iptal ederseniz {refund} iade edilir.", {
+            refund: currency(q.refund),
+          })}
+        </strong>{" "}
+        {t("Kesintisiz iptal süresinin sonu: {deadline}.", {
+          deadline: stampLabel(q.free_until),
+        })}{" "}
+        {how}
       </>
     );
   if (!q.late)
@@ -611,6 +625,23 @@ function RefundSummary({
             )}
       </strong>{" "}
       {q.refund ? how : null}
+    </>
+  );
+}
+function RefundSummary(props: { reservation: Reservation; pending?: boolean }) {
+  const { t } = useLang(),
+    q = props.reservation.cancellation_quote;
+  return (
+    <>
+      <RefundSummaryBase {...props} />
+      {q?.net_paid && q.non_refundable ? (
+        <>
+          <br />
+          {t("İade edilmez ek hizmetler: {amount}", {
+            amount: currency(q.non_refundable),
+          })}
+        </>
+      ) : null}
     </>
   );
 }

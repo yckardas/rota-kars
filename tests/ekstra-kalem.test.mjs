@@ -429,3 +429,34 @@ test("ekstra silinip iade kaydedilince refundable sıfırlanır", async (t) => {
   });
   assert.equal(res.json.refundable, 0);
 });
+
+test("iade edilmez ekstra: müşteri ve panel iptal hesabında kesilir", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  await call(ex(r), { extra: input({ nonRefundable: true }) });
+  await call(ex(r), {
+    extra: input({ type: "other", label: "Rehber", amount: 100000 }),
+  });
+  const full = await store.workflow.get(r.reference);
+  assert.equal(full.total, 600000);
+  await store.workflow.payment(r.reference, {
+    amount: full.total - full.net_paid,
+    method: "cash",
+  });
+  const mine = await call("/reservations/lookup", {
+    reference: r.reference,
+    email: "ayse@example.com",
+  });
+  assert.equal(mine.status, 200);
+  const cq = mine.json.cancellation_quote;
+  assert.equal(cq.late, false);
+  assert.equal(cq.net_paid, 600000);
+  assert.equal(cq.non_refundable, 300000);
+  assert.equal(cq.retained, 300000);
+  assert.equal(cq.refund, 300000);
+  const panel = await call(`/admin/reservations/${r.reference}/cancel-quote`);
+  assert.equal(panel.status, 200);
+  assert.equal(panel.json.customer.retained, 300000);
+  assert.equal(panel.json.agency.refund, 600000);
+  assert.equal(panel.json.nonRefundable, 300000);
+});
