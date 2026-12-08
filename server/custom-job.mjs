@@ -170,8 +170,9 @@ export const customInfo = (r) => ({
 // Turda ödenecek (araçta / elden) iş kapora istemez; tam ödemede toplam, kaporada %30.
 const depositOf = (mode, total) =>
   mode === "on_tour" ? 0 : mode === "deposit" ? depositFor(total) : total;
-// Formdaki alanların kayıttaki karşılığı (açma ve düzenleme ortak).
-const recordFields = (input, pii) => ({
+// Formdaki alanların kayıttaki karşılığı (açma ve düzenleme ortak). Düzenlemede gövdede dil
+// yoksa kayıttaki dil korunur.
+const recordFields = (input, pii, previous = null) => ({
   name: input.name,
   phone: input.phone,
   email: (input.email || "").toLowerCase(),
@@ -179,7 +180,7 @@ const recordFields = (input, pii) => ({
   pax: input.pax,
   payment_mode: input.paymentMode,
   notes: input.notes || "",
-  lang: input.lang === "en" ? "en" : "tr",
+  lang: (input.lang ?? previous?.lang) === "en" ? "en" : "tr",
   custom_job: {
     type: input.type,
     title: input.title,
@@ -218,6 +219,28 @@ export function createCustomJobs(
     if (start <= clock())
       throw new AppError(400, "Geçmiş bir tarih veya saat seçilemez.");
     return start;
+  };
+  // Düzenleme hesabı (önizleme ve yazma ortak).
+  const editPlan = (r, input) => {
+    if (r.kind !== "custom")
+      throw new AppError(409, "Bu kayıt bir özel iş değil.");
+    if (!["pending_agency", "confirmed"].includes(r.status))
+      throw new AppError(
+        409,
+        "Yalnız onay bekleyen veya onaylı özel iş düzenlenebilir.",
+      );
+    // Başlangıcı değişmeyen iş, saati geçmiş olsa da (ör. hizmet sonrası tutar) düzenlenir.
+    const moved =
+        input.startDate !== r.service_date ||
+        input.startTime !== r.service_time,
+      total = input.amount;
+    return {
+      moved,
+      startsAt: moved ? future(input) : startOf(input),
+      total,
+      deposit: depositOf(input.paymentMode, total),
+      refundable: Math.max(0, r.net_paid - total),
+    };
   };
   return {
     // Kayıt, isteğe bağlı tahsilat ve onay tek işlemde (panel rezervasyonu gibi): önce her
@@ -307,48 +330,47 @@ export function createCustomJobs(
         }
       });
     },
+    // Düzenleme önizlemesi: yeni toplam, kapora ve iade edilebilir tutar. Panel ucu iadeyi
+    // yazmadan önce bu sınırla denetler (ekstra kalemdeki extraQuote gibi).
+    async quote(reference, raw) {
+      const input = customJobUpdateSchema().parse(raw),
+        r = await workflow.get(reference),
+        p = editPlan(r, input);
+      return {
+        totalBefore: r.total,
+        total: p.total,
+        deposit: p.deposit,
+        netPaid: r.net_paid,
+        refundable: p.refundable,
+      };
+    },
     // Alanlar ve tutar kayıt açıkken düzenlenir. Toplam = tutar (özel işe ekstra eklenmez);
     // kapora kuralı yeniden uygulanır. Onaysız ve ödenmemiş işin düşme anı yeni başlangıçtır.
+    // Tutar düşürülebilir (ekstra kalemdeki kural): net tahsilatın yeni toplamı aşan kısmı iade
+    // edilebilir olarak kalır; iade panel ucunda kaydedilir.
     update(reference, raw, agent) {
       const input = customJobUpdateSchema().parse(raw);
       return tx(async () => {
         await cleanup();
-        const r = await workflow.get(reference);
-        if (r.kind !== "custom")
-          throw new AppError(409, "Bu kayıt bir özel iş değil.");
-        if (!["pending_agency", "confirmed"].includes(r.status))
-          throw new AppError(
-            409,
-            "Yalnız onay bekleyen veya onaylı özel iş düzenlenebilir.",
-          );
-        // Başlangıcı değişmeyen iş, saati geçmiş olsa da (ör. hizmet sonrası tutar) düzenlenir.
-        const moved =
-            input.startDate !== r.service_date ||
-            input.startTime !== r.service_time,
-          startsAt = moved ? future(input) : startOf(input),
-          total = input.amount;
-        if (r.net_paid > total)
-          throw new AppError(
-            409,
-            "Yeni tutarı aşan tahsilat var. Önce fark iadesini kaydedin.",
-          );
+        const r = await workflow.get(reference),
+          p = editPlan(r, input);
         await db.update(
           "reservations",
           { _id: r.id },
           {
-            ...recordFields(input, pii),
-            total,
-            subtotal: total,
-            deposit: depositOf(input.paymentMode, total),
+            ...recordFields(input, pii, r),
+            total: p.total,
+            subtotal: p.total,
+            deposit: p.deposit,
             ...(r.status === "pending_agency" && r.net_paid === 0
-              ? { expires_at: startsAt }
+              ? { expires_at: p.startsAt }
               : {}),
           },
         );
         await audit(r, "custom_job_updated", {
           totalBefore: r.total,
-          totalAfter: total,
-          ...(moved
+          totalAfter: p.total,
+          ...(p.moved
             ? {
                 startBefore: `${r.service_date} ${r.service_time}`,
                 startAfter: `${input.startDate} ${input.startTime}`,

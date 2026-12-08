@@ -1939,12 +1939,25 @@ export function createApp(
       r.status(201).json(await receipt(created, q, env));
     }),
   );
+  // Düzenleme; tutar düşerse fazla tahsilat için isteğe bağlı iade, yazmadan önce hesaplanan
+  // sınırla (ekstra kalem düzenlemesindeki gibi). Düzenleme müşteriye e-posta göndermez.
   app.post(
     "/api/admin/custom-jobs/:reference",
     requireAdmin,
     route(async (q, r) => {
-      const updated = await store.customJobs.update(q.params.reference, q.body || {}, customJobAgent(q));
-      r.json(await receipt(updated, q, env));
+      const agent = customJobAgent(q),
+        { refund } = z.object({ refund: refundInput }).parse(q.body || {}),
+        reference = q.params.reference,
+        quote = await store.customJobs.quote(reference, q.body || {});
+      await checkRefund(q, reference, refund, quote.refundable);
+      const updated = await store.customJobs.update(reference, q.body || {}, agent);
+      const refundResult = await settleRefund(q, reference, refund);
+      const fresh = refund ? await store.workflow.get(reference) : updated;
+      r.json({
+        reservation: await receipt(fresh, q, env),
+        refund: refundResult,
+        refundable: Math.max(0, fresh.net_paid - fresh.total),
+      });
     }),
   );
   // Müşteriye kartla ödeme bağlantısı: adresi döner; send=email ise e-postayla gönderir.

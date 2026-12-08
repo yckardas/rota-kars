@@ -811,7 +811,8 @@ export async function createWorkflow(
             409,
             "Tamamlanan tur için acenteyle iletişime geçin.",
           );
-        if (r.status === "pending_agency" && r.net_paid === 0) {
+        // Özel işi yalnız acente iptal eder: ödenmemiş olsa da müşteri yalnız talep gönderir.
+        if (r.status === "pending_agency" && r.net_paid === 0 && r.kind !== "custom") {
           await db.update("reservations", { _id: r.id }, { status: "cancelled" });
           await db.remove("seat_locks", { owner: r.reference });
           await members.releaseCoupons();

@@ -81,6 +81,19 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
               notes: "",
             }
           : {}),
+        // Özel işte başlık, alınış ve varış serbest metindir (ad, adres içerebilir); acentenin
+        // iç notu da silinir. Tür, araç, tarih ve tutar kalır.
+        ...(r.custom_job
+          ? {
+              custom_job: {
+                ...r.custom_job,
+                title: ANON,
+                pickup: ANON,
+                destination: r.custom_job.destination ? ANON : "",
+              },
+              notes: "",
+            }
+          : {}),
         member_id: null,
         // Onaylanan belge metinleri ad, e-posta ve telefon içerir; onay zamanı ve
         // sürümü (legal_version, pre_info_accepted_at, contract_at) kalır.
@@ -347,7 +360,8 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
         cutoff = localDate(now - retention.passengerIdDays * DAY);
       result.passengerIdsPurged = 0;
       for (const r of withIds) {
-        const date = dates.get(r.departure_id);
+        // Seferi olmayan kayıtta (online transfer, özel iş) hizmet tarihi.
+        const date = dates.get(r.departure_id) || r.service_date;
         if (!date || date >= cutoff) continue;
         await db.update(
           "reservations",
