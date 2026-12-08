@@ -149,9 +149,11 @@ export function cancellationRules(
     fixed = (extras || []).some((e) => e?.nonRefundable);
   return [
     "Ödeme yapılmamış ön rezervasyonu istediğiniz zaman ücretsiz iptal edebilirsiniz. 24 saat içinde ödeme kaydedilmeyen ön rezervasyon kendiliğinden düşer.",
-    `Bu tur ${scope} turdur. Onaylanmış rezervasyonu tur hareketinden ${days} gün (${days * 24} saat) öncesine kadar iptal ederseniz kapora dahil ödediğiniz tutarın tamamı iade edilir.`,
     fixed
-      ? `Bu süreden sonra yapılan iptallerde kapora (iade edilmez ek hizmetler hariç toplam bedelin %${depositPercent}'u) iade edilmez; kaporayı aşan ödemeniz iade edilir.`
+      ? `Bu tur ${scope} turdur. Onaylanmış rezervasyonu tur hareketinden ${days} gün (${days * 24} saat) öncesine kadar iptal ederseniz iade edilmez ek hizmetler dışında kapora dahil ödediğiniz tutarın tamamı iade edilir.`
+      : `Bu tur ${scope} turdur. Onaylanmış rezervasyonu tur hareketinden ${days} gün (${days * 24} saat) öncesine kadar iptal ederseniz kapora dahil ödediğiniz tutarın tamamı iade edilir.`,
+    fixed
+      ? `Bu süreden sonra yapılan iptallerde kapora (iade edilmez ek hizmetler hariç toplam bedelin %${depositPercent}'u) iade edilmez; kaporayı ve iade edilmez ek hizmet bedelini aşan ödemeniz iade edilir.`
       : `Bu süreden sonra yapılan iptallerde kapora (toplam bedelin %${depositPercent}'u) iade edilmez; kaporayı aşan ödemeniz iade edilir.`,
     ...(fixed
       ? [

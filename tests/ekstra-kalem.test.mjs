@@ -605,7 +605,9 @@ import {
 
 const money = (s) => Number(s.replace(/\./g, "").replace(",", "."));
 const NEW_DEPOSIT =
-  "Bu süreden sonra yapılan iptallerde kapora (iade edilmez ek hizmetler hariç toplam bedelin %30'u) iade edilmez; kaporayı aşan ödemeniz iade edilir.";
+  "Bu süreden sonra yapılan iptallerde kapora (iade edilmez ek hizmetler hariç toplam bedelin %30'u) iade edilmez; kaporayı ve iade edilmez ek hizmet bedelini aşan ödemeniz iade edilir.";
+const NEW_FREE =
+  "Bu tur yurt içi turdur. Onaylanmış rezervasyonu tur hareketinden 3 gün (72 saat) öncesine kadar iptal ederseniz iade edilmez ek hizmetler dışında kapora dahil ödediğiniz tutarın tamamı iade edilir.";
 const NEW_SENTENCE =
   "İade edilmez olarak belirtilen ek hizmetlerin bedeli, iptalin zamanından bağımsız olarak iade edilmez.";
 const OLD_DEPOSIT =
@@ -624,6 +626,7 @@ test("ekstralı bekleyen kayıt onaylanınca sözleşme ek hizmetleri ve iade ed
     /\n- Ek hizmetler:\n {2}- Konaklama — Kars Otel X, 2 gece · 3\.000,00 TL \(iptalde iade edilmez\)\n/,
   );
   assert.ok(text.includes("- " + NEW_DEPOSIT), "yeni kapora ibaresi");
+  assert.ok(text.includes("- " + NEW_FREE), "yeni ücretsiz iptal cümlesi");
   assert.ok(text.includes("- " + NEW_SENTENCE), "iade edilmez cümlesi");
   assert.ok(!text.includes(OLD_DEPOSIT), "eski kapora ibaresi kalmaz");
   // Yazılan toplam, tur bedeli ile ek hizmetlerin toplamına eşittir.
@@ -668,6 +671,7 @@ test("ekstralı kaydın ön bilgilendirme formu ve ödeme ekranı metinleri ek h
   const unit = pre.match(/Kişi başı fiyat: ([\d.]+,\d\d) TL × (\d+) kişi/);
   assert.equal(money(unit[1]) * Number(unit[2]) + 3000 + 1000, 6000);
   assert.ok(pre.includes("- " + NEW_DEPOSIT));
+  assert.ok(pre.includes("- " + NEW_FREE));
   assert.ok(pre.includes("- " + NEW_SENTENCE));
   // Ödeme ekranında taslak sözleşme, ön bilgilendirme ve iptal koşulları.
   const link = await call(
@@ -682,6 +686,7 @@ test("ekstralı kaydın ön bilgilendirme formu ve ödeme ekranı metinleri ek h
   assert.match(documents.contract, /- Ek hizmetler:\n {2}- Konaklama — /);
   assert.match(documents.preInfo, /- Ek hizmetler:\n {2}- Konaklama — /);
   assert.ok(documents.cancellation.includes(NEW_DEPOSIT));
+  assert.ok(documents.cancellation.includes(NEW_FREE));
   assert.ok(documents.cancellation.includes(NEW_SENTENCE));
 });
 
@@ -693,6 +698,8 @@ test("ekstra var ama iade edilmez değilse yalnız fiyat satırları değişir",
     });
   assert.deepEqual(rules, cancellationRules(tour, { depositPercent: 30 }));
   assert.ok(rules.includes(OLD_DEPOSIT));
+  assert.ok(!rules.includes(NEW_FREE));
+  assert.ok(!rules.some((l) => l.includes("hizmet bedelini aşan")));
 });
 
 test("ekstrasız kayıtta sözleşme ve ön bilgilendirme metni değişmez", async (t) => {
@@ -713,6 +720,81 @@ test("ekstrasız kayıtta sözleşme ve ön bilgilendirme metni değişmez", asy
   assert.deepEqual(extras, []);
   assert.equal(contractText(bare), contractText(data));
   assert.equal(preInfoText(bare), preInfoText(data));
+});
+
+// ---- Ek hizmet rezervasyondan sonra eklenince canlı ön bilgilendirme ----
+// Site kaydı: ön bilgilendirme metni rezervasyon anında kayda yazılır.
+const siteBooking = async (store, book, seats, opts) => {
+  const r = await book(seats, opts);
+  await store.workflow.created(r.reference, {
+    legal: { depositPercent: 30, onlinePayment: false },
+  });
+  return r;
+};
+const sessionOf = async (call, r) => {
+  const link = await call(
+    `/admin/reservations/${r.reference}/payment-link`,
+    {},
+  );
+  const start = await call("/payments/start-ticket", {
+    token: link.json.url.split("/").pop(),
+  });
+  return (
+    await call("/payments/sessions/" + start.json.redirectUrl.split("/").pop())
+  ).json;
+};
+
+test("sonradan eklenen ek hizmet ödeme ekranındaki ön bilgilendirmede görünür, kayıtlı metin değişmez", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await siteBooking(store, book, [1, 2]),
+    before = (await store.workflow.get(r.reference)).pre_info_text;
+  assert.ok(before);
+  assert.doesNotMatch(before, /Ek hizmetler/);
+  await call(ex(r), { extra: input(), notify: false });
+  const { documents } = await sessionOf(call, r),
+    full = await store.workflow.get(r.reference);
+  assert.match(
+    documents.preInfo,
+    /- Ek hizmetler:\n {2}- Konaklama — Kars Otel X, 2 gece · 3\.000,00 TL\n/,
+  );
+  assert.match(
+    documents.preInfo,
+    new RegExp(
+      `- Toplam \\(KDV dahil\\): ${(full.total / 100).toLocaleString("tr-TR", { minimumFractionDigits: 2 }).replace(/\./g, "\\.")} TL`,
+    ),
+  );
+  assert.equal(full.pre_info_text, before, "kayıtlı metin değişmez");
+});
+
+test("ekstralı site kaydı onaylanınca e-postadaki ön bilgilendirme ek hizmeti içerir", async (t) => {
+  const { call, book, input, store, mails } = await fixture(t),
+    r = await siteBooking(store, book, [1, 2], { pay: 60000 }),
+    before = (await store.workflow.get(r.reference)).pre_info_text;
+  await call(ex(r), { extra: input(), notify: false });
+  await store.workflow.confirm(r.reference, { belowDeposit: true });
+  const [mail] = await mails("reservation_confirmed"),
+    doc = mail.documents.find((d) => d.title !== "Tur Hizmet Sözleşmesi");
+  assert.ok(doc, "ön bilgilendirme eki");
+  assert.match(doc.text, /- Ek hizmetler:\n {2}- Konaklama — /);
+  assert.equal((await store.workflow.get(r.reference)).pre_info_text, before);
+});
+
+test("ekstrasız site kaydında ödeme ekranı ve onay e-postası kayıtlı ön bilgilendirmeyi kullanır", async (t) => {
+  const { call, book, store, mails } = await fixture(t),
+    r = await siteBooking(store, book, [1, 2]),
+    stored = (await store.workflow.get(r.reference)).pre_info_text;
+  assert.equal((await sessionOf(call, r)).documents.preInfo, stored);
+  await store.workflow.payment(r.reference, {
+    amount: 60000,
+    method: "bank_transfer",
+    externalReference: "B-" + r.reference,
+  });
+  await store.workflow.confirm(r.reference);
+  const [mail] = await mails("reservation_confirmed");
+  assert.equal(
+    mail.documents.find((d) => d.title !== "Tur Hizmet Sözleşmesi").text,
+    stored,
+  );
 });
 
 // ---- Bilet sayfasından indirilen PDF: tutarsız ek hizmet satırları ----

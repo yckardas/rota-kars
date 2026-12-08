@@ -686,7 +686,15 @@ export async function createWorkflow(
           );
           updated = await api.get(reference, { fresh: false });
         }
-        const documents = [legalDoc("contract", updated, contract), legalDoc("pre_info", updated, updated.pre_info_text)].filter(Boolean);
+        // Rezervasyondan sonra ek hizmet eklendiyse e-postadaki ön bilgilendirme güncel toplamı gösterir;
+        // kayıtlı metin kabul edilenin kaydı olarak değişmez.
+        const preInfo =
+          tour && updated.pre_info_text && extrasOf(updated).length > 0
+            ? preInfoText(
+                legalDataFromReservation(updated, tour, { depositPercent, onlinePayment: via === "online" }),
+              )
+            : updated.pre_info_text;
+        const documents = [legalDoc("contract", updated, contract), legalDoc("pre_info", updated, preInfo)].filter(Boolean);
         await notify(
           updated,
           "reservation_confirmed",

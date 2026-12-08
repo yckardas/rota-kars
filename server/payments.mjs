@@ -573,7 +573,12 @@ export function createPayments(
             : open && legal
               ? {
                   version: LEGAL_VERSION,
-                  preInfo: r.pre_info_text || preInfoText(legal),
+                  // Rezervasyondan sonra ek hizmet eklendiyse (sözleşme henüz kurulmadıysa) güncel toplam gösterilir;
+                  // kayıtlı metin kabul edilenin kaydı olarak olduğu gibi kalır.
+                  preInfo:
+                    extrasOf(r).length > 0 && !r.contract_text
+                      ? preInfoText(legal)
+                      : r.pre_info_text || preInfoText(legal),
                   // Kalan ödemede sözleşme zaten kurulmuştur: kurulan metin gösterilir.
                   contract:
                     r.contract_text ||
