@@ -543,3 +543,19 @@ test("ekstralı kaydın ödeme oturumu: özet satırı var, sözleşme donuk met
   assert.match(summary.extras[0], /^Konaklama — /);
   assert.equal(documents.contract, frozen);
 });
+
+test("ekstralı tur: onay e-postası ekstra satırı taşır; herkese açık bilet ekstra satırlarını verir, ekleyeni vermez", async (t) => {
+  const { call, book, input, store, mails } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  await call(ex(r), { extra: input({ nonRefundable: true }), notify: false });
+  await store.workflow.confirm(r.reference, { belowDeposit: true });
+  const [mail] = await mails("reservation_confirmed");
+  assert.match(mail.body, /Ek hizmetler:\n- Konaklama — Kars Otel X, 2 gece/);
+  assert.match(mail.body, /\(iptalde iade edilmez\)/);
+  assert.match(mail.ticket.extras[0], /^Konaklama — /);
+  const full = await store.workflow.get(r.reference);
+  const pub = (await call("/tickets/" + full.ticket_token)).json;
+  assert.match(pub.extra_lines[0], /\(iptalde iade edilmez\)$/);
+  assert.match(pub.extra_lines_en[0], /^Accommodation — /);
+  assert.doesNotMatch(JSON.stringify(pub), /created_by|Sahip/);
+});

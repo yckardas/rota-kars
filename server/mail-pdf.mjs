@@ -116,7 +116,9 @@ export function ticketPdf({ tour, when, rows = [], qr = null, status = "confirme
     for (const [label, value] of rows) {
       if (!value) continue;
       doc.fillColor(MUTED).fontSize(8).text(pdfSafe(label).toLocaleUpperCase("tr-TR"), { width });
-      doc.fillColor(INK).fontSize(10.5).text(pdfSafe(value), { width, lineGap: 1 });
+      // Çok satırlı değerde (ek hizmetler, ayrıntılar) her satır ayrı basılır.
+      for (const line of String(value).split("\n"))
+        doc.fillColor(INK).fontSize(10.5).text(pdfSafe(line), { width, lineGap: 1 });
       doc.moveDown(0.35);
     }
     if (qr) {

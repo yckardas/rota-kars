@@ -318,6 +318,9 @@ test("açma: tam ödemeli özel transfer kayda, e-postaya ve panel listesine dü
   assert.equal(ticket.pax, 3);
   assert.equal(ticket.valid, false);
   assert.ok(ticket.customLines.some((l) => /Ani Ören Yeri/.test(l)));
+  assert.ok(ticket.customLinesEn.some((l) => /3 passengers/.test(l)));
+  assert.match(ticket.tourName, /^Özel transfer · /);
+  assert.equal(ticket.pickup, "Kars Harakani Havalimanı");
   assert.doesNotMatch(
     JSON.stringify(ticket),
     /çıkış kapısında|ayse@example\.com|05551112233/,

@@ -298,6 +298,7 @@ export const site: Record<string, string> = {
   "İade tutarı acenteyle birlikte belirlenir.":
     "The refund amount is agreed with the agency.",
   "Ek hizmetler": "Additional services",
+  "Ayrıntılar": "Details",
   "Hizmet tarihi {date}, {time}": "Service date {date}, {time}",
   "Rezervasyonunuz onaylandı. Tarih, saat veya alınış yeri değişirse bizi en kısa sürede arayın.":
     "Your booking is confirmed. If the date, time or pick-up point changes, please call us as soon as possible.",

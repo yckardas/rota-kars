@@ -148,6 +148,8 @@ export async function createWorkflow(
   // Kalan bakiye için kartla ödeme bağlantısı üreten işlev (online ödeme açıksa
   // uygulama kurulurken bağlanır; ödenecek tutar yoksa null döner).
   let balanceLink = null;
+  const extrasText = (r) =>
+    extrasOf(r).length ? "\nEk hizmetler:\n" + extrasOf(r).map((e) => "- " + extraLine(e)).join("\n") : "";
   const notify = async (
     r,
     event,
@@ -219,8 +221,6 @@ export async function createWorkflow(
         : null,
       documents: documents?.length ? documents : null,
     });
-  const extrasText = (r) =>
-    extrasOf(r).length ? "\nEk hizmetler:\n" + extrasOf(r).map((e) => "- " + extraLine(e)).join("\n") : "";
   const legalDoc = (kind, r, text) => {
     const transfer = r.kind === "transfer";
     return (
@@ -1322,7 +1322,18 @@ export async function createWorkflow(
           : {}),
         // Özel işte ayrıntı satırları ve kişi; bilet herkese açık olduğundan not yazılmaz.
         ...(r.kind === "custom"
-          ? { customLines: customJobDetailLines(r, "tr", { note: false }), pax: r.pax }
+          ? {
+              customLines: customJobDetailLines(r, "tr", { note: false }),
+              customLinesEn: customJobDetailLines(r, "en", { note: false }),
+              pax: r.pax,
+            }
+          : {}),
+        // Tura eklenen ek hizmetler: müşteri belgesindeki satırların aynısı (kimlik, ekleyen yok).
+        ...(extrasOf(r).length
+          ? {
+              extra_lines: extrasOf(r).map((e) => extraLine(e)),
+              extra_lines_en: extrasOf(r).map((e) => extraLine(e, "en")),
+            }
           : {}),
         date: r.date,
         startTime: r.start_time,
