@@ -55,7 +55,9 @@ export const tourBase = (r) =>
     (r.discount_amount || 0) -
     (r.cancellation_fee || 0);
 
-export function extraLine(e, lang = "tr") {
+// price: false → tutarsız satır (herkese açık bilet sayfası ve PDF'i: belirteci bilen herkes
+// görür, tutar yazılmaz). İade edilmez ibaresi her iki biçimde de kalır.
+export function extraLine(e, lang = "tr", { price = true } = {}) {
   const en = lang === "en",
     name = (en ? EXTRA_TYPES_EN : EXTRA_TYPES)[e.type] || e.type,
     money = ((Number(e.amount) || 0) / 100).toLocaleString(
@@ -67,7 +69,9 @@ export function extraLine(e, lang = "tr") {
         ? " (non-refundable on cancellation)"
         : " (iptalde iade edilmez)"
       : "";
-  return `${name} — ${e.label} · ${money} TL${note}`;
+  return price
+    ? `${name} — ${e.label} · ${money} TL${note}`
+    : `${name} — ${e.label}${note}`;
 }
 
 // Müşteriye dönen kalem: kimin eklediği ve iç kimlik çıkarılır.

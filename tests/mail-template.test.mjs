@@ -176,3 +176,25 @@ test("custom job ticket: 'Alınış' and details, no seat row", async () => {
   assert.match(mail.text, /3 kişi · VIP Vito/);
   assert.match(mail.text, /— English —\nYour booking is confirmed\./);
 });
+
+test("custom job ticket labels the agency's note 'Acente notu', a tour keeps 'Notunuz'", async () => {
+  const custom = await renderMail(
+    ticketItem({
+      kind: "custom",
+      seats: [],
+      note: "Şoförümüz sizi çıkış kapısında karşılar.",
+      customLines: ["27.11.2026 12:00", "Kars Harakani Havalimanı", "3 kişi"],
+    }),
+  );
+  assert.match(custom.html, /Acente notu/);
+  assert.doesNotMatch(custom.html, /Notunuz/);
+  assert.match(
+    custom.text,
+    /Acente notu: Şoförümüz sizi çıkış kapısında karşılar\./,
+  );
+  assert.doesNotMatch(custom.text, /Notunuz/);
+  const tour = await renderMail(ticketItem({ note: "Otelin önünden alın." }));
+  assert.match(tour.html, /Notunuz/);
+  assert.match(tour.text, /Notunuz: Otelin önünden alın\./);
+  assert.doesNotMatch(tour.text, /Acente notu/);
+});

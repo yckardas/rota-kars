@@ -6,7 +6,13 @@ import { once } from "node:events";
 import { createApp } from "../server/app.mjs";
 import { openStore } from "../server/store.mjs";
 import { serviceFor } from "../server/legal.mjs";
-import { renderMail } from "../server/mail-template.mjs";
+import {
+  renderMail,
+  ticketPdfFile,
+  ticketQrPng,
+} from "../server/mail-template.mjs";
+import { publicTicketPdf } from "../server/advanced-api.mjs";
+import { inflateSync } from "node:zlib";
 import {
   CUSTOM_CANCELLATION,
   CUSTOM_JOB_TYPES,
@@ -88,6 +94,7 @@ async function fixture(t, { owner = true, envExtra = {} } = {}) {
     call,
     login,
     outbox,
+    root,
     now: () => now,
     tick: (n) => (now += n),
   };
@@ -295,6 +302,17 @@ test("açma: tam ödemeli özel transfer kayda, e-postaya ve panel listesine dü
   assert.match(enMail.body, /Private transfer · Havalimanı/);
   assert.match(enMail.body, /3 passengers · VIP Vito/);
   assert.ok(enMail.ticket.english.length);
+  // Acentenin müşteriye notu İngilizce bölümde de acentenin notu olarak yazılır.
+  assert.ok(
+    enMail.ticket.english.includes(
+      "Note from the agency: Şoförümüz sizi çıkış kapısında karşılar.",
+    ),
+  );
+  assert.match(
+    enMail.body,
+    /Note from the agency: Şoförümüz sizi çıkış kapısında karşılar\./,
+  );
+  assert.doesNotMatch(enMail.body, /\nNote: /);
   // Panel: "Özel iş" filtresi ve tarih aralığı özel işi bulur; transfer filtresi bulmaz.
   const list = (await call("/admin/reservations?flag=custom")).json;
   assert.deepEqual(
@@ -729,6 +747,20 @@ test("KVKK: silmede özel işin serbest metinleri anonimleşir, müşteri notu b
       destination: "Yazlık ev, Sarıkamış",
     }),
   );
+  // md. 11 dökümü özel işin alanlarını içerir (silmeden önce).
+  const dump = await store.privacy.exportByEmail("gizli@example.com");
+  assert.deepEqual(dump.reservations[0].customJob, {
+    type: "private_transfer",
+    title: "Ayşe Hanım'ı Faikbey Cad. 12'den al",
+    pickup: "Faikbey Cad. No 12, Kars",
+    destination: "Yazlık ev, Sarıkamış",
+    vehicle: "VIP Vito, şoförlü",
+    startDate: erased.date,
+    startTime: erased.start_time,
+    endDate: null,
+    endTime: null,
+  });
+  assert.equal("extras" in dump.reservations[0], false);
   await call(`/admin/reservations/${erased.reference}/cancel`, {});
   const result = await store.privacy.eraseByEmail("gizli@example.com");
   assert.equal(result.anonymized, 1);
@@ -959,4 +991,46 @@ test("Rezervasyonum: özel iş ayrıntısı müşteriye döner, iç not dönmez;
   assert.equal(mine.json.custom_job.type, "private_transfer");
   assert.equal(mine.json.notes, undefined);
   assert.equal(mine.json.cancellation_quote.agency_decides, true);
+});
+
+// PDF içeriğindeki metin yazma komutlarının sayısı (her yazı satırı bir komut).
+const textOps = (pdf) => {
+  let n = 0;
+  const raw = Buffer.from(pdf).toString("latin1");
+  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    let body;
+    try {
+      body = inflateSync(Buffer.from(m[1], "latin1")).toString("latin1");
+    } catch {
+      continue;
+    }
+    n += (body.match(/\]\s*TJ|\)\s*Tj|>\s*Tj/g) || []).length;
+  }
+  return n;
+};
+
+test("bilet sayfasından indirilen PDF özel işin ayrıntı satırlarını taşır (not yok)", async (t) => {
+  const { call, now, root } = await fixture(t);
+  const created = await create(
+    call,
+    job(now(), { paymentMode: "on_tour", confirm: true }),
+  );
+  const info = (await call("/tickets/" + created.ticket_token)).json,
+    data = publicTicketPdf(info);
+  assert.equal(data.kind, "custom");
+  assert.deepEqual(data.customLines, info.customLines);
+  assert.ok(data.customLines.some((l) => /Ani Ören Yeri/.test(l)));
+  assert.doesNotMatch(
+    JSON.stringify(data),
+    /çıkış kapısında|Ayşe|ayse@example\.com|05551112233|TL/,
+  );
+  const res = await fetch(`${root}/api/tickets/${created.ticket_token}/pdf`);
+  assert.equal(res.status, 200);
+  // Onaylı bilette QR ve altındaki yazı da basılır; karşılaştırma aynı QR ile yapılır.
+  const qr = await ticketQrPng("https://rotakarsturizm.com/bilet/x"),
+    routeOps = textOps(new Uint8Array(await res.arrayBuffer())),
+    withLines = textOps(await ticketPdfFile(data, qr)),
+    without = textOps(await ticketPdfFile({ ...data, customLines: [] }, qr));
+  assert.equal(routeOps, withLines, "indirilen PDF ayrıntı satırlarını içerir");
+  assert.ok(withLines > without);
 });

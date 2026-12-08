@@ -34,6 +34,8 @@ const actionLabel = (url) =>
 
 // Seferi olmayan kayıt (transfer, özel iş): koltuk yok, "Buluşma" yerine "Alınış".
 const noSeats = (t) => t.kind === "transfer" || t.kind === "custom";
+// Turda not müşterinin kendi yazdığıdır; özel işte acentenin müşteriye yazdığı not.
+const noteLabel = (t) => (t.kind === "custom" ? "Acente notu" : "Notunuz");
 // Bilet kartı satırı: etiket küçük gri, değer lacivert; uzun metin taşmadan kırılır.
 const cell = (label, value) =>
   `<div style="font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#47536e">${escape(label)}</div>
@@ -81,7 +83,7 @@ ${t.kind === "custom" && t.customLines?.length ? row(cell("Ayrıntılar", t.cust
 ${t.transfer ? row(cell("Transfer", escape(t.transfer).replace(/\n/g, "<br>"))) : ""}
 ${t.pickupAddress ? row(cell("Alınış yeri", escape(t.pickupAddress))) : ""}
 ${t.children ? row(cell("Çocuk", escape(t.children.charAt(0).toLocaleUpperCase("tr-TR") + t.children.slice(1)))) : ""}
-${t.note ? row(cell("Notunuz", escape(t.note).replace(/\n/g, "<br>"))) : ""}
+${t.note ? row(cell(noteLabel(t), escape(t.note).replace(/\n/g, "<br>"))) : ""}
 ${
   noSeats(t)
     ? row(cell("Rezervasyon", escape(t.reference)))
@@ -189,7 +191,7 @@ async function renderTicketMail({ recipient, subject, url, ticket: t, documents 
     t.transfer || "",
     t.pickupAddress ? `Alınış yeri: ${t.pickupAddress}` : "",
     t.children ? `Çocuk: ${t.children}` : "",
-    t.note ? `Notunuz: ${t.note}` : "",
+    t.note ? `${noteLabel(t)}: ${t.note}` : "",
     amountText,
     t.extras?.length ? "Ek hizmetler:\n" + t.extras.map((l) => "- " + l).join("\n") : "",
     t.extra || "",

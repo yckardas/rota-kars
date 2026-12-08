@@ -44,6 +44,26 @@ test("extraLine: iade edilmez ibaresi", () => {
     /iade edilmez/,
   );
 });
+test("extraLine: tutarsız biçim (herkese açık bilet)", () => {
+  const e = {
+    type: "accommodation",
+    label: "Kars Otel X, 2 gece",
+    amount: 300000,
+    nonRefundable: true,
+  };
+  assert.equal(
+    extraLine(e, "tr", { price: false }),
+    "Konaklama — Kars Otel X, 2 gece (iptalde iade edilmez)",
+  );
+  assert.equal(
+    extraLine(e, "en", { price: false }),
+    "Accommodation — Kars Otel X, 2 gece (non-refundable on cancellation)",
+  );
+  assert.equal(
+    extraLine({ ...e, nonRefundable: false }, "tr", { price: false }),
+    "Konaklama — Kars Otel X, 2 gece",
+  );
+});
 test("extraInputSchema: doğrular ve varsayılan uygular", () => {
   const s = extraInputSchema();
   assert.equal(
@@ -217,7 +237,7 @@ async function fixture(t) {
     (await store.db.find("notification_outbox", {})).filter(
       (m) => m.kind === kind,
     );
-  return { store, call, d, book, input, mails };
+  return { store, call, d, book, input, mails, base };
 }
 const ex = (r) => `/admin/reservations/${r.reference}/extras`;
 
@@ -544,7 +564,7 @@ test("ekstralı kaydın ödeme oturumu: özet satırı var, sözleşme donuk met
   assert.equal(documents.contract, frozen);
 });
 
-test("ekstralı tur: onay e-postası ekstra satırı taşır; herkese açık bilet ekstra satırlarını verir, ekleyeni vermez", async (t) => {
+test("ekstralı tur: onay e-postası ekstra satırı taşır; herkese açık bilet ekstra satırlarını tutarsız verir, ekleyeni vermez", async (t) => {
   const { call, book, input, store, mails } = await fixture(t),
     r = await book([1, 2], { pay: 60000 });
   await call(ex(r), { extra: input({ nonRefundable: true }), notify: false });
@@ -555,7 +575,244 @@ test("ekstralı tur: onay e-postası ekstra satırı taşır; herkese açık bil
   assert.match(mail.ticket.extras[0], /^Konaklama — /);
   const full = await store.workflow.get(r.reference);
   const pub = (await call("/tickets/" + full.ticket_token)).json;
-  assert.match(pub.extra_lines[0], /\(iptalde iade edilmez\)$/);
-  assert.match(pub.extra_lines_en[0], /^Accommodation — /);
-  assert.doesNotMatch(JSON.stringify(pub), /created_by|Sahip/);
+  // Bilet bağlantısını bilen herkes görür: tutar yazılmaz, iade edilmez ibaresi kalır.
+  assert.deepEqual(pub.extra_lines, [
+    "Konaklama — Kars Otel X, 2 gece (iptalde iade edilmez)",
+  ]);
+  assert.deepEqual(pub.extra_lines_en, [
+    "Accommodation — Kars Otel X, 2 gece (non-refundable on cancellation)",
+  ]);
+  assert.doesNotMatch(JSON.stringify(pub), /3\.000|3,000|TL|created_by|Sahip/);
+  assert.equal("total" in pub, false);
+  // Müşteri belgesinde (Rezervasyonum) tutarlı satır kalır.
+  const mine = await call("/reservations/lookup", {
+    reference: r.reference,
+    email: "ayse@example.com",
+  });
+  assert.match(
+    mine.json.extra_lines[0],
+    /· 3\.000,00 TL \(iptalde iade edilmez\)$/,
+  );
+});
+
+// ---- Donuk sözleşme: ekstralı kayıt onaylanınca metin kendi içinde tutarlı ----
+import {
+  cancellationRules,
+  contractText,
+  legalDataFromReservation,
+  preInfoText,
+} from "../server/legal.mjs";
+
+const money = (s) => Number(s.replace(/\./g, "").replace(",", "."));
+const NEW_DEPOSIT =
+  "Bu süreden sonra yapılan iptallerde kapora (iade edilmez ek hizmetler hariç toplam bedelin %30'u) iade edilmez; kaporayı aşan ödemeniz iade edilir.";
+const NEW_SENTENCE =
+  "İade edilmez olarak belirtilen ek hizmetlerin bedeli, iptalin zamanından bağımsız olarak iade edilmez.";
+const OLD_DEPOSIT =
+  "Bu süreden sonra yapılan iptallerde kapora (toplam bedelin %30'u) iade edilmez; kaporayı aşan ödemeniz iade edilir.";
+
+test("ekstralı bekleyen kayıt onaylanınca sözleşme ek hizmetleri ve iade edilmez kapora kuralını yazar", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  await call(ex(r), { extra: input({ nonRefundable: true }), notify: false });
+  await store.workflow.confirm(r.reference, { belowDeposit: true });
+  const full = await store.workflow.get(r.reference),
+    text = full.contract_text;
+  assert.ok(text);
+  assert.match(
+    text,
+    /\n- Ek hizmetler:\n {2}- Konaklama — Kars Otel X, 2 gece · 3\.000,00 TL \(iptalde iade edilmez\)\n/,
+  );
+  assert.ok(text.includes("- " + NEW_DEPOSIT), "yeni kapora ibaresi");
+  assert.ok(text.includes("- " + NEW_SENTENCE), "iade edilmez cümlesi");
+  assert.ok(!text.includes(OLD_DEPOSIT), "eski kapora ibaresi kalmaz");
+  // Yazılan toplam, tur bedeli ile ek hizmetlerin toplamına eşittir.
+  const m = text.match(
+    /Toplam bedel ([\d.]+,\d\d) TL \(KDV dahil\); kişi başı ([\d.]+,\d\d) TL × (\d+) kişi\./,
+  );
+  assert.ok(m, "fiyat cümlesi");
+  assert.equal(money(m[1]), full.total / 100);
+  assert.equal(money(m[2]) * Number(m[3]) + 3000, money(m[1]));
+  // Onay e-postasındaki sözleşme eki de aynı metindir.
+  const mail = (await store.db.find("notification_outbox", {})).find(
+    (x) => x.kind === "reservation_confirmed",
+  );
+  assert.equal(
+    mail.documents.find((d) => d.title === "Tur Hizmet Sözleşmesi").text,
+    text,
+  );
+});
+
+test("ekstralı kaydın ön bilgilendirme formu ve ödeme ekranı metinleri ek hizmetleri listeler", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2]);
+  await call(ex(r), { extra: input({ nonRefundable: true }), notify: false });
+  await call(ex(r), {
+    extra: input({ type: "other", label: "Rehber", amount: 100000 }),
+    notify: false,
+  });
+  const full = await store.workflow.get(r.reference),
+    tour = tours.find((x) => x.id === "ani-cildir"),
+    pre = preInfoText(
+      legalDataFromReservation(full, tour, { depositPercent: 30 }),
+    );
+  const lines = pre.split("\n"),
+    at = lines.indexOf("- Ek hizmetler:");
+  assert.ok(at > 0, "Ek hizmetler satırı");
+  assert.equal(
+    lines[at + 1],
+    "  - Konaklama — Kars Otel X, 2 gece · 3.000,00 TL (iptalde iade edilmez)",
+  );
+  assert.equal(lines[at + 2], "  - Diğer — Rehber · 1.000,00 TL");
+  assert.match(lines[at + 3], /^- Toplam \(KDV dahil\): 6\.000,00 TL$/);
+  const unit = pre.match(/Kişi başı fiyat: ([\d.]+,\d\d) TL × (\d+) kişi/);
+  assert.equal(money(unit[1]) * Number(unit[2]) + 3000 + 1000, 6000);
+  assert.ok(pre.includes("- " + NEW_DEPOSIT));
+  assert.ok(pre.includes("- " + NEW_SENTENCE));
+  // Ödeme ekranında taslak sözleşme, ön bilgilendirme ve iptal koşulları.
+  const link = await call(
+    `/admin/reservations/${r.reference}/payment-link`,
+    {},
+  );
+  const start = await call("/payments/start-ticket", {
+    token: link.json.url.split("/").pop(),
+  });
+  const id = start.json.redirectUrl.split("/").pop();
+  const { documents } = (await call("/payments/sessions/" + id)).json;
+  assert.match(documents.contract, /- Ek hizmetler:\n {2}- Konaklama — /);
+  assert.match(documents.preInfo, /- Ek hizmetler:\n {2}- Konaklama — /);
+  assert.ok(documents.cancellation.includes(NEW_DEPOSIT));
+  assert.ok(documents.cancellation.includes(NEW_SENTENCE));
+});
+
+test("ekstra var ama iade edilmez değilse yalnız fiyat satırları değişir", () => {
+  const tour = tours.find((x) => x.id === "ani-cildir"),
+    rules = cancellationRules(tour, {
+      depositPercent: 30,
+      extras: [{ type: "other", label: "Rehber", amount: 100000 }],
+    });
+  assert.deepEqual(rules, cancellationRules(tour, { depositPercent: 30 }));
+  assert.ok(rules.includes(OLD_DEPOSIT));
+});
+
+test("ekstrasız kayıtta sözleşme ve ön bilgilendirme metni değişmez", async (t) => {
+  const { book, store } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  await store.workflow.confirm(r.reference);
+  const full = await store.workflow.get(r.reference),
+    tour = tours.find((x) => x.id === "ani-cildir"),
+    data = legalDataFromReservation(full, tour, { depositPercent: 30 });
+  assert.doesNotMatch(full.contract_text, /Ek hizmetler/);
+  assert.ok(full.contract_text.includes("- " + OLD_DEPOSIT));
+  assert.doesNotMatch(full.contract_text, /iade edilmez ek hizmetler/);
+  const pre = preInfoText(data);
+  assert.doesNotMatch(pre, /Ek hizmetler/);
+  assert.ok(pre.includes("- " + OLD_DEPOSIT));
+  // Boş ekstra listesi, alanın hiç olmamasıyla aynı metni üretir.
+  const { extras, ...bare } = data;
+  assert.deepEqual(extras, []);
+  assert.equal(contractText(bare), contractText(data));
+  assert.equal(preInfoText(bare), preInfoText(data));
+});
+
+// ---- Bilet sayfasından indirilen PDF: tutarsız ek hizmet satırları ----
+import { inflateSync } from "node:zlib";
+import { publicTicketPdf } from "../server/advanced-api.mjs";
+
+// PDF içeriğindeki metin yazma komutlarının sayısı (her yazı satırı bir komut).
+const textOps = (pdf) => {
+  let n = 0;
+  const raw = Buffer.from(pdf).toString("latin1");
+  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    let body;
+    try {
+      body = inflateSync(Buffer.from(m[1], "latin1")).toString("latin1");
+    } catch {
+      continue;
+    }
+    n += (body.match(/\]\s*TJ|\)\s*Tj|>\s*Tj/g) || []).length;
+  }
+  return n;
+};
+
+test("bilet PDF'i (bilet sayfasından) ek hizmetleri tutarsız satırlarla taşır", async (t) => {
+  const { call, book, input, store, base } = await fixture(t),
+    r = await book([1, 2], { pay: 60000, confirm: true }),
+    { ticket_token: token } = await store.workflow.get(r.reference);
+  const pdf = async () => {
+    const res = await fetch(`${base}/tickets/${token}/pdf`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type"), /application\/pdf/);
+    return textOps(new Uint8Array(await res.arrayBuffer()));
+  };
+  const before = (await call("/tickets/" + token)).json,
+    opsBefore = await pdf();
+  assert.equal(publicTicketPdf(before).extras, undefined);
+  assert.deepEqual(Object.keys(publicTicketPdf(before)).sort(), [
+    "date",
+    "kind",
+    "pickup",
+    "reference",
+    "seats",
+    "status",
+    "time",
+    "tour",
+    "transfer",
+  ]);
+  await call(ex(r), { extra: input({ nonRefundable: true }), notify: false });
+  const info = (await call("/tickets/" + token)).json,
+    data = publicTicketPdf(info);
+  assert.deepEqual(data.extras, [
+    "Konaklama — Kars Otel X, 2 gece (iptalde iade edilmez)",
+  ]);
+  assert.equal(data.customLines, undefined);
+  assert.doesNotMatch(JSON.stringify(data), /TL|Ayşe|ayse@|0555/);
+  // İndirilen PDF'e "Ek hizmetler" başlığı ve satırı eklenir.
+  assert.ok((await pdf()) >= opsBefore + 2);
+});
+
+// ---- KVKK: ek hizmetlerin serbest metni ----
+test("KVKK: silmede ek hizmet adları anonimleşir, tür ve tutar kalır; dökümde ek hizmetler var", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2]);
+  await call(ex(r), {
+    extra: input({
+      label: "Ayşe Hanım için Kars Otel X, oda 12",
+      nonRefundable: true,
+    }),
+    notify: false,
+  });
+  // md. 11 dökümü: ek hizmetlerin türü, adı ve tutarı (TL).
+  const dump = await store.privacy.exportByEmail("ayse@example.com"),
+    mine = dump.reservations.find((x) => x.reference === r.reference);
+  assert.deepEqual(mine.extras, [
+    {
+      type: "accommodation",
+      label: "Ayşe Hanım için Kars Otel X, oda 12",
+      amount: 3000,
+      nonRefundable: true,
+    },
+  ]);
+  assert.equal("customJob" in mine, false, "tur kaydında özel iş alanı yok");
+  // Ekstrasız kaydın döküm satırı bugünkü biçimde kalır (ek alan yok).
+  const plain = await book([3]);
+  const plainRow = (
+    await store.privacy.exportByEmail("ayse@example.com")
+  ).reservations.find((x) => x.reference === plain.reference);
+  assert.equal("extras" in plainRow, false);
+  await store.workflow.cancel(r.reference);
+  await store.workflow.cancel(plain.reference);
+  const result = await store.privacy.eraseByEmail("ayse@example.com");
+  assert.equal(result.anonymized, 2);
+  const anon = await store.db.one("reservations", { reference: r.reference });
+  assert.equal(anon.extras.length, 1);
+  assert.equal(anon.extras[0].label, "Anonim");
+  assert.equal(anon.extras[0].type, "accommodation");
+  assert.equal(anon.extras[0].amount, 300000);
+  assert.equal(anon.extras[0].nonRefundable, true);
+  assert.doesNotMatch(JSON.stringify(anon), /Ayşe Hanım|oda 12/);
+  const bare = await store.db.one("reservations", {
+    reference: plain.reference,
+  });
+  assert.equal("extras" in bare, false, "ekstrasız kayda alan eklenmez");
 });

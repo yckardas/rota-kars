@@ -146,12 +146,14 @@ export function customJobDetailLines(r, lang = "tr", { note = true } = {}) {
     note && r.customer_note && `${en ? "Note" : "Not"}: ${r.customer_note}`,
   ].filter(Boolean);
 }
-// İngilizce e-posta bölümü (yalnız İngilizce müşteride, Türkçenin altında).
+// İngilizce e-posta bölümü (yalnız İngilizce müşteride, Türkçenin altında). Müşteriye görünen
+// not acentenin notudur; "Note from the agency" olarak yazılır.
 export function customJobEnglish(r, headline) {
   return [
     headline,
     `${r.reference} · ${customJobTitle(r, "en")}`,
-    ...customJobDetailLines(r, "en"),
+    ...customJobDetailLines(r, "en", { note: false }),
+    r.customer_note && `Note from the agency: ${r.customer_note}`,
     `Total: ${(r.total / 100).toFixed(2)} TL`,
   ];
 }

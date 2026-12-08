@@ -1328,11 +1328,16 @@ export async function createWorkflow(
               pax: r.pax,
             }
           : {}),
-        // Tura eklenen ek hizmetler: müşteri belgesindeki satırların aynısı (kimlik, ekleyen yok).
+        // Tura eklenen ek hizmetler: bilet herkese açık olduğundan tutarsız satırlar (tür, ad ve
+        // iade edilmez ibaresi; kimlik ve ekleyen yok). Tutarlar müşteri belgesinde ve e-postada.
         ...(extrasOf(r).length
           ? {
-              extra_lines: extrasOf(r).map((e) => extraLine(e)),
-              extra_lines_en: extrasOf(r).map((e) => extraLine(e, "en")),
+              extra_lines: extrasOf(r).map((e) =>
+                extraLine(e, "tr", { price: false }),
+              ),
+              extra_lines_en: extrasOf(r).map((e) =>
+                extraLine(e, "en", { price: false }),
+              ),
             }
           : {}),
         date: r.date,

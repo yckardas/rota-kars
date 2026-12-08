@@ -581,6 +581,7 @@ export function createPayments(
                       contractText({ ...legal, via: "online", draft: true }),
                   cancellation: cancellationRules(tour, {
                     depositPercent: DEPOSIT_PERCENT,
+                    extras: extrasOf(r),
                   }),
                 }
               : null,
