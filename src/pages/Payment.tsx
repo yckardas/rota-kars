@@ -130,7 +130,9 @@ export function PayDeposit({
               ? t("Kalan tutarı kartla ödeyin.")
               : r.kind === "transfer"
                 ? t("Transfer bedelini şimdi ödeyin.")
-                : t("Kaporanızı şimdi ödeyin.")}
+                : r.kind === "custom"
+                  ? t("Ödemenizi şimdi yapın.")
+                  : t("Kaporanızı şimdi ödeyin.")}
         </h2>
         <p>
           {balance
@@ -139,10 +141,18 @@ export function PayDeposit({
               ? t("%30 kapora")
               : r.kind === "transfer"
                 ? t("Transfer bedeli")
-                : t("Tur bedeli")}{" "}
+                : r.kind === "custom"
+                  ? t("Hizmet bedeli")
+                  : t("Tur bedeli")}{" "}
           <strong>{currency(due)}</strong>.{" "}
           {balance
-            ? t("Ödemeyi tur günü hareketten önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.")
+            ? r.kind === "custom"
+              ? t(
+                  "Ödemeyi hizmet başlamadan önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.",
+                )
+              : t(
+                  "Ödemeyi tur günü hareketten önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.",
+                )
             : preview
             ? t(
                 "Banka onayının ardından bu tutarı buradan kartla ödeyebileceksiniz. Şimdilik kartınızdan çekim yapılmaz; acentemiz ödeme için sizinle iletişime geçecek.",

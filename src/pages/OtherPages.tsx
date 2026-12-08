@@ -301,7 +301,10 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
             (confirm ? (
               <div className="cancel-confirm">
                 <p>
-                  {result.status === "pending_agency" && !result.net_paid ? (
+                  {/* Özel işte müşteri iptali yalnız talep olarak kaydedilir (acente iptal eder). */}
+                  {result.status === "pending_agency" &&
+                  !result.net_paid &&
+                  result.kind !== "custom" ? (
                     t(
                       "Ön rezervasyon iptal edilecek ve koltuklarınız serbest bırakılacak.",
                     )
@@ -548,8 +551,10 @@ function RefundSummaryBase({
   const { t } = useLang();
   const q = r.cancellation_quote;
   if (!q) return null;
-  // Özel işin iadesini acente belirler: hesaplanan tutar gösterilmez.
-  if (q.agency_decides) return <>{t("İade tutarı acenteyle birlikte belirlenir.")}</>;
+  // Özel işin iadesini acente belirler: hesaplanan tutar gösterilmez. Ödeme yoksa aşağıdaki
+  // "iade edilecek tutar yok" metni geçerlidir.
+  if (q.agency_decides && q.net_paid > 0)
+    return <>{t("İade tutarı acenteyle birlikte belirlenir.")}</>;
   const how = t(
     "İade, acente iptali onayladıktan sonra en geç {days} gün içinde ödemenin yapıldığı yönteme (kartla ödediyseniz aynı karta) yapılır.",
     { days: q.refund_days },

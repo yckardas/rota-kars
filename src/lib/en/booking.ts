@@ -198,6 +198,10 @@ export const booking: Record<string, string> = {
 
   // Ödeme
   "Kaporanızı şimdi ödeyin.": "Pay your deposit now.",
+  "Ödemenizi şimdi yapın.": "Make your payment now.",
+  "Hizmet bedeli": "Service price",
+  "Ödemeyi hizmet başlamadan önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.":
+    "You can pay by card here before the service starts; the payment is added to your booking right away.",
   "Kalan tutarı kartla ödeyin.": "Pay the balance by card.",
   "Kalan tutar": "Balance",
   "Ödemeyi tur günü hareketten önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.":

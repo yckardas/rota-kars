@@ -277,10 +277,14 @@ export function PaymentTerms({
         <div className="custom-terms" lang="tr">
           <h3>{t("Hizmet özeti")}</h3>
           <ul>
-            {documents?.summary?.map((line, k) => <li key={k}>{line}</li>)}
+            {documents?.summary?.map((line, k) => (
+              <li key={k}>{line}</li>
+            ))}
           </ul>
           <h3>{t("İptal koşulu")}</h3>
-          {documents?.cancellation?.map((line, k) => <p key={k}>{line}</p>)}
+          {documents?.cancellation?.map((line, k) => (
+            <p key={k}>{line}</p>
+          ))}
         </div>
       )}
       <label

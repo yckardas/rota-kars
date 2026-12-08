@@ -845,6 +845,17 @@ const methodLabel = (m: string) =>
 // Panelin kendi ürettiği iç referans (PANEL-…) gösterilmez.
 const receiptText = (p: { note?: string; external_reference: string }) =>
   p.note || (p.external_reference.startsWith("PANEL-") ? "" : p.external_reference);
+// CSV'de tur kaydının ek hizmetleri (Not sütununda): ad ve tutar, iade edilmez işaretiyle.
+const extrasSummary = (r: Reservation) =>
+  (r.extras || []).length
+    ? "Ek hizmetler: " +
+      (r.extras || [])
+        .map(
+          (e) =>
+            `${e.label} ${(e.amount / 100).toFixed(2)}${e.nonRefundable ? " (iade edilmez)" : ""}`,
+        )
+        .join(" · ")
+    : "";
 // Online transfer satırı (CSV): bacaklar ve adres.
 const transferSummary = (r: Reservation) =>
   [
@@ -988,7 +999,13 @@ export function ReservationManager({
         (r.total / 100).toFixed(2),
         ((r.net_paid || 0) / 100).toFixed(2),
         ((r.balance_due || 0) / 100).toFixed(2),
-        [r.notes, r.kind === "transfer" ? transferSummary(r) : ""].filter(Boolean).join(" · "),
+        [
+          r.notes,
+          r.kind === "transfer" ? transferSummary(r) : "",
+          extrasSummary(r),
+        ]
+          .filter(Boolean)
+          .join(" · "),
         r.pickup_address || "",
         childrenText(r.children),
         r.customer_note || "",
@@ -2477,15 +2494,21 @@ export function NotificationManager() {
   );
 }
 
-// Toplamın dökümü: tur bedeli, kupon indirimi, transfer, kesinti. Acente tahsilatta
-// müşterinin hangi indirimden yararlandığını görür. Yalnız döküm toplamdan farklıysa çıkar.
+// Toplamın dökümü: tur bedeli, kupon indirimi, transfer, ek hizmetler, kesinti. Acente
+// tahsilatta müşterinin hangi indirimden yararlandığını görür. Yalnız döküm toplamdan farklıysa çıkar.
 function PriceBreakdown({ r }: { r: Reservation }) {
   const discount = Number(r.discount_amount) || 0,
     transfer = Number(r.transfer_amount) || 0,
+    extras = Number(r.extras_amount) || 0,
     fee = Number(r.cancellation_fee) || 0;
   // Oda/çocuk dökümü yalnız yolcu sayısı kayıttakiyle aynıysa güncel (yolcu çıkarmada eskir).
   const party = r.party && r.party.count === r.seats.length ? r.party : null;
-  if (r.kind || !r.subtotal || (!discount && !transfer && !fee && !party)) return null;
+  if (
+    r.kind ||
+    !r.subtotal ||
+    (!discount && !transfer && !extras && !fee && !party)
+  )
+    return null;
   return (
     <dl className="price-breakdown" aria-label="Fiyat dökümü">
       {party ? (
@@ -2525,6 +2548,12 @@ function PriceBreakdown({ r }: { r: Reservation }) {
         <div>
           <dt>Transfer</dt>
           <dd>+{currency(transfer)}</dd>
+        </div>
+      )}
+      {extras > 0 && (
+        <div>
+          <dt>Ek hizmetler</dt>
+          <dd>+{currency(extras)}</dd>
         </div>
       )}
       {fee > 0 && (
