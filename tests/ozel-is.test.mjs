@@ -848,6 +848,7 @@ test("ödeme ekranı: özel işte hizmet özeti ve iptal cümlesi onaylanır, tu
   const created = await create(call, body);
   const { id, session } = await sessionFor(call, created.reference);
   assert.equal(session.summary.kind, "custom");
+  assert.equal(session.summary.pickup, body.pickup);
   assert.equal(session.documents.kind, "custom");
   assert.equal(session.documents.version, CUSTOM_LEGAL_VERSION);
   assert.deepEqual(session.documents.cancellation, CUSTOM_CANCELLATION);
@@ -859,10 +860,19 @@ test("ödeme ekranı: özel işte hizmet özeti ve iptal cümlesi onaylanır, tu
     "Toplam: 3.500,00 TL",
     "Bu ödeme: 3.500,00 TL",
   ]);
-  assert.match(session.documents.summary.join("\n"), /Kars Harakani Havalimanı → Ani Ören Yeri/);
-  assert.doesNotMatch(JSON.stringify(session.documents), /TUR HİZMET|bilgilendirme/);
+  assert.match(
+    session.documents.summary.join("\n"),
+    /Kars Harakani Havalimanı → Ani Ören Yeri/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(session.documents),
+    /TUR HİZMET|bilgilendirme/,
+  );
   // Onay: tur sözleşmesi alanı yazılmaz, sürüm özel işin sürümüdür.
-  assert.equal((await call(`/payments/consent/${id}`, { terms: true })).status, 200);
+  assert.equal(
+    (await call(`/payments/consent/${id}`, { terms: true })).status,
+    200,
+  );
   const row = await store.db.one("payment_sessions", { _id: id });
   assert.equal(row.consents.version, "custom-2026-12-08");
   assert.equal(row.consents.service_contract, undefined);
@@ -870,8 +880,11 @@ test("ödeme ekranı: özel işte hizmet özeti ve iptal cümlesi onaylanır, tu
   // Test sağlayıcısıyla ödeme kaydı onaylar.
   const paid = await call(`/payments/test/${id}/result`, { result: "paid" });
   assert.equal(paid.json.status, "paid");
-  assert.equal((await store.workflow.get(created.reference)).status, "confirmed");
-  // Tur ödeme oturumunun belgeleri bu dala girmez: kapora oturumunda "Bu ödeme" kaporadır.
+  assert.equal(
+    (await store.workflow.get(created.reference)).status,
+    "confirmed",
+  );
+  // Kaporalı özel işte "Toplam" iş bedeli, "Bu ödeme" yalnız kaporadır.
   const half = await create(call, job(now(), { paymentMode: "deposit" }));
   const d = await sessionFor(call, half.reference);
   assert.deepEqual(d.session.documents.summary.slice(-2), [

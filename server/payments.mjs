@@ -569,18 +569,18 @@ export function createPayments(
             ? customDocuments(r, s.amount)
             : open && legal
               ? {
-                version: LEGAL_VERSION,
-                preInfo: r.pre_info_text || preInfoText(legal),
-                // Kalan ödemede sözleşme zaten kurulmuştur: kurulan metin gösterilir.
-                contract:
-                  r.contract_text ||
-                  "TASLAK · Bu sözleşme ödemeniz bankanızca onaylandığı anda aşağıdaki hükümlerle kurulur ve bir örneği e-postanıza gönderilir.\n\n" +
-                    contractText({ ...legal, via: "online", draft: true }),
-                cancellation: cancellationRules(tour, {
-                  depositPercent: DEPOSIT_PERCENT,
-                }),
-              }
-            : null,
+                  version: LEGAL_VERSION,
+                  preInfo: r.pre_info_text || preInfoText(legal),
+                  // Kalan ödemede sözleşme zaten kurulmuştur: kurulan metin gösterilir.
+                  contract:
+                    r.contract_text ||
+                    "TASLAK · Bu sözleşme ödemeniz bankanızca onaylandığı anda aşağıdaki hükümlerle kurulur ve bir örneği e-postanıza gönderilir.\n\n" +
+                      contractText({ ...legal, via: "online", draft: true }),
+                  cancellation: cancellationRules(tour, {
+                    depositPercent: DEPOSIT_PERCENT,
+                  }),
+                }
+              : null,
       };
     },
     // Ödeme sonrası bilet: ödenmiş oturumun sahibi (oturum kimliği yalnız ödemeyi yapan
