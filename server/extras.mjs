@@ -69,3 +69,12 @@ export function extraLine(e, lang = "tr") {
       : "";
   return `${name} — ${e.label} · ${money} TL${note}`;
 }
+
+// Müşteriye dönen kalem: kimin eklediği ve iç kimlik çıkarılır.
+export const customerExtra = (e) => ({
+  type: e.type,
+  label: e.label,
+  amount: e.amount,
+  nonRefundable: Boolean(e.nonRefundable),
+  ...(e.date ? { date: e.date } : {}),
+});

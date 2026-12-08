@@ -171,7 +171,8 @@ export async function createWorkflow(
             (r.transfer ? `\n${transferLine(r.transfer)}.` : "") +
             tripInfoLines(r, { customer: true })
               .map((line) => "\n" + line)
-              .join("")) +
+              .join("") +
+            extrasText(r)) +
         (documents?.length ? `\nEkler: ${documents.map((d) => d.title).join(", ")} (PDF).` : ""),
       actionUrl: actionUrl || ticketUrl(r),
       kind: event,
@@ -198,6 +199,8 @@ export async function createWorkflow(
             ticketUrl: ticketUrl(r),
             // Kalan ödeme gibi ek bilgi bilet kartının altına yazılır.
             extra: extra || null,
+            // Tur: ek hizmet satırları (bilet kartı, PDF ve düz metin).
+            ...(extrasOf(r).length ? { extras: extrasOf(r).map((e) => extraLine(e)) } : {}),
             // Transfer: koltuk yok, "Buluşma" yerine "Alınış"; altında İngilizce özet.
             ...(r.kind === "transfer"
               ? { kind: "transfer", english: transferEnglish(r, TRANSFER_EN[event] || "").filter(Boolean) }
@@ -216,6 +219,8 @@ export async function createWorkflow(
         : null,
       documents: documents?.length ? documents : null,
     });
+  const extrasText = (r) =>
+    extrasOf(r).length ? "\nEk hizmetler:\n" + extrasOf(r).map((e) => "- " + extraLine(e)).join("\n") : "";
   const legalDoc = (kind, r, text) => {
     const transfer = r.kind === "transfer";
     return (
@@ -260,6 +265,7 @@ export async function createWorkflow(
         `Müşteri: ${r.name} · ${r.phone} · ${r.email}`,
         `Tutar: ${(r.total / 100).toFixed(2)} TL · Durum: ${r.status}`,
         r.transfer && r.kind !== "transfer" && `${transferLine(r.transfer)} · ${(r.transfer.amount / 100).toFixed(2)} TL`,
+        extrasOf(r).length > 0 && extrasText(r).trim(),
         r.notes && `Not: ${r.notes}`,
         waLink(r.phone) && `WhatsApp: ${waLink(r.phone)}`,
         ...tripInfoLines(r),

@@ -6,6 +6,7 @@ import { once } from "node:events";
 import { createApp } from "../server/app.mjs";
 import { openStore } from "../server/store.mjs";
 import { serviceFor } from "../server/legal.mjs";
+import { renderMail } from "../server/mail-template.mjs";
 import {
   CUSTOM_CANCELLATION,
   CUSTOM_JOB_TYPES,
@@ -911,4 +912,48 @@ test("ödeme ekranı: özel işte onaysız kart adımı özel mesajla reddedilir
     "Ödemeden önce hizmet özeti ve iptal koşulu onay kutusunu işaretleyin.",
   );
   assert.equal((await store.db.find("payment_attempts")).length, 0);
+});
+
+test("onay e-postası: özel işte ayrıntı satırları, İngilizce müşteride İngilizce bölüm", async (t) => {
+  const { call, outbox, now } = await fixture(t);
+  const created = await create(
+    call,
+    job(now(), {
+      email: "john@example.com",
+      lang: "en",
+      paymentMode: "on_tour",
+      confirm: true,
+    }),
+  );
+  const mail = (await outbox()).find(
+    (m) =>
+      m.kind === "reservation_confirmed" && m.recipient === "john@example.com",
+  );
+  assert.ok(mail, "onay e-postası");
+  for (const line of customJobDetailLines(created, "tr", { note: false }))
+    assert.ok(mail.body.includes(line), line);
+  assert.equal(mail.ticket.kind, "custom");
+  assert.deepEqual(
+    mail.ticket.customLines,
+    customJobDetailLines(created, "tr", { note: false }),
+  );
+  assert.match(mail.body, /— English —/);
+  assert.ok(mail.ticket.english.length);
+  const rendered = await renderMail(mail);
+  assert.doesNotMatch(rendered.html, /Koltuk/);
+  assert.match(rendered.html, /Alınış/);
+});
+
+test("Rezervasyonum: özel iş ayrıntısı müşteriye döner, iç not dönmez; iptalde acente belirler", async (t) => {
+  const { call, now } = await fixture(t);
+  const created = await create(call, job(now(), { email: "ayse@example.com" }));
+  const mine = await call("/reservations/lookup", {
+    reference: created.reference,
+    email: "ayse@example.com",
+  });
+  assert.equal(mine.status, 200);
+  assert.equal(mine.json.kind, "custom");
+  assert.equal(mine.json.custom_job.type, "private_transfer");
+  assert.equal(mine.json.notes, undefined);
+  assert.equal(mine.json.cancellation_quote.agency_decides, true);
 });

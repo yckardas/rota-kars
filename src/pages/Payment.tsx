@@ -68,6 +68,9 @@ type Session = {
     balance?: boolean;
     // Online transfer: tam ödeme, koltuk yok.
     kind?: "tour" | "transfer" | "custom";
+    // Tura eklenen ek hizmet satırları (Türkçe ve İngilizce).
+    extras?: string[];
+    extrasEn?: string[];
   };
   consented?: boolean;
   bookingConsentAt?: number | null;
@@ -440,7 +443,7 @@ function MerchantInfo({ catalog }: { catalog: Catalog }) {
 // birleşik sözleşme onayı; sonra canlı kart görseli eşliğinde kart bilgisi; 3D Secure için
 // bankaya geçilir. Onaylar kart bilgisi gönderilmeden önce sunucuya kaydedilir.
 export function CardPayment({ catalog }: { catalog: Catalog }) {
-  const { t, locale } = useLang();
+  const { t, lang, locale } = useLang();
   const { id } = useParams(),
     [s, setS] = useState<Session | null>(null),
     [busy, setBusy] = useState(false),
@@ -639,6 +642,18 @@ export function CardPayment({ catalog }: { catalog: Catalog }) {
                 {sum.kind !== "custom" && sum.seats.length > 0 && <> · {t("Koltuk {n}", { n: sum.seats.join(", ") })}</>}
               </dd>
             </div>
+            {Boolean(sum.extras?.length) && (
+              <div>
+                <dt>{t("Ek hizmetler")}</dt>
+                <dd>
+                  {(lang === "en" ? sum.extrasEn : sum.extras)?.map((l) => (
+                    <span key={l} style={{ display: "block" }}>
+                      {l}
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            )}
             <div>
               <dt>
                 {sum.kind === "transfer"

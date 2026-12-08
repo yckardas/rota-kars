@@ -71,11 +71,13 @@ export function ReservationTicket({
   // Takvime ekle / paylaş düğmeleri (ödeme sonucu sayfası kendi kartında gösterir).
   actions?: boolean;
 }) {
-  const { t } = useLang();
+  const { t, lang } = useLang();
   const tour = catalog.tours.find((x) => x.id === r.tourId),
     status = shownStatus(r);
   // Turdan bağımsız online transferin kendi belgesi var.
-  if (r.kind === "transfer") return <TransferTicket reservation={r} />;
+  if (r.kind === "transfer" || r.kind === "custom")
+    return <TransferTicket reservation={r} />;
+  const extraLines = (lang === "en" ? r.extra_lines_en : r.extra_lines) || [];
   return (
     <article className="reservation-ticket">
       <div className="ticket-message">
@@ -198,6 +200,18 @@ export function ReservationTicket({
                 · {t(r.transfer.directionLabel)}
                 {r.transfer.info ? ` · ${r.transfer.info}` : ""} ·{" "}
                 {currency(r.transfer.amount)}
+              </dd>
+            </div>
+          )}
+          {extraLines.length > 0 && (
+            <div>
+              <dt>{t("Ek hizmetler")}</dt>
+              <dd>
+                {extraLines.map((line) => (
+                  <span key={line} style={{ display: "block" }}>
+                    {line}
+                  </span>
+                ))}
               </dd>
             </div>
           )}

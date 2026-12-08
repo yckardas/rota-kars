@@ -140,10 +140,13 @@ const OWNER = {
 };
 async function fixture(t) {
   const now = Date.parse("2026-10-17T06:00:00Z"),
-    store = await openStore(":memory:", { clock: () => now, env: {} }),
-    server = createApp(store, {
-      env: { ADMIN_PASSWORD: "ilk-kurulum-parolasi" },
-    }).listen(0, "127.0.0.1");
+    env = {
+      ADMIN_PASSWORD: "ilk-kurulum-parolasi",
+      SITE_URL: "https://rotakarsturizm.com",
+      PAYMENT_PROVIDER: "test",
+    },
+    store = await openStore(":memory:", { clock: () => now, env }),
+    server = createApp(store, { env }).listen(0, "127.0.0.1");
   await once(server, "listening");
   t.after(async () => {
     await new Promise((r) => server.close(r));
@@ -498,4 +501,45 @@ test("iade edilmez ekstra: geç iptalde kapora + ekstra, ve tahsilat ekstradan a
   assert.equal(cap.retained, 20000);
   assert.equal(cap.refund, 0);
   assert.equal(cap.non_refundable, 20000);
+});
+
+test("müşteri yanıtında ekstra satırları var, kimin eklediği yok; yönetimde kalır", async (t) => {
+  const { call, book, input } = await fixture(t),
+    r = await book([1, 2]);
+  const added = await call(ex(r), { extra: input({ nonRefundable: true }) });
+  const mine = await call("/reservations/lookup", {
+    reference: r.reference,
+    email: "ayse@example.com",
+  });
+  assert.equal(mine.status, 200);
+  const e = mine.json.extras[0];
+  assert.equal(e.label, "Kars Otel X, 2 gece");
+  assert.equal(e.amount, 300000);
+  assert.equal(e.nonRefundable, true);
+  assert.equal("created_by" in e, false);
+  assert.equal("id" in e, false);
+  assert.match(mine.json.extra_lines[0], /^Konaklama — Kars Otel X, 2 gece/);
+  assert.match(mine.json.extra_lines[0], /\(iptalde iade edilmez\)$/);
+  assert.match(mine.json.extra_lines_en[0], /^Accommodation — /);
+  assert.equal(added.json.reservation.extras[0].created_by.name, "Sahip");
+});
+
+test("ekstralı kaydın ödeme oturumu: özet satırı var, sözleşme donuk metin aynen", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2], { pay: 60000, confirm: true });
+  await call(ex(r), { extra: input() });
+  const frozen = (await store.workflow.get(r.reference)).contract_text;
+  assert.ok(frozen);
+  const link = await call(
+    `/admin/reservations/${r.reference}/payment-link`,
+    {},
+  );
+  assert.equal(link.status, 200, JSON.stringify(link.json));
+  const start = await call("/payments/start-ticket", {
+    token: link.json.url.split("/").pop(),
+  });
+  const id = start.json.redirectUrl.split("/").pop();
+  const { summary, documents } = (await call("/payments/sessions/" + id)).json;
+  assert.match(summary.extras[0], /^Konaklama — /);
+  assert.equal(documents.contract, frozen);
 });

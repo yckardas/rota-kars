@@ -295,6 +295,14 @@ export const site: Record<string, string> = {
     "The free cancellation period is over: the {paid} you paid is within the deposit, so it is not refunded.",
   "İade, acente iptali onayladıktan sonra en geç {days} gün içinde ödemenin yapıldığı yönteme (kartla ödediyseniz aynı karta) yapılır.":
     "Once the agency approves the cancellation, the refund is made within {days} days at the latest, using the original payment method (to the same card if you paid by card).",
+  "İade tutarı acenteyle birlikte belirlenir.":
+    "The refund amount is agreed with the agency.",
+  "Ek hizmetler": "Additional services",
+  "Hizmet tarihi {date}, {time}": "Service date {date}, {time}",
+  "Rezervasyonunuz onaylandı. Tarih, saat veya alınış yeri değişirse bizi en kısa sürede arayın.":
+    "Your booking is confirmed. If the date, time or pick-up point changes, please call us as soon as possible.",
+  "Ödeme ya da acente onayı tamamlanınca rezervasyonunuz onaylanır. Referansınızı ve e-posta adresinizi saklayın.":
+    "Your booking is confirmed once payment or agency approval is complete. Keep your reference number and email address.",
   "Ödeme yapmadığınız için iade edilecek bir tutar yok.":
     "You haven’t paid anything, so there is nothing to refund.",
   "İptal ve iade koşullarına göre iade edilecek tutar: {refund}.":

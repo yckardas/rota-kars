@@ -9,6 +9,7 @@ import { siteBase as configuredBase } from "./seo.mjs";
 import { maskDetails, passengerDetail } from "./passenger-id.mjs";
 import { pickupAddressSchema } from "./trip-info.mjs";
 import { partyChoiceSchema } from "./stay.mjs";
+import { customerExtra, extraLine, extrasOf } from "./extras.mjs";
 import { ticketPdfFile, ticketQrPng } from "./mail-template.mjs";
 export const siteBase = (q, env) => configuredBase(env, q);
 // customer: true → müşteriye dönen yanıt; tahsilat satırları (personel adı, dekont
@@ -20,8 +21,17 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   const { ledger, created_by, pay_token, ...safe } = reservation;
   // Özel işte notes acentenin iç notudur; müşteriye yalnız customer_note görünür.
   if (customer && reservation.kind === "custom") delete safe.notes;
+  // Ek hizmetler: müşteriye kimin eklediği gitmez; satır metni sunucudan (iade edilmez ibaresi tek yerde).
+  const extras = extrasOf(reservation);
+  if (customer && extras.length) safe.extras = extras.map(customerExtra);
   return {
     ...(customer ? safe : reservation),
+    ...(extras.length
+      ? {
+          extra_lines: extras.map((e) => extraLine(e)),
+          extra_lines_en: extras.map((e) => extraLine(e, "en")),
+        }
+      : {}),
     // Müşteriye dönen belgede kimlik numaraları maskelenir.
     passenger_details: maskDetails(reservation.passenger_details),
     ticketUrl,

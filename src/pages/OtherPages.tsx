@@ -548,6 +548,8 @@ function RefundSummaryBase({
   const { t } = useLang();
   const q = r.cancellation_quote;
   if (!q) return null;
+  // Özel işin iadesini acente belirler: hesaplanan tutar gösterilmez.
+  if (q.agency_decides) return <>{t("İade tutarı acenteyle birlikte belirlenir.")}</>;
   const how = t(
     "İade, acente iptali onayladıktan sonra en geç {days} gün içinde ödemenin yapıldığı yönteme (kartla ödediyseniz aynı karta) yapılır.",
     { days: q.refund_days },
@@ -653,7 +655,7 @@ function RefundSummary(props: { reservation: Reservation; pending?: boolean }) {
   return (
     <>
       <RefundSummaryBase {...props} />
-      {q?.net_paid && q.non_refundable ? (
+      {q?.net_paid && q.non_refundable && !q.agency_decides ? (
         <>
           <br />
           {t("İade edilmez ek hizmetler: {amount}", {

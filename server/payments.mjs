@@ -11,7 +11,7 @@ import {
 } from "./vakifbank.mjs";
 import { simulatorFetch } from "./bank-simulator.mjs";
 import { localDate } from "./departures.mjs";
-import { nonRefundableAmount } from "./extras.mjs";
+import { extraLine, extrasOf, nonRefundableAmount } from "./extras.mjs";
 import { CUSTOM_LEGAL_VERSION, customDocuments } from "./custom-job.mjs";
 import {
   LEGAL_VERSION,
@@ -553,6 +553,9 @@ export function createPayments(
           seats: r.seats,
           // Turdan bağımsız transfer: tam ödeme, koltuk yok.
           kind: r.kind === "transfer" || r.kind === "custom" ? r.kind : "tour",
+          // Ek hizmetler: tutarın sözleşmedekinden neden farklı olduğunu açıklar.
+          extras: extrasOf(r).map((e) => extraLine(e)),
+          extrasEn: extrasOf(r).map((e) => extraLine(e, "en")),
           paymentMode: r.payment_mode,
           total: r.total,
           deposit: r.deposit,

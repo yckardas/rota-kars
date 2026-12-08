@@ -295,7 +295,29 @@ export type Reservation = {
   transfer?: PricedTransfer | null;
   transfer_amount?: number;
   // Turdan bağımsız online transfer: koltuk yok (seats boş), kişi ve güzergâh ayrıntısı.
-  kind?: "transfer";
+  kind?: "transfer" | "custom";
+  // Özel iş (panelden açılır): tür, başlık, güzergâh ve araç. Acentenin iç notu müşteriye gelmez.
+  custom_job?: {
+    type: "private_transfer" | "vehicle_rental" | "other";
+    title: string;
+    pickup: string;
+    destination?: string | null;
+    vehicle?: string | null;
+    endDate?: string | null;
+    endTime?: string | null;
+  };
+  // Tura sonradan eklenen ek hizmetler (kimin eklediği müşteriye gelmez) ve sunucunun
+  // yazdığı satırlar ("(iptalde iade edilmez)" ibaresi dahil).
+  extras?: {
+    type: "private_transfer" | "accommodation" | "other";
+    label: string;
+    amount: number;
+    nonRefundable: boolean;
+    date?: string;
+  }[];
+  extras_amount?: number;
+  extra_lines?: string[];
+  extra_lines_en?: string[];
   pax?: number;
   tourName?: string;
   transfer_booking?: TransferBooking | null;

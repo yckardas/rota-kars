@@ -32,6 +32,8 @@ const actionLabel = (url) =>
         ? "Yorumunuzu yazın / Write your review"
         : "Bağlantıyı açın";
 
+// Seferi olmayan kayıt (transfer, özel iş): koltuk yok, "Buluşma" yerine "Alınış".
+const noSeats = (t) => t.kind === "transfer" || t.kind === "custom";
 // Bilet kartı satırı: etiket küçük gri, değer lacivert; uzun metin taşmadan kırılır.
 const cell = (label, value) =>
   `<div style="font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:#47536e">${escape(label)}</div>
@@ -74,13 +76,14 @@ function ticketCard(t, { qr }) {
 ${confirmed ? "" : `<div style="display:inline-block;margin:0 0 10px;padding:3px 9px;border-radius:3px;background:#fff4d6;color:#7a5a00;font:600 12px Arial,Helvetica,sans-serif">Onay bekliyor</div>`}
 <div style="font:700 17px Arial,Helvetica,sans-serif;color:#1a2846;letter-spacing:.02em;line-height:1.35;word-break:break-word;overflow-wrap:anywhere">${escape(String(t.tour || "").toLocaleUpperCase("tr-TR"))}</div>
 <div style="font:15px Arial,Helvetica,sans-serif;color:#c2342b;margin:4px 0 6px">${escape(longDate(t.date, t.time))}</div>
-${row(cell(t.kind === "transfer" ? "Alınış" : "Buluşma", escape(t.pickup)))}
+${row(cell(noSeats(t) ? "Alınış" : "Buluşma", escape(t.pickup)))}
+${t.kind === "custom" && t.customLines?.length ? row(cell("Ayrıntılar", t.customLines.map(escape).join("<br>"))) : ""}
 ${t.transfer ? row(cell("Transfer", escape(t.transfer).replace(/\n/g, "<br>"))) : ""}
 ${t.pickupAddress ? row(cell("Alınış yeri", escape(t.pickupAddress))) : ""}
 ${t.children ? row(cell("Çocuk", escape(t.children.charAt(0).toLocaleUpperCase("tr-TR") + t.children.slice(1)))) : ""}
 ${t.note ? row(cell("Notunuz", escape(t.note).replace(/\n/g, "<br>"))) : ""}
 ${
-  t.kind === "transfer"
+  noSeats(t)
     ? row(cell("Rezervasyon", escape(t.reference)))
     : row(
         cell(
@@ -91,6 +94,7 @@ ${
       )
 }
 ${amounts.length ? row(...amounts) : ""}
+${t.extras?.length ? row(cell("Ek hizmetler", t.extras.map(escape).join("<br>"))) : ""}
 ${
   qr
     ? `<div style="text-align:center;margin:14px 0 0"><img src="cid:${QR_CID}" width="180" height="180" alt="Bilet QR kodu" style="display:inline-block;border:0;width:180px;height:180px">
@@ -145,14 +149,16 @@ const button = (safeUrl) =>
 // PDF biletin satırları (e-postadaki bilet kartıyla aynı bilgiler).
 const ticketRows = (t) => [
   ["Yolcu", t.name],
-  [t.kind === "transfer" ? "Alınış" : "Buluşma", t.pickup],
+  [noSeats(t) ? "Alınış" : "Buluşma", t.pickup],
+  ["Ayrıntılar", t.kind === "custom" ? (t.customLines || []).join("\n") : ""],
   ["Transfer", t.transfer],
   ["Alınış yeri", t.pickupAddress],
   ["Çocuk", t.children],
-  t.kind === "transfer" ? null : [(t.seats || []).length > 1 ? "Koltuklar" : "Koltuk", (t.seats || []).join(", ")],
+  noSeats(t) ? null : [(t.seats || []).length > 1 ? "Koltuklar" : "Koltuk", (t.seats || []).join(", ")],
   ["Rezervasyon", t.reference],
   ["Ödenen", t.paid > 0 ? tl(t.paid) : ""],
   ["Kalan bakiye", t.balance > 0 ? tl(t.balance) : ""],
+  ["Ek hizmetler", (t.extras || []).join("\n")],
 ].filter(Boolean);
 // Bilet PDF'i ve QR görseli: e-postaya eklenir, bilet sayfasından da indirilir.
 export const ticketQrPng = (url) => qrPng(url);
@@ -177,17 +183,15 @@ async function renderTicketMail({ recipient, subject, url, ticket: t, documents 
     t.headline,
     `Merhaba ${t.name},`,
     `${t.reference} · ${t.tour}`,
-    t.kind === "transfer"
-      ? longDate(t.date, t.time)
-      : `${longDate(t.date, t.time)} · Koltuk: ${(t.seats || []).join(", ")}`,
-    t.pickup
-      ? `${t.kind === "transfer" ? "Alınış" : "Buluşma"}: ${t.pickup}`
-      : "",
+    noSeats(t) ? longDate(t.date, t.time) : `${longDate(t.date, t.time)} · Koltuk: ${(t.seats || []).join(", ")}`,
+    t.pickup ? `${noSeats(t) ? "Alınış" : "Buluşma"}: ${t.pickup}` : "",
+    t.kind === "custom" ? (t.customLines || []).join("\n") : "",
     t.transfer || "",
     t.pickupAddress ? `Alınış yeri: ${t.pickupAddress}` : "",
     t.children ? `Çocuk: ${t.children}` : "",
     t.note ? `Notunuz: ${t.note}` : "",
     amountText,
+    t.extras?.length ? "Ek hizmetler:\n" + t.extras.map((l) => "- " + l).join("\n") : "",
     t.extra || "",
     url || "",
     ticketFile ? `Ekler: ${[ticketName, ...names].join(", ")}` : names.length ? `Ekler: ${names.join(", ")} (PDF)` : "",
