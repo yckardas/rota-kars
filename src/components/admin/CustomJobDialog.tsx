@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, LoaderCircle, Save } from "lucide-react";
 import { api, post } from "../../lib/api";
 import {
@@ -7,6 +7,7 @@ import {
   type Catalog,
   type Reservation,
 } from "../../lib/types";
+import { toKurus, parseTl, tlText } from "../../lib/money";
 import { Modal } from "../Modal";
 import { useFeedback } from "./feedback";
 
@@ -46,16 +47,6 @@ const MODES: [Mode, string][] = [
   ["deposit", "Kapora"],
   ["full", "Tam ödeme"],
 ];
-// TL metni → kuruş; geçersiz ya da ≤ 0 ise 0.
-export const toKurus = (text: string) => {
-  const t = String(text).trim(),
-    // "1.500,50": virgül varsa noktalar binlik ayracıdır.
-    n = Math.round(
-      Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t) *
-        100,
-    );
-  return Number.isFinite(n) && n > 0 ? n : 0;
-};
 const MAX_KURUS = 100000000;
 
 export function CustomJobDialog({
@@ -126,10 +117,18 @@ export function CustomJobDialog({
     cardInfo.card.enabled &&
     cardInfo.canRefundCard,
   );
+  // Kullanıcı iade yöntemini kendisi seçtiyse ("sonra" dahil) sonradan değişmez.
+  const refundTouched = useRef(false);
   useEffect(() => {
     if (refundable <= 0) return setRefundMethod("later");
     setRefundMethod((m) =>
-      m === "later" ? (cardAvailable ? "card" : "bank_transfer") : m,
+      m === "card" && !cardAvailable
+        ? "bank_transfer"
+        : refundTouched.current
+          ? m
+          : cardAvailable
+            ? "card"
+            : "bank_transfer",
     );
   }, [refundable > 0, cardAvailable]);
   useEffect(() => {
@@ -419,6 +418,13 @@ export function CustomJobDialog({
             required
             placeholder="Ör. 4500 veya 4.500,50"
           />
+          {amount.trim() && (
+            <small className={parseTl(amount) ? "muted" : "error"}>
+              {parseTl(amount)
+                ? "= " + tlText(parseTl(amount)!)
+                : "Geçersiz tutar"}
+            </small>
+          )}
         </label>
         <fieldset className="choice-row">
           <legend>Ödeme şekli</legend>
@@ -570,9 +576,10 @@ export function CustomJobDialog({
                 İade yöntemi
                 <select
                   value={refundMethod}
-                  onChange={(e) =>
-                    setRefundMethod(e.target.value as RefundMethod)
-                  }
+                  onChange={(e) => {
+                    refundTouched.current = true;
+                    setRefundMethod(e.target.value as RefundMethod);
+                  }}
                 >
                   {cardAvailable && (
                     <option value="card">

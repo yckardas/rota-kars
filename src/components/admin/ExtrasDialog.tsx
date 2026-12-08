@@ -1,9 +1,9 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { LoaderCircle, Pencil, Plus, Trash2 } from "lucide-react";
 import { post } from "../../lib/api";
 import { currency, dateLabel, type Reservation } from "../../lib/types";
 import { Modal } from "../Modal";
-import { toKurus } from "./CustomJobDialog";
+import { toKurus, parseTl, tlText } from "../../lib/money";
 import { useFeedback } from "./feedback";
 
 // Tur rezervasyonuna serbest fiyatlı ekstra kalemler (özel transfer, konaklama, diğer):
@@ -49,6 +49,8 @@ export function ExtrasDialog({
 }) {
   const feedback = useFeedback();
   const [refundId, setRefundId] = useState(() => crypto.randomUUID());
+  // Kullanıcı iade yöntemini kendisi seçtiyse yeniden hesapta değişmez.
+  const methodTouched = useRef(false);
   const [action, setAction] = useState<Action>(null),
     [type, setType] = useState<ExtraType>("private_transfer"),
     [label, setLabel] = useState(""),
@@ -72,6 +74,7 @@ export function ExtrasDialog({
     setError("");
     setQuote(null);
     setMethod("later");
+    methodTouched.current = false;
     setRefundId(crypto.randomUUID());
     setType(e?.type || "private_transfer");
     setLabel(e?.label || "");
@@ -111,15 +114,12 @@ export function ExtrasDialog({
           setQuote(q);
           const cardOk = q.card.paid > 0 && q.card.enabled && q.canRefundCard;
           // Kullanıcının seçtiği yöntem korunur; yalnız seçilemeyecekse varsayılana döner.
-          setMethod((m) =>
-            q.refundable <= 0
-              ? "later"
-              : m === "later" || (m === "card" && !cardOk)
-                ? cardOk
-                  ? "card"
-                  : "bank_transfer"
-                : m,
-          );
+          setMethod((m) => {
+            if (q.refundable <= 0) return "later";
+            if (m === "card" && !cardOk) return "bank_transfer";
+            if (methodTouched.current) return m;
+            return cardOk ? "card" : "bank_transfer";
+          });
           setRefundAmount((cur) => {
             const n = Math.round(Number(String(cur).replace(",", ".")) * 100);
             if (q.refundable <= 0) return "";
@@ -332,6 +332,13 @@ export function ExtrasDialog({
                       inputMode="decimal"
                       required
                     />
+                    {amount.trim() && (
+                      <small className={parseTl(amount) ? "muted" : "error"}>
+                        {parseTl(amount)
+                          ? "= " + tlText(parseTl(amount)!)
+                          : "Geçersiz tutar"}
+                      </small>
+                    )}
                   </label>
                   <label className="field">
                     Tarih (isteğe bağlı)
@@ -383,7 +390,10 @@ export function ExtrasDialog({
                     İade yöntemi
                     <select
                       value={method}
-                      onChange={(e) => setMethod(e.target.value as Method)}
+                      onChange={(e) => {
+                        methodTouched.current = true;
+                        setMethod(e.target.value as Method);
+                      }}
                     >
                       {cardAvailable && (
                         <option value="card">
