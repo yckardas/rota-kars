@@ -4,7 +4,7 @@ Kars merkezli turizm acentesi için yerelde çalışan müşteri sitesi ve rezer
 
 ## Başlatma
 
-Node.js 22.13+ gerekir. Proje Node 26.5 ile test edildi.
+Node.js 22.18+ gerekir. Proje Node 26.5 ile test edildi.
 
 ```sh
 npm install
