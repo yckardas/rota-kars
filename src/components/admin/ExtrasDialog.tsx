@@ -110,10 +110,23 @@ export function ExtrasDialog({
           if (!live) return;
           setQuote(q);
           const cardOk = q.card.paid > 0 && q.card.enabled && q.canRefundCard;
-          setMethod(
-            q.refundable > 0 ? (cardOk ? "card" : "bank_transfer") : "later",
+          // Kullanıcının seçtiği yöntem korunur; yalnız seçilemeyecekse varsayılana döner.
+          setMethod((m) =>
+            q.refundable <= 0
+              ? "later"
+              : m === "later" || (m === "card" && !cardOk)
+                ? cardOk
+                  ? "card"
+                  : "bank_transfer"
+                : m,
           );
-          setRefundAmount(q.refundable > 0 ? String(q.refundable / 100) : "");
+          setRefundAmount((cur) => {
+            const n = Math.round(Number(String(cur).replace(",", ".")) * 100);
+            if (q.refundable <= 0) return "";
+            return String(
+              (cur && n > 0 && n <= q.refundable ? n : q.refundable) / 100,
+            );
+          });
         })
         .catch((e) => live && (setQuote(null), setError((e as Error).message)));
     }, 300);
@@ -122,7 +135,9 @@ export function ExtrasDialog({
       clearTimeout(t);
     };
   }, [quoteKey, r.reference]);
-  const refundable = quote?.refundable || 0,
+  // Ekleme isteği iade almaz; iade yalnız düzenleme ve silmede.
+  const refundable =
+      action && action.kind !== "add" ? quote?.refundable || 0 : 0,
     refundCents =
       Math.round(Number(String(refundAmount).replace(",", ".")) * 100) || 0,
     refunding = refundable > 0 && method !== "later" && refundCents > 0,

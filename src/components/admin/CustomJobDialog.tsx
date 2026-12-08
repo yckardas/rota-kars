@@ -48,7 +48,12 @@ const MODES: [Mode, string][] = [
 ];
 // TL metni → kuruş; geçersiz ya da ≤ 0 ise 0.
 export const toKurus = (text: string) => {
-  const n = Math.round(Number(String(text).replace(",", ".")) * 100);
+  const t = String(text).trim(),
+    // "1.500,50": virgül varsa noktalar binlik ayracıdır.
+    n = Math.round(
+      Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t) *
+        100,
+    );
   return Number.isFinite(n) && n > 0 ? n : 0;
 };
 const MAX_KURUS = 100000000;
@@ -412,7 +417,7 @@ export function CustomJobDialog({
             onChange={(e) => setAmount(e.target.value)}
             inputMode="decimal"
             required
-            placeholder="Ör. 4500"
+            placeholder="Ör. 4500 veya 4.500,50"
           />
         </label>
         <fieldset className="choice-row">

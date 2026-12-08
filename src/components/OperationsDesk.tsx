@@ -791,6 +791,7 @@ const STATUS_FILTERS = [
   ["cancelled", "İptal"],
 ] as const;
 const PAGE = 50;
+const MODE_LABELS = { on_tour: "Araçta / elden", deposit: "Kapora", full: "Tam ödeme" } as const;
 const RES_FILTERS = "rota-reservation-filters";
 const AUDIT_LABELS: Record<string, string> = {
   created: "Kayıt oluşturuldu",
@@ -1644,7 +1645,13 @@ function BookingControls({
             <strong>{currency(r.balance_due || 0)}</strong>
           </div>
           <div>
-            <span>{r.kind === "transfer" ? "Tam ödeme (online)" : "Onay için kapora"}</span>
+            <span>
+              {r.kind === "transfer"
+                ? "Tam ödeme (online)"
+                : r.kind === "custom" && !r.deposit
+                  ? MODE_LABELS[r.payment_mode || "on_tour"]
+                  : "Onay için kapora"}
+            </span>
             <strong>{currency(r.deposit)}</strong>
           </div>
         </div>
@@ -1664,10 +1671,16 @@ function BookingControls({
               className="btn btn-small"
               disabled={busy}
               onClick={() =>
-                guarded("complete", "Tur tamamlandı olarak işaretlensin mi?", "Bu işlem geri alınamaz. Müşteriye yorum daveti gönderilir.", "Tamamlandı", "Tur tamamlandı.")
+                guarded(
+                  "complete",
+                  r.kind === "custom" ? "İş tamamlandı olarak işaretlensin mi?" : "Tur tamamlandı olarak işaretlensin mi?",
+                  "Bu işlem geri alınamaz. Müşteriye yorum daveti gönderilir.",
+                  "Tamamlandı",
+                  r.kind === "custom" ? "İş tamamlandı." : "Tur tamamlandı.",
+                )
               }
             >
-              Turu tamamlandı işaretle
+              {r.kind === "custom" ? "Tamamlandı işaretle" : "Turu tamamlandı işaretle"}
             </button>
           )}
           {r.status === "confirmed" && pastOrToday && !r.checked_in_at && (
