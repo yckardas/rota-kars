@@ -153,8 +153,13 @@ type TicketInfo = {
   valid: boolean;
   checkedIn: boolean;
   // Online transfer: geliş / dönüş satırları ve kişi sayısı (koltuk yok).
-  kind?: "tour" | "transfer";
+  kind?: "tour" | "transfer" | "custom";
   transferLines?: string[];
+  // Özel iş ayrıntıları ve tura eklenen ek hizmet satırları (sunucu yazar).
+  customLines?: string[];
+  customLinesEn?: string[];
+  extra_lines?: string[];
+  extra_lines_en?: string[];
   pax?: number;
 };
 export function TicketVerification() {
@@ -164,7 +169,7 @@ export function TicketVerification() {
     [admin, setAdmin] = useState(false),
     // Yalnız yönetici oturumunda: yolcu adları, irtibat ve kalan ödeme.
     [detail, setDetail] = useState<TicketDetail | null>(null),
-    { t } = useLang();
+    { t, lang } = useLang();
   useEffect(() => {
     api<TicketInfo>("/tickets/" + token)
       .then(setData)
@@ -230,6 +235,20 @@ export function TicketVerification() {
                   <dt>{t("Transfer")}</dt>
                   <dd>{data.transferLines?.join(" / ")}</dd>
                 </div>
+              ) : data.kind === "custom" ? (
+                <div>
+                  <dt>{t("Ayrıntılar")}</dt>
+                  <dd>
+                    {(lang === "en" && data.customLinesEn
+                      ? data.customLinesEn
+                      : data.customLines
+                    )?.map((l) => (
+                      <span key={l} style={{ display: "block" }}>
+                        {l}
+                      </span>
+                    ))}
+                  </dd>
+                </div>
               ) : (
                 <div>
                   <dt>{t("Koltuklar")}</dt>
@@ -237,9 +256,29 @@ export function TicketVerification() {
                 </div>
               )}
               <div>
-                <dt>{data.kind === "transfer" ? t("Alınış") : t("Buluşma")}</dt>
+                <dt>
+                  {data.kind === "transfer" || data.kind === "custom"
+                    ? t("Alınış")
+                    : t("Buluşma")}
+                </dt>
                 <dd>{data.pickup}</dd>
               </div>
+              {(lang === "en" ? data.extra_lines_en : data.extra_lines)
+                ?.length ? (
+                <div>
+                  <dt>{t("Ek hizmetler")}</dt>
+                  <dd>
+                    {(lang === "en"
+                      ? data.extra_lines_en
+                      : data.extra_lines
+                    )?.map((l) => (
+                      <span key={l} style={{ display: "block" }}>
+                        {l}
+                      </span>
+                    ))}
+                  </dd>
+                </div>
+              ) : null}
             </dl>
             {/* Müşteri binişte bu kodu gösterir; PDF ya da görsel olarak telefona kaydedebilir. */}
             {data.valid && !detail && (

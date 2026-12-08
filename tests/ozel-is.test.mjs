@@ -1,0 +1,1036 @@
+// Panelden açılan özel iş (özel transfer, kiralık araç, diğer): serbest alanlı ve serbest
+// fiyatlı, turdan bağımsız kayıt. Seferi ve koltuğu yoktur (online transfer gibi).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createApp } from "../server/app.mjs";
+import { openStore } from "../server/store.mjs";
+import { serviceFor } from "../server/legal.mjs";
+import {
+  renderMail,
+  ticketPdfFile,
+  ticketQrPng,
+} from "../server/mail-template.mjs";
+import { publicTicketPdf } from "../server/advanced-api.mjs";
+import { inflateSync } from "node:zlib";
+import {
+  CUSTOM_CANCELLATION,
+  CUSTOM_JOB_TYPES,
+  CUSTOM_LEGAL_VERSION,
+  createCustomJobs,
+  customInfo,
+  customJobDetailLines,
+  customJobSchema,
+  customJobTitle,
+  isService,
+} from "../server/custom-job.mjs";
+
+const HOUR = 3600000;
+// 2026-11-27 12:00 İstanbul (UTC+3).
+const START = Date.UTC(2026, 10, 27, 9);
+const ymd = (ms) => new Date(ms + 3 * HOUR).toISOString().slice(0, 10);
+const hm = (ms) => new Date(ms + 3 * HOUR).toISOString().slice(11, 16);
+const OWNER = {
+  email: "sahip@rotakars.test",
+  password: "sahip-parolasi-2026",
+};
+
+async function fixture(t, { owner = true, envExtra = {} } = {}) {
+  let now = START;
+  const env = {
+    ADMIN_PASSWORD: "ilk-kurulum-parolasi",
+    SITE_URL: "https://rotakarsturizm.com",
+    PAYMENT_PROVIDER: "test",
+    AGENCY_EMAIL: "ekip@example.com",
+    ...envExtra,
+  };
+  const store = await openStore(":memory:", { clock: () => now, env });
+  const app = createApp(store, {
+    env,
+    reviewsService: {
+      get: async () => ({ status: "not_configured", reviews: [] }),
+    },
+  });
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    await store.db.close();
+  });
+  const root = `http://127.0.0.1:${server.address().port}`;
+  let cookie = "";
+  const call = async (path, body) => {
+    const r = await fetch(root + "/api" + path, {
+      method: body ? "POST" : "GET",
+      body: body ? JSON.stringify(body) : undefined,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Rota-Client": "web",
+        ...(cookie ? { Cookie: cookie } : {}),
+      },
+    });
+    const setCookie = r.headers.get("set-cookie");
+    if (setCookie && ["/admin/login", "/admin/users"].includes(path))
+      cookie = setCookie.split(";")[0];
+    return { status: r.status, json: await r.json().catch(() => null) };
+  };
+  // Ortak parola yalnız ilk sahibi kurar; panel rezervasyonu kişisel hesap ister.
+  assert.equal(
+    (await call("/admin/login", { password: "ilk-kurulum-parolasi" })).status,
+    200,
+  );
+  if (owner)
+    assert.equal(
+      (await call("/admin/users", { ...OWNER, name: "Sahip", role: "owner" }))
+        .status,
+      201,
+    );
+  // Yönetici oturumu saat ileri alınınca düşer; testler gerektiğinde yeniden girer.
+  const login = async () =>
+    assert.equal((await call("/admin/login", OWNER)).status, 200);
+  const outbox = () => store.db.find("notification_outbox", {});
+  return {
+    store,
+    call,
+    login,
+    outbox,
+    root,
+    now: () => now,
+    tick: (n) => (now += n),
+  };
+}
+
+const at = (now, hours) => ({
+  date: ymd(now + hours * HOUR),
+  time: hm(now + hours * HOUR),
+});
+const job = (now, over = {}) => ({
+  type: "private_transfer",
+  title: "Havalimanı → Ani Ören Yeri, bekleme dahil",
+  startDate: at(now, 72).date,
+  startTime: at(now, 72).time,
+  pickup: "Kars Harakani Havalimanı",
+  destination: "Ani Ören Yeri",
+  pax: 3,
+  vehicle: "VIP Vito, şoförlü",
+  amount: 350000,
+  paymentMode: "full",
+  name: "Ayşe Yılmaz",
+  phone: "05551112233",
+  email: "ayse@example.com",
+  notes: "Tabelayla karşılanacak",
+  customerNote: "Şoförümüz sizi çıkış kapısında karşılar.",
+  ...over,
+});
+const create = async (call, body) => {
+  const r = await call("/admin/custom-jobs", body);
+  assert.equal(r.status, 201, JSON.stringify(r.json));
+  return r.json;
+};
+
+test("yardımcılar: başlık, ayrıntı satırları, sefersiz kayıt bilgisi", () => {
+  assert.deepEqual(CUSTOM_JOB_TYPES, {
+    private_transfer: "Özel transfer",
+    vehicle_rental: "Kiralık araç",
+    other: "Diğer",
+  });
+  const r = {
+    kind: "custom",
+    pax: 3,
+    service_date: "2026-11-30",
+    service_time: "12:00",
+    customer_note: "Çıkış kapısında",
+    custom_job: {
+      type: "vehicle_rental",
+      title: "Şoförlü araç, 3 gün",
+      pickup: "Kars Otel",
+      destination: "Sarıkamış",
+      vehicle: "VIP Vito",
+      endDate: "2026-12-02",
+      endTime: "18:00",
+    },
+  };
+  assert.equal(customJobTitle(r), "Kiralık araç · Şoförlü araç, 3 gün");
+  assert.equal(customJobTitle(r, "en"), "Vehicle rental · Şoförlü araç, 3 gün");
+  assert.deepEqual(customJobDetailLines(r), [
+    "30.11.2026 12:00 – 02.12.2026 18:00",
+    "Kars Otel → Sarıkamış",
+    "3 kişi · VIP Vito",
+    "Not: Çıkış kapısında",
+  ]);
+  assert.deepEqual(customJobDetailLines(r, "en"), [
+    "30.11.2026 12:00 – 02.12.2026 18:00",
+    "Kars Otel → Sarıkamış",
+    "3 passengers · VIP Vito",
+    "Note: Çıkış kapısında",
+  ]);
+  // Varış, araç, bitiş ve not isteğe bağlıdır.
+  assert.deepEqual(
+    customJobDetailLines({
+      ...r,
+      pax: 1,
+      customer_note: "",
+      custom_job: { type: "other", title: "Rehber", pickup: "Kars Garı" },
+    }),
+    ["30.11.2026 12:00", "Kars Garı", "1 kişi"],
+  );
+  assert.deepEqual(customInfo(r), {
+    vehicle: null,
+    date: "2026-11-30",
+    tourId: "custom",
+    tourName: "Kiralık araç · Şoförlü araç, 3 gün",
+    start_time: "12:00",
+    pickup: "Kars Otel",
+    guide_name: null,
+    guide_phone: null,
+  });
+  assert.equal(isService({ kind: "custom" }), true);
+  assert.equal(isService({ kind: "transfer" }), true);
+  assert.equal(isService({ departure_id: "x" }), false);
+  assert.equal(isService(null), false);
+  // Özel işin tur sözleşmesi yoktur ("custom" adresli bir tur olsa da ona düşülmez).
+  assert.equal(serviceFor({ kind: "custom", tourId: "custom" }), undefined);
+  // Bitiş başlangıçtan önce olamaz; alanlar sınırlı.
+  const base = job(START);
+  assert.equal(customJobSchema().safeParse(base).success, true);
+  const early = customJobSchema().safeParse({
+    ...base,
+    endDate: base.startDate,
+    endTime: "08:00",
+  });
+  assert.equal(early.success, false);
+  assert.equal(
+    early.error.issues[0].message,
+    "Bitiş, başlangıçtan sonra olmalı.",
+  );
+  assert.equal(
+    customJobSchema().safeParse({ ...base, endDate: "", endTime: "" }).success,
+    true,
+    "boş bitiş alanı bitiş yok sayılır",
+  );
+  for (const bad of [
+    { title: "ab" },
+    { pax: 0 },
+    { pax: 61 },
+    { amount: 0 },
+    { amount: 1.5 },
+    { type: "hotel" },
+    { paymentMode: "card" },
+    { startDate: "2026-02-30" },
+    { startTime: "25:00" },
+    { email: "x" },
+  ])
+    assert.equal(
+      customJobSchema().safeParse({ ...base, ...bad }).success,
+      false,
+      JSON.stringify(bad),
+    );
+});
+
+test("açma: tam ödemeli özel transfer kayda, e-postaya ve panel listesine düşer", async (t) => {
+  const { call, store, outbox, now } = await fixture(t);
+  const body = job(now());
+  const created = await create(call, body);
+  assert.equal(created.kind, "custom");
+  assert.equal(created.status, "pending_agency");
+  assert.equal(created.total, 350000);
+  assert.equal(created.subtotal, 350000);
+  assert.equal(created.deposit, 350000);
+  assert.equal(created.transfer_amount, 0);
+  assert.equal(created.discount_amount, 0);
+  assert.equal(created.payment_mode, "full");
+  assert.equal(created.departure_id, null);
+  assert.deepEqual(created.seats, []);
+  assert.deepEqual(created.passengers, ["Ayşe Yılmaz"]);
+  assert.equal(created.pax, 3);
+  assert.equal(created.source, "agency");
+  assert.ok(created.created_by);
+  assert.ok(created.ticket_token);
+  assert.equal(
+    created.tourName,
+    "Özel transfer · Havalimanı → Ani Ören Yeri, bekleme dahil",
+  );
+  assert.equal(created.date, body.startDate);
+  assert.equal(created.start_time, body.startTime);
+  assert.equal(created.pickup, "Kars Harakani Havalimanı");
+  assert.equal(created.customer_note, body.customerNote);
+  assert.deepEqual(created.custom_job, {
+    type: "private_transfer",
+    title: body.title,
+    pickup: body.pickup,
+    destination: body.destination,
+    vehicle: body.vehicle,
+    endDate: null,
+    endTime: null,
+  });
+  // Özel iş koltuk tutmaz: 24 saat kuralına girmez, başlangıç anında düşer.
+  assert.equal(created.expires_at, now() + 72 * HOUR);
+  // Müşteriye özel işe uygun e-posta (transfer/tur metni değil); ekip bildirimi yok.
+  const raw = await store.db.one("reservations", {
+    reference: created.reference,
+  });
+  assert.match(raw.customer_note, /^enc:v1:/, "müşteri notu şifreli saklanır");
+  const mails = await outbox();
+  const mail = mails.find(
+    (m) => m.id && m.kind === "reservation_created" && m.recipient,
+  );
+  assert.equal(mail.recipient, "ayse@example.com");
+  assert.match(mail.body, /Özel transfer · Havalimanı → Ani Ören Yeri/);
+  assert.match(mail.body, /Kars Harakani Havalimanı → Ani Ören Yeri/);
+  assert.match(mail.body, /3 kişi · VIP Vito, şoförlü/);
+  assert.match(mail.body, /Not: Şoförümüz sizi çıkış kapısında karşılar\./);
+  assert.doesNotMatch(mail.body, /Koltuk|Buluşma|transfer pre-booking|English/);
+  assert.equal(mail.ticket.kind, "custom");
+  assert.deepEqual(mail.ticket.seats, []);
+  assert.equal(mail.ticket.transfer, null);
+  assert.ok(mail.ticket.customLines.some((l) => /3 kişi/.test(l)));
+  assert.equal(
+    mails.filter((m) => m.kind.startsWith("agency_")).length,
+    0,
+    "acente kendi açtığı iş için bildirim almaz",
+  );
+  // İngilizce müşteriye Türkçenin altında İngilizce bölüm.
+  const en = await create(
+    call,
+    job(now(), { email: "john@example.com", lang: "en" }),
+  );
+  const enMail = (await outbox()).find(
+    (m) =>
+      m.kind === "reservation_created" && m.recipient === "john@example.com",
+  );
+  assert.match(enMail.body, /— English —/);
+  assert.match(enMail.body, /Private transfer · Havalimanı/);
+  assert.match(enMail.body, /3 passengers · VIP Vito/);
+  assert.ok(enMail.ticket.english.length);
+  // Acentenin müşteriye notu İngilizce bölümde de acentenin notu olarak yazılır.
+  assert.ok(
+    enMail.ticket.english.includes(
+      "Note from the agency: Şoförümüz sizi çıkış kapısında karşılar.",
+    ),
+  );
+  assert.match(
+    enMail.body,
+    /Note from the agency: Şoförümüz sizi çıkış kapısında karşılar\./,
+  );
+  assert.doesNotMatch(enMail.body, /\nNote: /);
+  // Panel: "Özel iş" filtresi ve tarih aralığı özel işi bulur; transfer filtresi bulmaz.
+  const list = (await call("/admin/reservations?flag=custom")).json;
+  assert.deepEqual(
+    list.map((x) => x.reference).sort(),
+    [created.reference, en.reference].sort(),
+  );
+  assert.deepEqual((await call("/admin/reservations?flag=transfer")).json, []);
+  const byDate = (
+    await call(
+      `/admin/reservations?from=${body.startDate}&to=${body.startDate}`,
+    )
+  ).json;
+  assert.ok(byDate.some((x) => x.reference === created.reference));
+  const otherDay = (
+    await call(`/admin/reservations?date=${ymd(now() + 24 * HOUR)}`)
+  ).json;
+  assert.equal(otherDay.length, 0);
+  // Bilet sayfası: özel iş türü, kişi; müşteri notu ve kişisel veri yok.
+  const ticket = (await call("/tickets/" + created.ticket_token)).json;
+  assert.equal(ticket.kind, "custom");
+  assert.equal(ticket.pax, 3);
+  assert.equal(ticket.valid, false);
+  assert.ok(ticket.customLines.some((l) => /Ani Ören Yeri/.test(l)));
+  assert.ok(ticket.customLinesEn.some((l) => /3 passengers/.test(l)));
+  assert.match(ticket.tourName, /^Özel transfer · /);
+  assert.equal(ticket.pickup, "Kars Harakani Havalimanı");
+  assert.doesNotMatch(
+    JSON.stringify(ticket),
+    /çıkış kapısında|ayse@example\.com|05551112233/,
+  );
+});
+
+test("araçta ödeme: kapora yok; confirm ile hemen onaylanır, tek e-posta onaydır", async (t) => {
+  const { call, outbox, now } = await fixture(t);
+  const created = await create(
+    call,
+    job(now(), { paymentMode: "on_tour", confirm: true }),
+  );
+  assert.equal(created.deposit, 0);
+  assert.equal(created.payment_mode, "on_tour");
+  assert.equal(created.status, "confirmed");
+  assert.equal(created.balance_due, 350000);
+  // Seferi olmayan özel işte tur sözleşmesi kurulmaz.
+  assert.equal(created.contract_text, undefined);
+  const mails = await outbox();
+  assert.equal(mails.filter((m) => m.kind === "reservation_created").length, 0);
+  const confirmed = mails.find((m) => m.kind === "reservation_confirmed");
+  assert.equal(confirmed.recipient, "ayse@example.com");
+  assert.equal(confirmed.ticket.kind, "custom");
+  assert.equal(confirmed.documents, null);
+  // Tahsilatla açıp onaylama ve kapora kuralı (panel rezervasyonu gibi).
+  const paid = await create(
+    call,
+    job(now(), {
+      email: "",
+      payment: { amount: 350000, method: "cash" },
+      confirm: true,
+    }),
+  );
+  assert.equal(paid.status, "confirmed");
+  assert.equal(paid.net_paid, 350000);
+  assert.equal(paid.ledger[0].external_reference, "PANEL-" + paid.reference);
+  const short = await call(
+    "/admin/custom-jobs",
+    job(now(), { paymentMode: "deposit", confirm: true }),
+  );
+  assert.equal(short.status, 409);
+  const over = await call(
+    "/admin/custom-jobs",
+    job(now(), { payment: { amount: 350001, method: "cash" } }),
+  );
+  assert.equal(over.status, 400);
+  const deposit = await create(
+    call,
+    job(now(), {
+      paymentMode: "deposit",
+      payment: { amount: 50000, method: "pos" },
+      confirm: true,
+      belowDeposit: true,
+    }),
+  );
+  assert.equal(deposit.deposit, 105000);
+  assert.equal(deposit.status, "confirmed");
+  assert.equal(
+    (await call("/admin/reservations?flag=custom")).json.length,
+    3,
+    "reddedilen denemeler yarım kayıt bırakmaz",
+  );
+});
+
+test("e-postasız özel iş: kayıt açılır, müşteriye e-posta gitmez, ödeme bağlantısı alınır", async (t) => {
+  const { call, outbox, now } = await fixture(t);
+  const created = await create(call, job(now(), { email: "" }));
+  assert.equal(created.email, "");
+  const withoutEmail = job(now());
+  delete withoutEmail.email;
+  const noField = await create(call, withoutEmail);
+  assert.equal(noField.email, "");
+  const mails = await outbox();
+  assert.deepEqual(
+    mails.filter((m) => m.recipient !== "ekip@example.com"),
+    [],
+    "kuyrukta müşteri e-postası yok",
+  );
+  const link = await call(
+    `/admin/reservations/${created.reference}/payment-link`,
+    {},
+  );
+  assert.equal(link.status, 200, JSON.stringify(link.json));
+  assert.match(link.json.url, /\/odeme\/bakiye\/[a-f0-9]{48}$/);
+  assert.equal(link.json.amount, 350000);
+  const send = await call(
+    `/admin/reservations/${created.reference}/payment-link`,
+    { send: "email" },
+  );
+  assert.equal(send.status, 409);
+});
+
+test("kendiliğinden düşme: 24 saatte değil, başlangıç anında", async (t) => {
+  const { call, store, login, now, tick } = await fixture(t);
+  const created = await create(call, job(now()));
+  tick(25 * HOUR);
+  await store.cleanup({ force: true });
+  assert.equal(
+    (await store.workflow.get(created.reference)).status,
+    "pending_agency",
+  );
+  tick(46 * HOUR);
+  assert.equal(
+    (await store.workflow.get(created.reference)).status,
+    "pending_agency",
+    "başlangıçtan bir saat önce hâlâ açık",
+  );
+  // Başlangıç anı (72. saat) gelince düşer.
+  tick(HOUR);
+  await store.cleanup({ force: true });
+  assert.equal((await store.workflow.get(created.reference)).status, "expired");
+  // Süresi dolan özel iş düzenlenemez.
+  await login();
+  const edit = await call(
+    `/admin/custom-jobs/${created.reference}`,
+    job(now(), { amount: 400000 }),
+  );
+  assert.equal(edit.status, 409);
+});
+
+test("geçmiş başlangıç ve başlangıçtan önceki bitiş reddedilir; ortak parola açamaz", async (t) => {
+  const { call, now } = await fixture(t);
+  const past = await call(
+    "/admin/custom-jobs",
+    job(now(), {
+      startDate: at(now(), -1).date,
+      startTime: at(now(), -1).time,
+    }),
+  );
+  assert.equal(past.status, 400);
+  assert.equal(past.json.message, "Geçmiş bir tarih veya saat seçilemez.");
+  const end = await call(
+    "/admin/custom-jobs",
+    job(now(), { endDate: at(now(), 48).date, endTime: at(now(), 48).time }),
+  );
+  assert.equal(end.status, 400);
+  assert.equal(end.json.message, "Bitiş, başlangıçtan sonra olmalı.");
+  const rental = await create(
+    call,
+    job(now(), {
+      type: "vehicle_rental",
+      title: "Şoförlü araç, 3 gün",
+      endDate: at(now(), 120).date,
+      endTime: "18:00",
+    }),
+  );
+  assert.equal(rental.custom_job.endDate, at(now(), 120).date);
+  assert.equal(rental.custom_job.endTime, "18:00");
+  assert.equal(rental.tourName, "Kiralık araç · Şoförlü araç, 3 gün");
+  const boot = await fixture(t, { owner: false });
+  const denied = await boot.call("/admin/custom-jobs", job(boot.now()));
+  assert.equal(denied.status, 403);
+});
+
+test("düzenleme: tutar, kapora, başlangıç; tutar düşerse fazla tahsilat iade edilebilir", async (t) => {
+  const { call, store, now } = await fixture(t);
+  const created = await create(
+    call,
+    job(now(), { payment: { amount: 350000, method: "cash" }, confirm: true }),
+  );
+  const edit = (over) =>
+    call(`/admin/custom-jobs/${created.reference}`, job(now(), over));
+  const up = await edit({ amount: 400000, vehicle: "Sprinter" });
+  assert.equal(up.status, 200, JSON.stringify(up.json));
+  assert.equal(up.json.reservation.total, 400000);
+  assert.equal(up.json.reservation.subtotal, 400000);
+  assert.equal(up.json.reservation.deposit, 400000);
+  assert.equal(up.json.reservation.balance_due, 50000);
+  assert.equal(up.json.reservation.status, "confirmed");
+  assert.equal(up.json.reservation.custom_job.vehicle, "Sprinter");
+  assert.equal(up.json.refundable, 0);
+  assert.equal(up.json.refund, null);
+  // Tutar düşürülebilir (ekstra kalemdeki kural): tahsilatı aşan kısım iade edilebilir.
+  const down = await edit({ amount: 300000 });
+  assert.equal(down.status, 200, JSON.stringify(down.json));
+  assert.equal(down.json.reservation.total, 300000);
+  assert.equal(down.json.reservation.deposit, 300000);
+  assert.equal(down.json.reservation.balance_due, 0);
+  assert.equal(down.json.refundable, 50000);
+  // İade, yazmadan önce hesaplanan sınırla: aşan iade hiçbir şey yazılmadan reddedilir.
+  const tooMuch = await edit({
+    amount: 300000,
+    vehicle: "Minibüs",
+    refund: { amount: 50001, method: "cash" },
+  });
+  assert.equal(tooMuch.status, 409);
+  assert.equal(
+    tooMuch.json.message,
+    "İade tutarı iade edilebilir tutarı aşamaz.",
+  );
+  assert.equal(
+    (await store.workflow.get(created.reference)).custom_job.vehicle,
+    "VIP Vito, şoförlü",
+    "reddedilen düzenleme yazılmaz",
+  );
+  const refunded = await edit({
+    amount: 300000,
+    refund: { amount: 50000, method: "cash", note: "ofiste" },
+  });
+  assert.equal(refunded.status, 200, JSON.stringify(refunded.json));
+  assert.equal(refunded.json.refundable, 0);
+  assert.equal(refunded.json.refund.status, "succeeded");
+  assert.equal(refunded.json.reservation.net_paid, 300000);
+  const r = await store.workflow.get(created.reference);
+  assert.deepEqual(
+    r.ledger
+      .filter((p) => p.kind === "refund")
+      .map((p) => [p.amount, p.method]),
+    [[50000, "cash"]],
+  );
+  const audit = (await call(`/admin/reservations/${created.reference}/audit`))
+    .json;
+  const entries = audit.filter((a) => a.event === "custom_job_updated");
+  assert.deepEqual(
+    // Aynı saatteki kayıtların sırası kimliğe göredir; küme olarak karşılaştırılır.
+    entries.map((a) => [a.details.totalBefore, a.details.totalAfter]).sort(),
+    [
+      [300000, 300000],
+      [350000, 400000],
+      [400000, 300000],
+    ],
+  );
+  // Onaysız ve ödenmemiş işte yeni başlangıç düşme anı olur; kapora kuralı uygulanır.
+  // Gövdede dil yoksa kayıttaki dil korunur.
+  const pending = await create(call, job(now(), { email: "", lang: "en" }));
+  const moved = await call(
+    `/admin/custom-jobs/${pending.reference}`,
+    job(now(), {
+      email: "",
+      paymentMode: "deposit",
+      startDate: at(now(), 96).date,
+      startTime: at(now(), 96).time,
+    }),
+  );
+  assert.equal(moved.status, 200, JSON.stringify(moved.json));
+  assert.equal(moved.json.reservation.expires_at, now() + 96 * HOUR);
+  assert.equal(moved.json.reservation.deposit, 105000);
+  assert.equal(moved.json.reservation.date, at(now(), 96).date);
+  assert.equal(moved.json.reservation.lang, "en");
+  const past = await call(
+    `/admin/custom-jobs/${pending.reference}`,
+    job(now(), {
+      startDate: at(now(), -2).date,
+      startTime: at(now(), -2).time,
+    }),
+  );
+  assert.equal(past.status, 400);
+  // Tur rezervasyonu özel iş ucuyla düzenlenemez.
+  const d = (await store.listDepartures("ani-cildir"))[0];
+  const h = await store.hold(d.id, [5]);
+  const tour = await store.reserve({
+    holdToken: h.token,
+    name: "Tur Yolcu",
+    email: "tur@example.com",
+    phone: "05550000000",
+    passengers: ["Tur Yolcu"],
+    paymentMode: "deposit",
+  });
+  assert.equal(
+    (await call(`/admin/custom-jobs/${tour.reference}`, job(now()))).status,
+    409,
+  );
+});
+
+test("yolcu ekleme/çıkarma, sefer taşıma, yolcu listesi ve ekstra kalem özel işte yok", async (t) => {
+  const { call, now } = await fixture(t);
+  const { reference } = await create(call, job(now()));
+  const base = `/admin/reservations/${reference}`;
+  const add = await call(base + "/add-passengers", {
+    seats: [1],
+    passengers: ["Can Yılmaz"],
+  });
+  assert.equal(add.status, 409);
+  assert.match(add.json.message, /Özel işe yolcu eklenemez/);
+  assert.equal(
+    (await call(base + "/addition-quote", { seats: [1] })).status,
+    409,
+  );
+  const removal = await call(base + "/removal-quote?seats=1");
+  assert.equal(removal.status, 409);
+  assert.match(removal.json.message, /Özel işte yolcu çıkarılamaz/);
+  const move = await call(base + "/move", { departureId: "ani-x", seats: [1] });
+  assert.equal(move.status, 409);
+  assert.match(move.json.message, /Özel iş sefere taşınamaz/);
+  const names = await call(base + "/passengers", { names: ["Can Yılmaz"] });
+  assert.equal(names.status, 409);
+  assert.match(names.json.message, /Özel işte yolcu listesi tutulmaz/);
+  const extra = await call(base + "/extras", {
+    extra: { type: "other", label: "Rehber", amount: 50000 },
+  });
+  assert.equal(extra.status, 409);
+});
+
+test("iptal: acente karar verir; müşteri talebi otomatik iade ve iptal yapmaz", async (t) => {
+  const { call, store, outbox, now } = await fixture(t);
+  const created = await create(
+    call,
+    job(now(), { payment: { amount: 350000, method: "cash" }, confirm: true }),
+  );
+  const creds = { reference: created.reference, email: "ayse@example.com" };
+  const lookup = await call("/reservations/lookup", creds);
+  assert.equal(lookup.status, 200);
+  // Acentenin iç notu müşteriye dönmez; müşteriye görünen not döner.
+  assert.equal(lookup.json.notes, undefined);
+  assert.equal(lookup.json.customer_note, job(now()).customerNote);
+  assert.equal(created.notes, "Tabelayla karşılanacak", "panel iç notu görür");
+  assert.deepEqual(lookup.json.cancellation_quote, {
+    net_paid: 350000,
+    refund: 350000,
+    retained: 0,
+    late: false,
+    free_until: null,
+    refund_days: 14,
+    agency_decides: true,
+  });
+  const quote = (
+    await call(`/admin/reservations/${created.reference}/cancel-quote`)
+  ).json;
+  assert.equal(quote.customer.refund, quote.agency.refund);
+  assert.equal(quote.customer.refund, 350000);
+  assert.equal(quote.customer.retained, 0);
+  // Ödenmiş özel işte müşteri yalnız talep gönderir.
+  const requested = await call("/reservations/cancel", creds);
+  assert.equal(requested.status, 200, JSON.stringify(requested.json));
+  assert.equal(requested.json.status, "confirmed");
+  assert.ok(requested.json.cancellation_requested_at);
+  assert.equal(requested.json.cancellation_quote.agency_decides, true);
+  const r = await store.workflow.get(created.reference);
+  assert.equal(r.status, "confirmed");
+  assert.equal(r.net_paid, 350000);
+  assert.equal(r.refunded_total, 0);
+  const alert = (await outbox()).find(
+    (m) => m.kind === "agency_cancellation_requested",
+  );
+  assert.match(alert.subject, /Müşteri iptal talep etti/);
+  assert.match(alert.body, /Kars Harakani Havalimanı → Ani Ören Yeri/);
+  assert.match(alert.body, /3 kişi · VIP Vito/);
+  assert.doesNotMatch(alert.body, /Koltuk|Adres:/);
+  // Ödenmemiş bekleyen özel işi de müşteri iptal edemez; yalnız talep gönderir.
+  const unpaid = await create(call, job(now(), { email: "can@example.com" }));
+  const unpaidRequest = await call("/reservations/cancel", {
+    reference: unpaid.reference,
+    email: "can@example.com",
+  });
+  assert.equal(unpaidRequest.status, 200, JSON.stringify(unpaidRequest.json));
+  assert.equal(unpaidRequest.json.status, "pending_agency");
+  assert.ok(unpaidRequest.json.cancellation_requested_at);
+  const unpaidAlert = (await outbox()).find(
+    (m) =>
+      m.kind === "agency_cancellation_requested" &&
+      m.body.includes(unpaid.reference),
+  );
+  assert.match(unpaidAlert.subject, /Müşteri iptal talep etti/);
+  // Acente iptal eder ve iade tutarını kendisi belirler.
+  const cancelled = await call(
+    `/admin/reservations/${created.reference}/cancel`,
+    { refund: { amount: 200000, method: "cash" } },
+  );
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.json));
+  assert.equal(cancelled.json.reservation.status, "cancelled");
+  assert.equal(cancelled.json.reservation.net_paid, 150000);
+  const mail = (await outbox()).find((m) => m.kind === "reservation_cancelled");
+  assert.match(mail.body, /Özel transfer · Havalimanı/);
+  assert.match(mail.body, /iadeniz acente tarafından yapıldı/);
+  assert.doesNotMatch(mail.body, /Koltuk|English/);
+});
+
+test("talepten açılan özel iş talebe not düşer ve talebi kapatır", async (t) => {
+  const { call, store, now } = await fixture(t);
+  await store.request("vehicle", {
+    kind: "vehicle",
+    name: "Ali Veli",
+    email: "ali@example.com",
+    phone: "05554443322",
+    checkIn: at(now(), 72).date,
+    guests: 3,
+    notes: "Şoförlü araç",
+  });
+  const [request] = await store.db.find("requests", {});
+  const unknown = await call(
+    "/admin/custom-jobs",
+    job(now(), { requestId: "00000000-0000-4000-8000-000000000000" }),
+  );
+  assert.equal(unknown.status, 404);
+  assert.equal(await store.db.count("reservations", {}), 0);
+  const created = await create(
+    call,
+    job(now(), { requestId: request.id, type: "vehicle_rental" }),
+  );
+  const after = await store.db.one("requests", { _id: request.id });
+  assert.equal(after.status, "won");
+  assert.ok(
+    after.notes.some((n) => n.text === `Özel iş açıldı: ${created.reference}`),
+  );
+  assert.ok(after.notes.some((n) => n.by === "Sahip"));
+});
+
+test("KVKK: silmede özel işin serbest metinleri anonimleşir, müşteri notu bir yılda silinir", async (t) => {
+  const { call, store, now, tick } = await fixture(t);
+  const erased = await create(
+    call,
+    job(now(), {
+      email: "gizli@example.com",
+      title: "Ayşe Hanım'ı Faikbey Cad. 12'den al",
+      pickup: "Faikbey Cad. No 12, Kars",
+      destination: "Yazlık ev, Sarıkamış",
+    }),
+  );
+  // md. 11 dökümü özel işin alanlarını içerir (silmeden önce).
+  const dump = await store.privacy.exportByEmail("gizli@example.com");
+  assert.deepEqual(dump.reservations[0].customJob, {
+    type: "private_transfer",
+    title: "Ayşe Hanım'ı Faikbey Cad. 12'den al",
+    pickup: "Faikbey Cad. No 12, Kars",
+    destination: "Yazlık ev, Sarıkamış",
+    vehicle: "VIP Vito, şoförlü",
+    startDate: erased.date,
+    startTime: erased.start_time,
+    endDate: null,
+    endTime: null,
+  });
+  assert.equal("extras" in dump.reservations[0], false);
+  await call(`/admin/reservations/${erased.reference}/cancel`, {});
+  const result = await store.privacy.eraseByEmail("gizli@example.com");
+  assert.equal(result.anonymized, 1);
+  const anon = await store.db.one("reservations", {
+    reference: erased.reference,
+  });
+  assert.equal(anon.name, "Anonim");
+  assert.equal(anon.notes, "");
+  assert.equal(anon.customer_note, "");
+  assert.equal(anon.custom_job.title, "Anonim");
+  assert.equal(anon.custom_job.pickup, "Anonim");
+  assert.equal(anon.custom_job.destination, "Anonim");
+  assert.equal(anon.custom_job.type, "private_transfer", "tür ve araç kalır");
+  assert.equal(anon.custom_job.vehicle, "VIP Vito, şoförlü");
+  assert.doesNotMatch(JSON.stringify(anon), /Faikbey|Yazlık|Tabelayla/);
+  // Tahsilatlı (saklanan) özel işte müşteri notu hizmet tarihinden bir yıl sonra silinir.
+  const kept = await create(
+    call,
+    job(now(), {
+      email: "kalan@example.com",
+      payment: { amount: 350000, method: "cash" },
+      confirm: true,
+    }),
+  );
+  await store.privacy.runRetention();
+  assert.notEqual(
+    (await store.db.one("reservations", { reference: kept.reference }))
+      .customer_note,
+    "",
+    "bir yıl dolmadan silinmez",
+  );
+  tick(72 * HOUR + 366 * 24 * HOUR);
+  const purge = await store.privacy.runRetention();
+  assert.ok(purge.passengerIdsPurged >= 1);
+  const purged = await store.db.one("reservations", {
+    reference: kept.reference,
+  });
+  assert.equal(purged.customer_note, "");
+  assert.ok(purged.ids_purged_at);
+  assert.equal(purged.name, "Ayşe Yılmaz", "tahsilatlı kayıt saklanır");
+});
+
+// Replica set'te işlem kendiliğinden geri alınır; telafi silmesi tek düğümde
+// (MONGODB_TEST_STANDALONE=1, Railway) sınanır.
+test("açma yarıda kalırsa kayıt, tahsilat ve denetim kaydı telafi edilerek silinir", async (t) => {
+  const { store, now } = await fixture(t);
+  await store.request("vehicle", {
+    kind: "vehicle",
+    name: "Ali Veli",
+    email: "ali@example.com",
+    phone: "05554443322",
+    checkIn: at(now(), 72).date,
+    guests: 3,
+  });
+  const [request] = await store.db.find("requests", {});
+  const jobs = createCustomJobs(store.db, {
+    clock: now,
+    tx: (fn) => store.db.transaction(fn),
+    cleanup: store.cleanup,
+    workflow: store.workflow,
+    updateRequest: async () => {
+      throw new Error("talep yazılamadı");
+    },
+  });
+  await assert.rejects(
+    jobs.create(
+      job(now(), {
+        requestId: request.id,
+        payment: { amount: 350000, method: "cash" },
+        confirm: true,
+      }),
+      { id: "ops-1", name: "Operasyon" },
+    ),
+    /talep yazılamadı/,
+  );
+  assert.equal(await store.db.count("reservations", {}), 0);
+  assert.equal(await store.db.count("payment_ledger", {}), 0);
+  assert.equal(await store.db.count("reservation_audit", {}), 0);
+});
+
+test("finans: özel işler 'Özel iş' satırında", async (t) => {
+  const { call, now } = await fixture(t);
+  await create(
+    call,
+    job(now(), { payment: { amount: 100000, method: "cash" } }),
+  );
+  const day = at(now(), 72).date;
+  const f = await call(`/admin/finance?from=${day}&to=${day}`);
+  assert.equal(f.status, 200, JSON.stringify(f.json));
+  const row = f.json.byTour.find((x) => x.tourId === "custom");
+  assert.equal(row.tourName, "Özel iş");
+  assert.equal(row.revenue, 350000);
+  assert.equal(row.collected, 100000);
+  assert.equal(row.guests, 3);
+  assert.equal(f.json.expected.rows[0].tourName, "Özel iş");
+  const month = (await call(`/admin/reports/month?month=${day.slice(0, 7)}`))
+    .json;
+  assert.equal(
+    month.byTour.find((x) => x.tourId === "custom").tourName,
+    "Özel iş",
+  );
+  assert.match(month.reservations[0].tourName, /^Özel transfer · /);
+});
+
+// Ödeme ekranı: özel işte tur sözleşmesi / tur iptal koşulları değil, hizmet özeti ve acentenin
+// belirlediği iptal cümlesi onaylanır.
+const sessionFor = async (call, reference) => {
+  const link = await call(`/admin/reservations/${reference}/payment-link`, {});
+  assert.equal(link.status, 200, JSON.stringify(link.json));
+  const start = await call("/payments/start-ticket", {
+    token: link.json.url.split("/").pop(),
+  });
+  assert.equal(start.status, 200, JSON.stringify(start.json));
+  const id = start.json.redirectUrl.split("/").pop();
+  return { id, session: (await call("/payments/sessions/" + id)).json };
+};
+
+test("ödeme ekranı: özel işte hizmet özeti ve iptal cümlesi onaylanır, tur metni yoktur", async (t) => {
+  const { call, store, now } = await fixture(t);
+  const body = job(now(), { endDate: at(now(), 74).date, endTime: "18:30" });
+  const created = await create(call, body);
+  const { id, session } = await sessionFor(call, created.reference);
+  assert.equal(session.summary.kind, "custom");
+  assert.equal(session.summary.pickup, body.pickup);
+  assert.equal(session.documents.kind, "custom");
+  assert.equal(session.documents.version, CUSTOM_LEGAL_VERSION);
+  assert.deepEqual(session.documents.cancellation, CUSTOM_CANCELLATION);
+  assert.equal(session.documents.preInfo, undefined);
+  assert.equal(session.documents.contract, undefined);
+  assert.deepEqual(session.documents.summary, [
+    "Özel transfer · " + body.title,
+    ...customJobDetailLines(created, "tr", { note: false }),
+    "Toplam: 3.500,00 TL",
+    "Bu ödeme: 3.500,00 TL",
+  ]);
+  assert.match(
+    session.documents.summary.join("\n"),
+    /Kars Harakani Havalimanı → Ani Ören Yeri/,
+  );
+  assert.doesNotMatch(
+    JSON.stringify(session.documents),
+    /TUR HİZMET|bilgilendirme/,
+  );
+  // Onay: tur sözleşmesi alanı yazılmaz, sürüm özel işin sürümüdür.
+  assert.equal(
+    (await call(`/payments/consent/${id}`, { terms: true })).status,
+    200,
+  );
+  const row = await store.db.one("payment_sessions", { _id: id });
+  assert.equal(row.consents.version, "custom-2026-12-08");
+  assert.equal(row.consents.service_contract, undefined);
+  assert.ok(row.consents.cancellation_terms);
+  // Test sağlayıcısıyla ödeme kaydı onaylar.
+  const paid = await call(`/payments/test/${id}/result`, { result: "paid" });
+  assert.equal(paid.json.status, "paid");
+  assert.equal(
+    (await store.workflow.get(created.reference)).status,
+    "confirmed",
+  );
+  // Kaporalı özel işte "Toplam" iş bedeli, "Bu ödeme" yalnız kaporadır.
+  const half = await create(call, job(now(), { paymentMode: "deposit" }));
+  const d = await sessionFor(call, half.reference);
+  assert.deepEqual(d.session.documents.summary.slice(-2), [
+    "Toplam: 3.500,00 TL",
+    "Bu ödeme: 1.050,00 TL",
+  ]);
+});
+
+test("ödeme ekranı: özel işte onaysız kart adımı özel mesajla reddedilir", async (t) => {
+  const { call, store, now } = await fixture(t, {
+    envExtra: { PAYMENT_PROVIDER: "vakifbank", VAKIFBANK_ENV: "simulator" },
+  });
+  const created = await create(call, job(now()));
+  const { id } = await sessionFor(call, created.reference);
+  const card = await call(`/payments/card/${id}`, {
+    holder: "A B",
+    pan: "4111111111111111",
+    expiry: "12/30",
+    cvv: "123",
+  });
+  assert.equal(card.status, 409);
+  assert.equal(
+    card.json.message,
+    "Ödemeden önce hizmet özeti ve iptal koşulu onay kutusunu işaretleyin.",
+  );
+  assert.equal((await store.db.find("payment_attempts")).length, 0);
+});
+
+test("onay e-postası: özel işte ayrıntı satırları, İngilizce müşteride İngilizce bölüm", async (t) => {
+  const { call, outbox, now } = await fixture(t);
+  const created = await create(
+    call,
+    job(now(), {
+      email: "john@example.com",
+      lang: "en",
+      paymentMode: "on_tour",
+      confirm: true,
+    }),
+  );
+  const mail = (await outbox()).find(
+    (m) =>
+      m.kind === "reservation_confirmed" && m.recipient === "john@example.com",
+  );
+  assert.ok(mail, "onay e-postası");
+  for (const line of customJobDetailLines(created, "tr", { note: false }))
+    assert.ok(mail.body.includes(line), line);
+  assert.equal(mail.ticket.kind, "custom");
+  assert.deepEqual(
+    mail.ticket.customLines,
+    customJobDetailLines(created, "tr", { note: false }),
+  );
+  assert.match(mail.body, /— English —/);
+  assert.ok(mail.ticket.english.length);
+  const rendered = await renderMail(mail);
+  assert.doesNotMatch(rendered.html, /Koltuk/);
+  assert.match(rendered.html, /Alınış/);
+});
+
+test("Rezervasyonum: özel iş ayrıntısı müşteriye döner, iç not dönmez; iptalde acente belirler", async (t) => {
+  const { call, now } = await fixture(t);
+  const created = await create(call, job(now(), { email: "ayse@example.com" }));
+  const mine = await call("/reservations/lookup", {
+    reference: created.reference,
+    email: "ayse@example.com",
+  });
+  assert.equal(mine.status, 200);
+  assert.equal(mine.json.kind, "custom");
+  assert.equal(mine.json.custom_job.type, "private_transfer");
+  assert.equal(mine.json.notes, undefined);
+  assert.equal(mine.json.cancellation_quote.agency_decides, true);
+});
+
+// PDF içeriğindeki metin yazma komutlarının sayısı (her yazı satırı bir komut).
+const textOps = (pdf) => {
+  let n = 0;
+  const raw = Buffer.from(pdf).toString("latin1");
+  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    let body;
+    try {
+      body = inflateSync(Buffer.from(m[1], "latin1")).toString("latin1");
+    } catch {
+      continue;
+    }
+    n += (body.match(/\]\s*TJ|\)\s*Tj|>\s*Tj/g) || []).length;
+  }
+  return n;
+};
+
+test("bilet sayfasından indirilen PDF özel işin ayrıntı satırlarını taşır (not yok)", async (t) => {
+  const { call, now, root } = await fixture(t);
+  const created = await create(
+    call,
+    job(now(), { paymentMode: "on_tour", confirm: true }),
+  );
+  const info = (await call("/tickets/" + created.ticket_token)).json,
+    data = publicTicketPdf(info);
+  assert.equal(data.kind, "custom");
+  assert.deepEqual(data.customLines, info.customLines);
+  assert.ok(data.customLines.some((l) => /Ani Ören Yeri/.test(l)));
+  assert.doesNotMatch(
+    JSON.stringify(data),
+    /çıkış kapısında|Ayşe|ayse@example\.com|05551112233|TL/,
+  );
+  const res = await fetch(`${root}/api/tickets/${created.ticket_token}/pdf`);
+  assert.equal(res.status, 200);
+  // Onaylı bilette QR ve altındaki yazı da basılır; karşılaştırma aynı QR ile yapılır.
+  const qr = await ticketQrPng("https://rotakarsturizm.com/bilet/x"),
+    routeOps = textOps(new Uint8Array(await res.arrayBuffer())),
+    withLines = textOps(await ticketPdfFile(data, qr)),
+    without = textOps(await ticketPdfFile({ ...data, customLines: [] }, qr));
+  assert.equal(routeOps, withLines, "indirilen PDF ayrıntı satırlarını içerir");
+  assert.ok(withLines > without);
+});

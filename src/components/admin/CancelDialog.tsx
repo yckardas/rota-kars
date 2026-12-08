@@ -11,9 +11,13 @@ import { useFeedback } from "./feedback";
 // yapılan işlemin kaydıdır. Karta iade bugün yapılamıyorsa iptal yapılmadan söylenir.
 type Quote = {
   netPaid: number;
-  freeUntil: number;
+  // Özel işte iptal kuralı yoktur: süre yok (null), iade tutarını acente belirler.
+  freeUntil: number | null;
   late: boolean;
   deposit: number;
+  // İade edilmez ek hizmetlerden tutulan tutar (müşteri iptalinde, süreden bağımsız).
+  nonRefundable?: number;
+  agencyDecides?: boolean;
   requestedAt: number | null;
   customer: { retained: number; refund: number };
   agency: { retained: number; refund: number };
@@ -105,6 +109,8 @@ export function CancelDialog({
     }
   }
   const cardAvailable = Boolean(quote && quote.card.paid > 0 && quote.card.enabled && quote.canRefundCard);
+  // Müşteri iptalinde tutulan tutarın iade edilmez ek hizmet payı; kapora payı geri kalanıdır.
+  const fixed = quote?.nonRefundable || 0;
   return (
     <Modal title={"İptal · " + r.reference} onClose={onClose}>
       <form className="admin-editor cancel-dialog" onSubmit={submit}>
@@ -135,11 +141,20 @@ export function CancelDialog({
               Net tahsilat <strong>{currency(quote.netPaid)}</strong>.{" "}
               {quote.netPaid > 0 &&
                 (who === "customer"
-                  ? quote.late
-                    ? `Kesintisiz iptal süresi ${stamp(quote.freeUntil)} itibarıyla geçti: kapora (${currency(quote.customer.retained)}) iade edilmez, ${currency(quote.customer.refund)} iade edilir.`
-                    : `Kesintisiz iptal süresi içinde (${stamp(quote.freeUntil)} öncesi): tamamı iade edilir.`
+                  ? quote.agencyDecides || quote.freeUntil === null
+                    ? "İade tutarını siz belirlersiniz."
+                    : quote.late
+                      ? `Kesintisiz iptal süresi ${stamp(quote.freeUntil)} itibarıyla geçti: kapora (${currency(quote.customer.retained - fixed)}) iade edilmez, ${currency(quote.customer.refund)} iade edilir.`
+                      : fixed > 0
+                        ? `Kesintisiz iptal süresi içinde (${stamp(quote.freeUntil)} öncesi): ${currency(quote.customer.refund)} iade edilir.`
+                        : `Kesintisiz iptal süresi içinde (${stamp(quote.freeUntil)} öncesi): tamamı iade edilir.`
                   : "Acente iptalinde kesinti yapılmaz.")}
             </p>
+            {who === "customer" && fixed > 0 && !quote.agencyDecides && (
+              <p className="form-hint">
+                İade edilmez ek hizmetler: {currency(fixed)}
+              </p>
+            )}
             {quote.netPaid > 0 && (
               <div className="form-grid">
                 <label className="field">

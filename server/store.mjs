@@ -27,6 +27,7 @@ import { applyStandardTransfer, priceTransfer } from "./transfer.mjs";
 import { childrenRecord } from "./trip-info.mjs";
 import { priceParty } from "./stay.mjs";
 import { createTransferBookings } from "./transfer-booking.mjs";
+import { createCustomJobs } from "./custom-job.mjs";
 import {
   applyAniMinibus,
   applyCustomerCorrections,
@@ -260,6 +261,15 @@ export async function openStore(
     workflow,
     env,
   });
+  // Panelden serbest fiyatlı özel iş; talepten açılırsa talebe not düşer (api.updateRequest).
+  const customJobs = createCustomJobs(db, {
+    clock,
+    tx,
+    cleanup,
+    workflow,
+    pii,
+    updateRequest: (...args) => api.updateRequest(...args),
+  });
   const uetds = createUetds(db, {
     env,
     fetchImpl: uetdsFetch,
@@ -269,11 +279,12 @@ export async function openStore(
     pii,
   });
   const departure = (id) => departures.get(id);
-  return {
+  const api = {
     operations,
     departures,
     workflow,
     transferBookings,
+    customJobs,
     companions,
     uetds,
     interest,
@@ -896,4 +907,5 @@ export async function openStore(
       };
     },
   };
+  return api;
 }

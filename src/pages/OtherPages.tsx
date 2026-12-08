@@ -301,7 +301,10 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
             (confirm ? (
               <div className="cancel-confirm">
                 <p>
-                  {result.status === "pending_agency" && !result.net_paid ? (
+                  {/* Özel işte müşteri iptali yalnız talep olarak kaydedilir (acente iptal eder). */}
+                  {result.status === "pending_agency" &&
+                  !result.net_paid &&
+                  result.kind !== "custom" ? (
                     t(
                       "Ön rezervasyon iptal edilecek ve koltuklarınız serbest bırakılacak.",
                     )
@@ -538,7 +541,7 @@ export function Contact({ catalog }: { catalog: Catalog }) {
 }
 // Rezervasyona kaydedilen, müşterinin onayladığı belgeler (bağlayıcı metin Türkçe).
 // İptal penceresi ve bekleyen talep: iptal ve iade koşullarına göre iade (sunucu hesaplar).
-function RefundSummary({
+function RefundSummaryBase({
   reservation: r,
   pending = false,
 }: {
@@ -548,6 +551,10 @@ function RefundSummary({
   const { t } = useLang();
   const q = r.cancellation_quote;
   if (!q) return null;
+  // Özel işin iadesini acente belirler: hesaplanan tutar gösterilmez. Ödeme yoksa aşağıdaki
+  // "iade edilecek tutar yok" metni geçerlidir.
+  if (q.agency_decides && q.net_paid > 0)
+    return <>{t("İade tutarı acenteyle birlikte belirlenir.")}</>;
   const how = t(
     "İade, acente iptali onayladıktan sonra en geç {days} gün içinde ödemenin yapıldığı yönteme (kartla ödediyseniz aynı karta) yapılır.",
     { days: q.refund_days },
@@ -560,6 +567,9 @@ function RefundSummary({
           : t("Ödeme yapmadığınız için iade edilecek bir tutar yok.")}
       </>
     );
+  // Tutulan tutar kapora ile iade edilmez ekstraları birlikte içerir; kapora payı ayrı.
+  const extras = q.non_refundable || 0,
+    deposit = Math.max(0, q.retained - extras);
   if (pending)
     return (
       <>
@@ -569,10 +579,28 @@ function RefundSummary({
             }) +
             " " +
             how
-          : t(
-              "Talebiniz kesintisiz iptal süresi dolduktan sonra ulaştığı için iptal ve iade koşullarına göre kapora ({retained}) iade edilmez.",
-              { retained: currency(q.retained) },
-            )}
+          : deposit
+            ? t(
+                "Talebiniz kesintisiz iptal süresi dolduktan sonra ulaştığı için iptal ve iade koşullarına göre kapora ({retained}) iade edilmez.",
+                { retained: currency(deposit) },
+              )
+            : t(
+                "Talebiniz kesintisiz iptal süresi dolduktan sonra ulaştığı için ödediğiniz tutar iade edilmez ek hizmetler kapsamında kaldığından iade edilmez.",
+              )}
+      </>
+    );
+  if (!q.late && q.non_refundable)
+    return (
+      <>
+        <strong>
+          {t("Bugün iptal ederseniz {refund} iade edilir.", {
+            refund: currency(q.refund),
+          })}
+        </strong>{" "}
+        {t("Kesintisiz iptal süresinin sonu: {deadline}.", {
+          deadline: stampLabel(q.free_until),
+        })}{" "}
+        {how}
       </>
     );
   if (!q.late)
@@ -596,21 +624,50 @@ function RefundSummary({
     <>
       <strong>
         {q.refund
-          ? t(
-              "Kesintisiz iptal süresi doldu: kapora ({retained}) iade edilmez, {refund} iade edilir.",
-              {
-                retained: currency(q.retained),
+          ? deposit
+            ? t(
+                "Kesintisiz iptal süresi doldu: kapora ({retained}) iade edilmez, {refund} iade edilir.",
+                {
+                  retained: currency(deposit),
+                  refund: currency(q.refund),
+                },
+              )
+            : t("Kesintisiz iptal süresi doldu: {refund} iade edilir.", {
                 refund: currency(q.refund),
-              },
-            )
-          : t(
-              "Kesintisiz iptal süresi doldu: ödediğiniz {paid} kapora kapsamında kaldığı için iade edilmez.",
-              {
-                paid: currency(q.net_paid),
-              },
-            )}
+              })
+          : !extras
+            ? t(
+                "Kesintisiz iptal süresi doldu: ödediğiniz {paid} kapora kapsamında kaldığı için iade edilmez.",
+                { paid: currency(q.net_paid) },
+              )
+            : deposit
+              ? t(
+                  "Kesintisiz iptal süresi doldu: ödediğiniz {paid} kapora ve iade edilmez ek hizmetler kapsamında kaldığı için iade edilmez.",
+                  { paid: currency(q.net_paid) },
+                )
+              : t(
+                  "Kesintisiz iptal süresi doldu: ödediğiniz {paid} iade edilmez ek hizmetler kapsamında kaldığı için iade edilmez.",
+                  { paid: currency(q.net_paid) },
+                )}
       </strong>{" "}
       {q.refund ? how : null}
+    </>
+  );
+}
+function RefundSummary(props: { reservation: Reservation; pending?: boolean }) {
+  const { t } = useLang(),
+    q = props.reservation.cancellation_quote;
+  return (
+    <>
+      <RefundSummaryBase {...props} />
+      {q?.net_paid && q.non_refundable && !q.agency_decides ? (
+        <>
+          <br />
+          {t("İade edilmez ek hizmetler: {amount}", {
+            amount: currency(q.non_refundable),
+          })}
+        </>
+      ) : null}
     </>
   );
 }

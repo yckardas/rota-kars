@@ -254,6 +254,8 @@ export type Reservation = {
     net_paid: number;
     refund: number;
     retained: number;
+    non_refundable?: number;
+    agency_decides?: boolean;
     late: boolean;
     free_until: number;
     refund_days: number;
@@ -293,7 +295,33 @@ export type Reservation = {
   transfer?: PricedTransfer | null;
   transfer_amount?: number;
   // Turdan bağımsız online transfer: koltuk yok (seats boş), kişi ve güzergâh ayrıntısı.
-  kind?: "transfer";
+  kind?: "transfer" | "custom";
+  // Özel iş (panelden açılır): tür, başlık, güzergâh ve araç. Acentenin iç notu müşteriye gelmez.
+  custom_job?: {
+    type: "private_transfer" | "vehicle_rental" | "other";
+    title: string;
+    pickup: string;
+    destination?: string | null;
+    vehicle?: string | null;
+    endDate?: string | null;
+    endTime?: string | null;
+  };
+  // Tura sonradan eklenen ek hizmetler (kimin eklediği müşteriye gelmez) ve sunucunun
+  // yazdığı satırlar ("(iptalde iade edilmez)" ibaresi dahil).
+  extras?: {
+    id?: string;
+    created_by?: { id: string | null; name: string } | null;
+    type: "private_transfer" | "accommodation" | "other";
+    label: string;
+    amount: number;
+    nonRefundable: boolean;
+    date?: string;
+  }[];
+  extras_amount?: number;
+  // Müşterinin dili (e-posta ve bilet); panelden açılan özel işte seçilir.
+  lang?: "tr" | "en";
+  extra_lines?: string[];
+  extra_lines_en?: string[];
   pax?: number;
   tourName?: string;
   transfer_booking?: TransferBooking | null;

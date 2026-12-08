@@ -198,6 +198,10 @@ export const booking: Record<string, string> = {
 
   // Ödeme
   "Kaporanızı şimdi ödeyin.": "Pay your deposit now.",
+  "Ödemenizi şimdi yapın.": "Make your payment now.",
+  "Hizmet bedeli": "Service price",
+  "Ödemeyi hizmet başlamadan önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.":
+    "You can pay by card here before the service starts; the payment is added to your booking right away.",
   "Kalan tutarı kartla ödeyin.": "Pay the balance by card.",
   "Kalan tutar": "Balance",
   "Ödemeyi tur günü hareketten önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.":
@@ -464,6 +468,15 @@ export const booking: Record<string, string> = {
   "Ön rezervasyonunuz oluşunca kart ödeme ekranına yönlendirilirsiniz. Kartla ödeme banka onayının ardından açılacak; o zamana kadar kartınızdan çekim yapılmaz.":
     "Once your pre-booking is created, you are taken to the card payment screen. Card payment opens once the bank approves; until then your card is not charged.",
   "Sözleşme onayı": "Agreement",
+  "Hizmet özeti": "Service summary",
+  "İptal koşulu": "Cancellation",
+  Hizmet: "Service",
+  "Alınış": "Pick-up",
+  "Toplam tutar": "Total",
+  "Hizmet özetini ve iptal koşulunu okudum, onaylıyorum. Kişisel verilerimin işlenmesine ilişkin aydınlatma metnini okudum.":
+    "I have read and accept the service summary and the cancellation condition. I have read the notice on the processing of my personal data.",
+  "Ödemeden önce hizmet özeti ve iptal koşulu onay kutusunu işaretleyin.":
+    "Before paying, tick the box for the service summary and the cancellation condition.",
   "Bu koşulları {when} tarihinde rezervasyonunuzda onayladınız. Ödeme için bir kez daha onaylayın.":
     "You accepted these terms with your booking on {when}. Please confirm them once more to pay.",
   "{preInfo}, {contract} ve {cancel} okudum, onaylıyorum.":

@@ -25,6 +25,9 @@ export type LegalDocuments = {
   preInfo?: string;
   contract?: string;
   cancellation?: string[];
+  // Özel iş: tur sözleşmesi yerine hizmet özeti ve acentenin iptal cümlesi.
+  kind?: "custom";
+  summary?: string[];
 };
 const ORDER: ConsentKey[] = ["preInfo", "contract", "cancellation", "privacy"];
 // Cümle {link} yerine metni açan bağlantıyla yazılır (sıra dile göre değişebilir).
@@ -59,7 +62,7 @@ const ITEMS: Record<
   },
 };
 // Turdan bağımsız online transferde sözleşmenin adı farklıdır.
-export type LegalService = "tour" | "transfer";
+export type LegalService = "tour" | "transfer" | "custom";
 const itemFor = (key: ConsentKey, service: LegalService = "tour") =>
   service === "transfer" && key === "contract"
     ? {
@@ -199,6 +202,9 @@ const PAYMENT_DOCS: { key: Exclude<ConsentKey, "privacy">; token: string }[] = [
   { key: "contract", token: "{contract}" },
   { key: "cancellation", token: "{cancel}" },
 ];
+// Özel işte tek kutunun metni (aydınlatma bağlantısı altındaki satırda durur).
+const CUSTOM_CONSENT_LABEL =
+  "Hizmet özetini ve iptal koşulunu okudum, onaylıyorum. Kişisel verilerimin işlenmesine ilişkin aydınlatma metnini okudum.";
 export function PaymentTerms({
   checked,
   onChange,
@@ -232,6 +238,9 @@ export function PaymentTerms({
         timeZone: "Europe/Istanbul",
       }).format(new Date(acceptedAt))
     : "";
+  // Özel iş: tur metinleri (sözleşme, /bilgilendirme bağlantıları) uygulanmaz; hizmet özeti ve
+  // iptal cümlesi kutunun üstünde açık metin olarak okunur.
+  const custom = service === "custom" || documents?.kind === "custom";
   const doc = (key: ConsentKey, k: number) =>
     text(key) ? (
       <button
@@ -264,6 +273,20 @@ export function PaymentTerms({
           )}
         </p>
       )}
+      {custom && (
+        <div className="custom-terms" lang="tr">
+          <h3>{t("Hizmet özeti")}</h3>
+          <ul>
+            {documents?.summary?.map((line, k) => (
+              <li key={k}>{line}</li>
+            ))}
+          </ul>
+          <h3>{t("İptal koşulu")}</h3>
+          {documents?.cancellation?.map((line, k) => (
+            <p key={k}>{line}</p>
+          ))}
+        </div>
+      )}
       <label
         className={
           "checkbox-label consent-item" +
@@ -278,12 +301,14 @@ export function PaymentTerms({
           aria-invalid={error && !checked ? true : undefined}
         />
         <span>
-          {t("{preInfo}, {contract} ve {cancel} okudum, onaylıyorum.")
-            .split(/(\{preInfo\}|\{contract\}|\{cancel\})/)
-            .map((part, k) => {
-              const d = PAYMENT_DOCS.find((x) => x.token === part);
-              return d ? doc(d.key, k) : part;
-            })}
+          {custom
+            ? t(CUSTOM_CONSENT_LABEL)
+            : t("{preInfo}, {contract} ve {cancel} okudum, onaylıyorum.")
+                .split(/(\{preInfo\}|\{contract\}|\{cancel\})/)
+                .map((part, k) => {
+                  const d = PAYMENT_DOCS.find((x) => x.token === part);
+                  return d ? doc(d.key, k) : part;
+                })}
         </span>
       </label>
       {error && (

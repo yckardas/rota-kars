@@ -10,6 +10,7 @@ import { AppError } from "./store.mjs";
 import { fromJson } from "./database.mjs";
 import { pickSector } from "./campaigns.mjs";
 import { tours } from "./catalog.mjs";
+import { customJobTitle } from "./custom-job.mjs";
 // Misafirin çevirdiği hediye bu süre içinde üyelikle sahiplenilebilir.
 const WHEEL_PRIZE_DAYS = 7;
 // Aynı IP'den 24 saatte en çok bu kadar misafir çevirmesi.
@@ -247,7 +248,7 @@ export async function createMembers(db, { clock, tx, campaigns }) {
         reservations: reservations.map((r) => {
           const tourId =
             departures.get(r.departure_id)?.tour_id ??
-            (r.kind === "transfer" ? "transfer" : undefined);
+            (r.kind === "transfer" ? "transfer" : r.kind === "custom" ? "custom" : undefined);
           return {
             reference: r.reference,
             total: r.total,
@@ -262,7 +263,9 @@ export async function createMembers(db, { clock, tx, campaigns }) {
             tourName:
               r.kind === "transfer"
                 ? "Online transfer"
-                : tours.find((t) => t.id === tourId)?.name || "",
+                : r.kind === "custom"
+                  ? customJobTitle(r)
+                  : tours.find((t) => t.id === tourId)?.name || "",
           };
         }),
       };

@@ -276,6 +276,17 @@ export const site: Record<string, string> = {
     "Your cancellation request will be sent to the agency.",
   "Bugün iptal ederseniz ödediğiniz tutarın tamamı ({paid}) iade edilir.":
     "If you cancel today, everything you paid ({paid}) is refunded.",
+  "İade edilmez ek hizmetler: {amount}": "Non-refundable extras: {amount}",
+  "Bugün iptal ederseniz {refund} iade edilir.":
+    "If you cancel today, {refund} is refunded.",
+  "Talebiniz kesintisiz iptal süresi dolduktan sonra ulaştığı için ödediğiniz tutar iade edilmez ek hizmetler kapsamında kaldığından iade edilmez.":
+    "Your request arrived after the free cancellation period, and the amount you paid falls under the non-refundable extras, so it is not refunded.",
+  "Kesintisiz iptal süresi doldu: {refund} iade edilir.":
+    "The free cancellation period is over: {refund} is refunded.",
+  "Kesintisiz iptal süresi doldu: ödediğiniz {paid} kapora ve iade edilmez ek hizmetler kapsamında kaldığı için iade edilmez.":
+    "The free cancellation period is over: the {paid} you paid is within the deposit and the non-refundable extras, so it is not refunded.",
+  "Kesintisiz iptal süresi doldu: ödediğiniz {paid} iade edilmez ek hizmetler kapsamında kaldığı için iade edilmez.":
+    "The free cancellation period is over: the {paid} you paid is within the non-refundable extras, so it is not refunded.",
   "Kesintisiz iptal süresinin sonu: {deadline}.":
     "Free cancellation ends: {deadline}.",
   "Kesintisiz iptal süresi doldu: kapora ({retained}) iade edilmez, {refund} iade edilir.":
@@ -284,6 +295,15 @@ export const site: Record<string, string> = {
     "The free cancellation period is over: the {paid} you paid is within the deposit, so it is not refunded.",
   "İade, acente iptali onayladıktan sonra en geç {days} gün içinde ödemenin yapıldığı yönteme (kartla ödediyseniz aynı karta) yapılır.":
     "Once the agency approves the cancellation, the refund is made within {days} days at the latest, using the original payment method (to the same card if you paid by card).",
+  "İade tutarı acenteyle birlikte belirlenir.":
+    "The refund amount is agreed with the agency.",
+  "Ek hizmetler": "Additional services",
+  "Ayrıntılar": "Details",
+  "Hizmet tarihi {date}, {time}": "Service date {date}, {time}",
+  "Rezervasyonunuz onaylandı. Tarih, saat veya alınış yeri değişirse bizi en kısa sürede arayın.":
+    "Your booking is confirmed. If the date, time or pick-up point changes, please call us as soon as possible.",
+  "Ödeme ya da acente onayı tamamlanınca rezervasyonunuz onaylanır. Referansınızı ve e-posta adresinizi saklayın.":
+    "Your booking is confirmed once payment or agency approval is complete. Keep your reference number and email address.",
   "Ödeme yapmadığınız için iade edilecek bir tutar yok.":
     "You haven’t paid anything, so there is nothing to refund.",
   "İptal ve iade koşullarına göre iade edilecek tutar: {refund}.":

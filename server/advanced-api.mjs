@@ -9,8 +9,25 @@ import { siteBase as configuredBase } from "./seo.mjs";
 import { maskDetails, passengerDetail } from "./passenger-id.mjs";
 import { pickupAddressSchema } from "./trip-info.mjs";
 import { partyChoiceSchema } from "./stay.mjs";
+import { customerExtra, extraLine, extrasOf } from "./extras.mjs";
 import { ticketPdfFile, ticketQrPng } from "./mail-template.mjs";
 export const siteBase = (q, env) => configuredBase(env, q);
+// Bilet sayfasından indirilen PDF'in verisi (workflow.ticket çıktısından): yalnız bilet
+// sayfasındaki bilgiler. Özel işte ayrıntı satırları (not yok), turda tutarsız ek hizmet
+// satırları; ad, iletişim ve tutar girmez.
+export const publicTicketPdf = (info) => ({
+  tour: info.tourName,
+  date: info.date,
+  time: info.startTime,
+  pickup: info.pickup,
+  seats: info.seats,
+  reference: info.reference,
+  kind: info.kind,
+  transfer: info.transferLines?.join("\n") || null,
+  ...(info.kind === "custom" ? { customLines: info.customLines || [] } : {}),
+  ...(info.extra_lines?.length ? { extras: info.extra_lines } : {}),
+  status: info.valid ? "confirmed" : "pending",
+});
 // customer: true → müşteriye dönen yanıt; tahsilat satırları (personel adı, dekont
 // notu, iç referans) ve kaydı açan yöneticinin kimliği çıkarılır. Toplamlar kalır.
 export async function receipt(reservation, q, env, { customer = false } = {}) {
@@ -18,8 +35,19 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   // pay_token: acentenin ödeme bağlantısının belirteci; yalnız panelde kullanılır.
   // eslint-disable-next-line no-unused-vars
   const { ledger, created_by, pay_token, ...safe } = reservation;
+  // Özel işte notes acentenin iç notudur; müşteriye yalnız customer_note görünür.
+  if (customer && reservation.kind === "custom") delete safe.notes;
+  // Ek hizmetler: müşteriye kimin eklediği gitmez; satır metni sunucudan (iade edilmez ibaresi tek yerde).
+  const extras = extrasOf(reservation);
+  if (customer && extras.length) safe.extras = extras.map(customerExtra);
   return {
     ...(customer ? safe : reservation),
+    ...(extras.length
+      ? {
+          extra_lines: extras.map((e) => extraLine(e)),
+          extra_lines_en: extras.map((e) => extraLine(e, "en")),
+        }
+      : {}),
     // Müşteriye dönen belgede kimlik numaraları maskelenir.
     passenger_details: maskDetails(reservation.passenger_details),
     ticketUrl,
@@ -293,7 +321,7 @@ export function attachAdvancedApi(
           to: ymd.optional(),
           status: z.enum(["pending_agency", "confirmed", "cancelled", "expired", "completed", "no_show"]).optional(),
           q: z.string().max(80).optional(),
-          flag: z.enum(["cancel_request", "balance", "transfer"]).optional(),
+          flag: z.enum(["cancel_request", "balance", "transfer", "custom"]).optional(),
         })
         .refine((x) => !x.from || !x.to || x.from <= x.to, { message: "Başlangıç tarihi bitişten sonra olamaz." })
         .parse(q.query);
@@ -489,17 +517,7 @@ export function attachAdvancedApi(
     route(async (q, r) => {
       const { info, url } = await ticketFiles(q);
       const pdf = await ticketPdfFile(
-        {
-          tour: info.tourName,
-          date: info.date,
-          time: info.startTime,
-          pickup: info.pickup,
-          seats: info.seats,
-          reference: info.reference,
-          kind: info.kind,
-          transfer: info.transferLines?.join("\n") || null,
-          status: info.valid ? "confirmed" : "pending",
-        },
+        publicTicketPdf(info),
         info.valid ? await ticketQrPng(url) : null,
       );
       r.set("Cache-Control", "private, no-store");

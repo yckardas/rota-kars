@@ -67,7 +67,10 @@ type Session = {
     // Onaylanmış rezervasyonun kalan ödemesi (plan değiştirilemez).
     balance?: boolean;
     // Online transfer: tam ödeme, koltuk yok.
-    kind?: "tour" | "transfer";
+    kind?: "tour" | "transfer" | "custom";
+    // Tura eklenen ek hizmet satırları (Türkçe ve İngilizce).
+    extras?: string[];
+    extrasEn?: string[];
   };
   consented?: boolean;
   bookingConsentAt?: number | null;
@@ -127,7 +130,9 @@ export function PayDeposit({
               ? t("Kalan tutarı kartla ödeyin.")
               : r.kind === "transfer"
                 ? t("Transfer bedelini şimdi ödeyin.")
-                : t("Kaporanızı şimdi ödeyin.")}
+                : r.kind === "custom"
+                  ? t("Ödemenizi şimdi yapın.")
+                  : t("Kaporanızı şimdi ödeyin.")}
         </h2>
         <p>
           {balance
@@ -136,10 +141,18 @@ export function PayDeposit({
               ? t("%30 kapora")
               : r.kind === "transfer"
                 ? t("Transfer bedeli")
-                : t("Tur bedeli")}{" "}
+                : r.kind === "custom"
+                  ? t("Hizmet bedeli")
+                  : t("Tur bedeli")}{" "}
           <strong>{currency(due)}</strong>.{" "}
           {balance
-            ? t("Ödemeyi tur günü hareketten önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.")
+            ? r.kind === "custom"
+              ? t(
+                  "Ödemeyi hizmet başlamadan önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.",
+                )
+              : t(
+                  "Ödemeyi tur günü hareketten önce buradan kartla yapabilirsiniz; ödeme anında rezervasyonunuza işlenir.",
+                )
             : preview
             ? t(
                 "Banka onayının ardından bu tutarı buradan kartla ödeyebileceksiniz. Şimdilik kartınızdan çekim yapılmaz; acentemiz ödeme için sizinle iletişime geçecek.",
@@ -440,7 +453,7 @@ function MerchantInfo({ catalog }: { catalog: Catalog }) {
 // birleşik sözleşme onayı; sonra canlı kart görseli eşliğinde kart bilgisi; 3D Secure için
 // bankaya geçilir. Onaylar kart bilgisi gönderilmeden önce sunucuya kaydedilir.
 export function CardPayment({ catalog }: { catalog: Catalog }) {
-  const { t, locale } = useLang();
+  const { t, lang, locale } = useLang();
   const { id } = useParams(),
     [s, setS] = useState<Session | null>(null),
     [busy, setBusy] = useState(false),
@@ -611,9 +624,21 @@ export function CardPayment({ catalog }: { catalog: Catalog }) {
         {sum && (
           <dl className="payment-summary">
             <div>
-              <dt>{sum.kind === "transfer" ? t("Transfer") : t("Tur")}</dt>
+              <dt>
+                {sum.kind === "transfer"
+                  ? t("Transfer")
+                  : sum.kind === "custom"
+                    ? t("Hizmet")
+                    : t("Tur")}
+              </dt>
               <dd>{sum.tourName}</dd>
             </div>
+            {sum.kind === "custom" && sum.pickup && (
+              <div>
+                <dt>{t("Alınış")}</dt>
+                <dd>{sum.pickup}</dd>
+              </div>
+            )}
             <div>
               <dt>{t("Tarih")}</dt>
               <dd>
@@ -624,11 +649,29 @@ export function CardPayment({ catalog }: { catalog: Catalog }) {
               <dt>{t("Yolcu")}</dt>
               <dd>
                 {t("{count} kişi", { count: sum.count })}
-                {sum.seats.length > 0 && <> · {t("Koltuk {n}", { n: sum.seats.join(", ") })}</>}
+                {sum.kind !== "custom" && sum.seats.length > 0 && <> · {t("Koltuk {n}", { n: sum.seats.join(", ") })}</>}
               </dd>
             </div>
+            {Boolean(sum.extras?.length) && (
+              <div>
+                <dt>{t("Ek hizmetler")}</dt>
+                <dd>
+                  {(lang === "en" ? sum.extrasEn : sum.extras)?.map((l) => (
+                    <span key={l} style={{ display: "block" }}>
+                      {l}
+                    </span>
+                  ))}
+                </dd>
+              </div>
+            )}
             <div>
-              <dt>{sum.kind === "transfer" ? t("Transfer bedeli") : t("Toplam tur bedeli")}</dt>
+              <dt>
+                {sum.kind === "transfer"
+                  ? t("Transfer bedeli")
+                  : sum.kind === "custom"
+                    ? t("Toplam tutar")
+                    : t("Toplam tur bedeli")}
+              </dt>
               <dd>{currency(sum.total)}</dd>
             </div>
             <div className="is-due">
@@ -643,7 +686,7 @@ export function CardPayment({ catalog }: { catalog: Catalog }) {
               </dt>
               <dd>{currency(s!.amount)}</dd>
             </div>
-            {!sum.balance && sum.paymentMode === "deposit" && (
+            {!sum.balance && sum.kind !== "custom" && sum.paymentMode === "deposit" && (
               <p className="payment-summary-note">
                 {t(
                   "Kalan {rest} tur günü hareketten önce ödenir.",
@@ -653,7 +696,7 @@ export function CardPayment({ catalog }: { catalog: Catalog }) {
             )}
           </dl>
         )}
-        {open && sum && !sum.paid && !sum.balance && sum.kind !== "transfer" && ["deposit", "full"].includes(sum.paymentMode) && (
+        {open && sum && !sum.paid && !sum.balance && sum.kind !== "transfer" && sum.kind !== "custom" && ["deposit", "full"].includes(sum.paymentMode) && (
           <fieldset className="payment-choices payment-plan" disabled={modeBusy || busy}>
             <legend>{t("Ödeme planı")}</legend>
             {(

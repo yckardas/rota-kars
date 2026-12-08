@@ -64,6 +64,7 @@ import { attachBankSimulator } from "./bank-simulator.mjs";
 import { ARTICLE_CATEGORIES } from "./articles.mjs";
 import { priceTransfer, transferChoiceSchema, transferConfigSchema } from "./transfer.mjs";
 import { tripInfoSchema } from "./trip-info.mjs";
+import { extraInputSchema, nonRefundableAmount } from "./extras.mjs";
 const clean = z.string().trim().min(2).max(100),
   email = z.string().trim().email().max(254),
   phone = z
@@ -234,6 +235,18 @@ const FIELD_LABELS = {
   bags: "bagaj sayısı",
   address: "otel / adres",
   flight: "uçuş veya sefer bilgisi",
+  // Panelde özel iş formu.
+  title: "başlık",
+  startDate: "başlangıç tarihi",
+  startTime: "başlangıç saati",
+  endDate: "bitiş tarihi",
+  endTime: "bitiş saati",
+  pickup: "alınış yeri",
+  destination: "varış / güzergâh",
+  vehicle: "araç",
+  amount: "tutar",
+  paymentMode: "ödeme şekli",
+  customerNote: "müşteriye görünen not",
 };
 const validationMessage = (err) => {
   const issue = err.issues[0];
@@ -1310,6 +1323,20 @@ export function createApp(
   const customerReceipt = async (res, q) => {
     const out = await receipt(res, q, env, { customer: true });
     if (!["pending_agency", "confirmed"].includes(res.status)) return out;
+    // Özel işin iptal ve iadesini acente belirler: kural hesabı yapılmaz, öneri tam iadedir.
+    if (res.kind === "custom")
+      return {
+        ...out,
+        cancellation_quote: {
+          net_paid: res.net_paid,
+          refund: res.net_paid,
+          retained: 0,
+          late: false,
+          free_until: null,
+          refund_days: REFUND_DAYS,
+          agency_decides: true,
+        },
+      };
     const quote = cancellationQuote({
       tour: tours.find((t) => t.id === res.tourId),
       date: res.date,
@@ -1319,6 +1346,7 @@ export function createApp(
       requestedAt: res.cancellation_requested_at || null,
       now: (store.clock || Date.now)(),
       depositPercent: DEPOSIT_PERCENT,
+      nonRefundable: nonRefundableAmount(res),
     });
     return {
       ...out,
@@ -1326,6 +1354,7 @@ export function createApp(
         net_paid: quote.netPaid,
         refund: quote.customer.refund,
         retained: quote.customer.retained,
+        non_refundable: quote.nonRefundable,
         late: quote.late,
         free_until: quote.freeUntil,
         refund_days: REFUND_DAYS,
@@ -1542,7 +1571,9 @@ export function createApp(
       const owner = await payments.consent(id, {
         ip: clientIp(q),
       });
-      for (const type of ["pre_info", "service_contract", "cancellation_terms"])
+      for (const type of owner.custom
+        ? ["pre_info", "cancellation_terms"]
+        : ["pre_info", "service_contract", "cancellation_terms"])
         await store.privacy.recordConsent({
           email: owner.email,
           memberId: owner.memberId,
@@ -1822,6 +1853,112 @@ export function createApp(
       r.json({
         reservation: await receipt(input.refund ? await store.workflow.get(reference) : updated, q, env),
         refund: refundResult,
+      });
+    }),
+  );
+  // Tur rezervasyonuna serbest fiyatlı ekstra kalem (özel transfer, konaklama, diğer).
+  // Silme / düşürmede fazla tahsilat için isteğe bağlı iade, işlemden önce hesaplanan sınırla.
+  const extraBody = z.object({ extra: extraInputSchema(), notify: z.boolean().default(true), refund: refundInput });
+  app.post(
+    "/api/admin/reservations/:reference/extras/quote",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = z
+        .object({ id: z.string().min(1).max(100).optional(), extra: extraInputSchema().optional(), remove: z.boolean().optional() })
+        .parse(q.body || {});
+      if (input.id && !input.extra && !input.remove) throw new AppError(400, "Düzenleme için ekstra bilgisi, silme için remove gerekli.");
+      r.json({
+        ...(await payments.extraQuote(q.params.reference, input.id, input.remove ? null : input.extra)),
+        canRefundCard: q.admin.role === "owner",
+      });
+    }),
+  );
+  app.post(
+    "/api/admin/reservations/:reference/extras",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = extraBody.omit({ refund: true }).parse(q.body || {}),
+        updated = await store.workflow.addExtra(q.params.reference, input.extra, { by: q.admin, notify: input.notify });
+      r.status(201).json({ reservation: await receipt(updated, q, env) });
+    }),
+  );
+  app.post(
+    "/api/admin/reservations/:reference/extras/:id",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = extraBody.parse(q.body || {}),
+        { reference, id } = q.params,
+        quote = await store.workflow.extraQuote(reference, id, input.extra);
+      await checkRefund(q, reference, input.refund, quote.refundable);
+      const updated = await store.workflow.updateExtra(reference, id, input.extra, {
+        by: q.admin,
+        notify: input.notify,
+        refundNote: refundNote(input.refund),
+      });
+      const refundResult = await settleRefund(q, reference, input.refund);
+      const fresh = input.refund ? await store.workflow.get(reference) : updated;
+      r.json({
+        reservation: await receipt(fresh, q, env),
+        refund: refundResult,
+        refundable: Math.max(0, fresh.net_paid - fresh.total),
+      });
+    }),
+  );
+  app.post(
+    "/api/admin/reservations/:reference/extras/:id/remove",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = extraBody.omit({ extra: true }).parse(q.body || {}),
+        { reference, id } = q.params,
+        quote = await store.workflow.extraQuote(reference, id);
+      await checkRefund(q, reference, input.refund, quote.refundable);
+      const updated = await store.workflow.removeExtra(reference, id, {
+        by: q.admin,
+        notify: input.notify,
+        refundNote: refundNote(input.refund),
+      });
+      const refundResult = await settleRefund(q, reference, input.refund);
+      const fresh = input.refund ? await store.workflow.get(reference) : updated;
+      r.json({
+        reservation: await receipt(fresh, q, env),
+        refund: refundResult,
+        refundable: Math.max(0, fresh.net_paid - fresh.total),
+      });
+    }),
+  );
+  // Panelden özel iş (özel transfer, kiralık araç, diğer): turdan bağımsız, serbest alanlı ve
+  // serbest fiyatlı kayıt (server/custom-job.mjs). Panel rezervasyonu gibi kişisel hesap ister.
+  const customJobAgent = (q) => {
+    if (q.adminCtx?.bootstrap)
+      throw new AppError(403, "Özel iş için kendi yönetici hesabınızla giriş yapın.");
+    return q.admin;
+  };
+  app.post(
+    "/api/admin/custom-jobs",
+    requireAdmin,
+    route(async (q, r) => {
+      const created = await store.customJobs.create(q.body || {}, customJobAgent(q));
+      r.status(201).json(await receipt(created, q, env));
+    }),
+  );
+  // Düzenleme; tutar düşerse fazla tahsilat için isteğe bağlı iade, yazmadan önce hesaplanan
+  // sınırla (ekstra kalem düzenlemesindeki gibi). Düzenleme müşteriye e-posta göndermez.
+  app.post(
+    "/api/admin/custom-jobs/:reference",
+    requireAdmin,
+    route(async (q, r) => {
+      const agent = customJobAgent(q),
+        { refund } = z.object({ refund: refundInput }).parse(q.body || {}),
+        reference = q.params.reference,
+        quote = await store.customJobs.quote(reference, q.body || {});
+      await checkRefund(q, reference, refund, quote.refundable);
+      const updated = await store.customJobs.update(reference, q.body || {}, agent);
+      const refundResult = await settleRefund(q, reference, refund);
+      const fresh = refund ? await store.workflow.get(reference) : updated;
+      r.json({
+        reservation: await receipt(fresh, q, env),
+        refund: refundResult,
+        refundable: Math.max(0, fresh.net_paid - fresh.total),
       });
     }),
   );

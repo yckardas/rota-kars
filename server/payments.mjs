@@ -11,6 +11,8 @@ import {
 } from "./vakifbank.mjs";
 import { simulatorFetch } from "./bank-simulator.mjs";
 import { localDate } from "./departures.mjs";
+import { extraLine, extrasOf, nonRefundableAmount } from "./extras.mjs";
+import { CUSTOM_LEGAL_VERSION, customDocuments } from "./custom-job.mjs";
 import {
   LEGAL_VERSION,
   cancellationQuote,
@@ -550,7 +552,10 @@ export function createPayments(
           count: r.pax || r.seats.length,
           seats: r.seats,
           // Turdan bağımsız transfer: tam ödeme, koltuk yok.
-          kind: r.kind === "transfer" ? "transfer" : "tour",
+          kind: r.kind === "transfer" || r.kind === "custom" ? r.kind : "tour",
+          // Ek hizmetler: tutarın sözleşmedekinden neden farklı olduğunu açıklar.
+          extras: extrasOf(r).map((e) => extraLine(e)),
+          extrasEn: extrasOf(r).map((e) => extraLine(e, "en")),
           paymentMode: r.payment_mode,
           total: r.total,
           deposit: r.deposit,
@@ -563,20 +568,28 @@ export function createPayments(
         bookingConsentAt:
           r.booking_consents?.pre_info || r.pre_info_accepted_at || null,
         documents:
-          open && legal
-            ? {
-                version: LEGAL_VERSION,
-                preInfo: r.pre_info_text || preInfoText(legal),
-                // Kalan ödemede sözleşme zaten kurulmuştur: kurulan metin gösterilir.
-                contract:
-                  r.contract_text ||
-                  "TASLAK · Bu sözleşme ödemeniz bankanızca onaylandığı anda aşağıdaki hükümlerle kurulur ve bir örneği e-postanıza gönderilir.\n\n" +
-                    contractText({ ...legal, via: "online", draft: true }),
-                cancellation: cancellationRules(tour, {
-                  depositPercent: DEPOSIT_PERCENT,
-                }),
-              }
-            : null,
+          open && r.kind === "custom"
+            ? customDocuments(r, s.amount)
+            : open && legal
+              ? {
+                  version: LEGAL_VERSION,
+                  // Rezervasyondan sonra ek hizmet eklendiyse (sözleşme henüz kurulmadıysa) güncel toplam gösterilir;
+                  // kayıtlı metin kabul edilenin kaydı olarak olduğu gibi kalır.
+                  preInfo:
+                    extrasOf(r).length > 0 && !r.contract_text
+                      ? preInfoText(legal)
+                      : r.pre_info_text || preInfoText(legal),
+                  // Kalan ödemede sözleşme zaten kurulmuştur: kurulan metin gösterilir.
+                  contract:
+                    r.contract_text ||
+                    "TASLAK · Bu sözleşme ödemeniz bankanızca onaylandığı anda aşağıdaki hükümlerle kurulur ve bir örneği e-postanıza gönderilir.\n\n" +
+                      contractText({ ...legal, via: "online", draft: true }),
+                  cancellation: cancellationRules(tour, {
+                    depositPercent: DEPOSIT_PERCENT,
+                    extras: extrasOf(r),
+                  }),
+                }
+              : null,
       };
     },
     // Ödeme sonrası bilet: ödenmiş oturumun sahibi (oturum kimliği yalnız ödemeyi yapan
@@ -628,7 +641,8 @@ export function createPayments(
           "Ödeme süresi doldu. Rezervasyonum sayfasından yeniden başlatın.",
         );
       const r = await workflow.get(s.reference),
-        at = clock();
+        at = clock(),
+        custom = r.kind === "custom";
       await db.update(
         "payment_sessions",
         { _id: s.id },
@@ -636,14 +650,20 @@ export function createPayments(
           consents_at: at,
           consents: {
             pre_info: at,
-            service_contract: at,
+            // Özel işte tur hizmet sözleşmesi yoktur.
+            ...(custom ? {} : { service_contract: at }),
             cancellation_terms: at,
-            version: LEGAL_VERSION,
+            version: custom ? CUSTOM_LEGAL_VERSION : LEGAL_VERSION,
             ip: String(ip).slice(0, 64),
           },
         },
       );
-      return { reference: r.reference, email: r.email, memberId: r.member_id || null };
+      return {
+        reference: r.reference,
+        email: r.email,
+        memberId: r.member_id || null,
+        custom,
+      };
     },
     // Yönetim: rezervasyonun kartla alınmış tahsilatları ve iade durumu.
     async cardPayments(reference) {
@@ -654,7 +674,7 @@ export function createPayments(
     async cancelQuote(reference) {
       const r = await workflow.get(reference),
         tour = serviceFor(r),
-        q = cancellationQuote({
+        rules = cancellationQuote({
           tour,
           date: r.date,
           startTime: r.start_time,
@@ -663,7 +683,14 @@ export function createPayments(
           requestedAt: r.cancellation_requested_at || null,
           now: clock(),
           depositPercent: DEPOSIT_PERCENT,
+          nonRefundable: nonRefundableAmount(r),
         }),
+        // Özel işin iptal kuralı yoktur: müşteri isteğinde de tam iade önerilir, iade
+        // tutarını acente belirler (pencerede değiştirir).
+        q =
+          r.kind === "custom"
+            ? { ...rules, customer: { ...rules.agency }, late: false, freeUntil: null, agencyDecides: true }
+            : rules,
         cp = await cardPaymentsOf(r),
         cardPaid = cp.payments.reduce((n, p) => n + p.amount - p.refunded, 0);
       return {
@@ -694,6 +721,22 @@ export function createPayments(
           blocked: cp.blocked,
           customer: problem(q.customer.refund),
           agency: problem(q.agency.refund),
+        },
+      };
+    },
+    // Ekstra kalem penceresi: yeni toplam, iade edilebilir tutar ve karta iadenin bugün
+    // yapılıp yapılamayacağı (yolcu çıkarma penceresiyle aynı biçimde).
+    async extraQuote(reference, id, input) {
+      const q = await workflow.extraQuote(reference, id, input),
+        cp = await cardPaymentsOf(await workflow.get(reference)),
+        cardPaid = cp.payments.reduce((n, p) => n + p.amount - p.refunded, 0);
+      return {
+        ...q,
+        card: {
+          paid: cardPaid,
+          enabled: Boolean(gateway),
+          blocked: cp.blocked,
+          refund: cardPaid && q.refundable ? cardRefundProblem(cp, Math.min(q.refundable, cardPaid)) : "",
         },
       };
     },
@@ -955,12 +998,14 @@ export function createPayments(
           409,
           "Ödeme süresi doldu. Rezervasyonum sayfasından yeniden başlatın.",
         );
+      const r = await workflow.get(s.reference);
       if (!s.consents_at)
         throw new AppError(
           409,
-          "Ödemeden önce ön bilgilendirme formu, tur hizmet sözleşmesi ve iptal-iade koşulları onay kutusunu işaretleyin.",
+          r.kind === "custom"
+            ? "Ödemeden önce hizmet özeti ve iptal koşulu onay kutusunu işaretleyin."
+            : "Ödemeden önce ön bilgilendirme formu, tur hizmet sözleşmesi ve iptal-iade koşulları onay kutusunu işaretleyin.",
         );
-      const r = await workflow.get(s.reference);
       if (!payable(r) || due(r) !== s.amount)
         throw new AppError(
           409,

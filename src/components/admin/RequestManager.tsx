@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { Download, LoaderCircle, Mail, MessageCircle, Phone, Ticket } from "lucide-react";
+import { Briefcase, Download, LoaderCircle, Mail, MessageCircle, Phone, Ticket } from "lucide-react";
 import { api, post } from "../../lib/api";
 import { dateLabel, type Catalog, type Hotel, type Tour } from "../../lib/types";
 import { NewReservation } from "./NewReservation";
+import { CustomJobDialog } from "./CustomJobDialog";
 import { useFeedback } from "./feedback";
 import { downloadCsv } from "../../lib/csv";
 import { isNativeApp } from "../../lib/native";
@@ -85,6 +86,8 @@ export function RequestManager({
 }) {
   // Talepten açılan yeni rezervasyon penceresi.
   const [booking, setBooking] = useState<RequestRecord | null>(null);
+  // Talepten açılan özel iş penceresi.
+  const [job, setJob] = useState<RequestRecord | null>(null);
   const feedback = useFeedback();
   const [items, setItems] = useState<RequestRecord[] | null>(null),
     [hotels, setHotels] = useState<Hotel[]>([]),
@@ -252,6 +255,11 @@ export function RequestManager({
                   <Ticket size={15} /> Rezervasyon oluştur
                 </button>
               )}
+              {catalog && ["vehicle", "private-tour", "message"].includes(r.kind) && !["won", "lost"].includes(r.status) && (
+                <button type="button" className="btn btn-outline btn-small" onClick={() => setJob(r)}>
+                  <Briefcase size={15} /> Özel iş oluştur
+                </button>
+              )}
             </div>
             <label className="field">
               Durum
@@ -307,6 +315,27 @@ export function RequestManager({
               note: (confirmed ? "Rezervasyon oluşturuldu: " : "Ön rezervasyon oluşturuldu (onay bekliyor): ") + created.reference,
             });
             if (!ok) feedback.error(new Error("Rezervasyon yazıldı ama talep güncellenemedi; talebin durumunu elle değiştirin."));
+          }}
+        />
+      )}
+      {job && catalog && (
+        <CustomJobDialog
+          catalog={catalog}
+          prefill={{
+            name: job.body.name,
+            phone: job.body.phone,
+            email: job.body.email,
+            date: job.kind !== "message" ? job.body.checkIn : undefined,
+            notes: job.body.notes || "",
+            requestId: job.id,
+          }}
+          onClose={() => setJob(null)}
+          // Sunucu talebi "Rezervasyona döndü" yapar ve not düşer; liste yenilenir.
+          onDone={async () => {
+            try {
+              const d = await api<{ requests: RequestRecord[] }>("/admin/dashboard");
+              setItems(d.requests);
+            } catch {}
           }}
         />
       )}

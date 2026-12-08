@@ -13,8 +13,9 @@ export function TransferTicket({
   reservation: Reservation;
 }) {
   const { t } = useLang();
-  const b = r.transfer_booking;
-  if (!b) return null;
+  const b = r.transfer_booking,
+    custom = r.kind === "custom" ? r.custom_job : null;
+  if (!b && !custom) return null;
   const people = (n: number) =>
       n === 1 ? t("1 kişi") : t("{count} kişi", { count: n }),
     bagText = (n: number) =>
@@ -23,30 +24,32 @@ export function TransferTicket({
         : n === 1
           ? t("1 bagaj")
           : t("{count} bagaj", { count: n });
-  const point = t(
-      TRANSFER_POINTS.find((p) => p.id === b.point)?.label || b.point,
-    ),
+  const point = b
+      ? t(TRANSFER_POINTS.find((p) => p.id === b.point)?.label || b.point)
+      : "",
     confirmed = r.status === "confirmed" || r.status === "completed";
   return (
     <article className="reservation-ticket transfer-ticket">
       <div className="ticket-message">
         <TicketBrand />
         <StatusStamp status={shownStatus(r)} />
-        <h2>{t("VIP transfer")}</h2>
-        <p className="muted">{transferRoute(b, t)}</p>
+        <h2>{custom ? r.tourName || custom.title : t("VIP transfer")}</h2>
+        {b && <p className="muted">{transferRoute(b, t)}</p>}
         <div className="ticket-reference">
           <span>{t("Referans numarası")}</span>
           <strong>{r.reference}</strong>
         </div>
         <div className="ticket-data">
           <div>
-            <span>{t("Transfer bedeli")}</span>
+            <span>{custom ? t("Toplam tutar") : t("Transfer bedeli")}</span>
             <strong>{currency(r.total)}</strong>
           </div>
-          <div>
-            <span>{t("Ödeme")}</span>
-            <strong>{t("Tam ödeme")}</strong>
-          </div>
+          {!custom && (
+            <div>
+              <span>{t("Ödeme")}</span>
+              <strong>{t("Tam ödeme")}</strong>
+            </div>
+          )}
           <div>
             <span>{t("Net tahsilat")}</span>
             <strong>{currency(r.net_paid || 0)}</strong>
@@ -92,14 +95,40 @@ export function TransferTicket({
           <Postmark
             date={r.date}
             time={r.start_time}
-            label={t("Transfer tarihi {date}, {time}", {
-              date: dateLabel(r.date),
-              time: String(r.start_time),
-            })}
+            label={t(
+              custom
+                ? "Hizmet tarihi {date}, {time}"
+                : "Transfer tarihi {date}, {time}",
+              {
+                date: dateLabel(r.date),
+                time: String(r.start_time),
+              },
+            )}
           />
         </div>
         <dl className="ticket-lines">
-          {b.legs.map((l) => (
+          {custom && (
+            <>
+              <div>
+                <dt>{t("Tarih")}</dt>
+                <dd>
+                  {dateLabel(r.date)} · {r.start_time}
+                  {custom.endDate || custom.endTime
+                    ? ` – ${custom.endDate ? dateLabel(custom.endDate) : ""} ${custom.endTime || ""}`.trimEnd()
+                    : ""}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("Alınış")}</dt>
+                <dd>
+                  {custom.destination
+                    ? `${custom.pickup} → ${custom.destination}`
+                    : custom.pickup}
+                </dd>
+              </div>
+            </>
+          )}
+          {b?.legs.map((l) => (
             <div key={l.type}>
               <dt>{l.type === "arrival" ? t("Geliş") : t("Dönüş")}</dt>
               <dd>
@@ -114,7 +143,9 @@ export function TransferTicket({
           <div>
             <dt>{t("Yolcu")}</dt>
             <dd>
-              {people(r.pax || 1)} · {bagText(b.bags)}
+              {people(r.pax || 1)}
+              {b ? ` · ${bagText(b.bags)}` : ""}
+              {custom?.vehicle ? ` · ${custom.vehicle}` : ""}
             </dd>
           </div>
           <div>
@@ -123,10 +154,10 @@ export function TransferTicket({
               {r.name} · {r.phone}
             </dd>
           </div>
-          {r.notes && (
+          {(custom ? r.customer_note : r.notes) && (
             <div>
               <dt>{t("Not")}</dt>
-              <dd>{r.notes}</dd>
+              <dd>{custom ? r.customer_note : r.notes}</dd>
             </div>
           )}
         </dl>
@@ -134,13 +165,21 @@ export function TransferTicket({
       <div className="ticket-bottom">
         <Info size={16} />
         <p>
-          {confirmed
-            ? t(
-                "Transferiniz onaylandı. Uçuş veya sefer saatiniz ya da adresiniz değişirse bizi en kısa sürede arayın.",
-              )
-            : t(
-                "Ödeme tamamlanınca transferiniz onaylanır. Ödemesi tamamlanmayan kayıt en geç 24 saat sonra düşer. Referansınızı ve e-posta adresinizi saklayın.",
-              )}
+          {custom
+            ? confirmed
+              ? t(
+                  "Rezervasyonunuz onaylandı. Tarih, saat veya alınış yeri değişirse bizi en kısa sürede arayın.",
+                )
+              : t(
+                  "Ödeme ya da acente onayı tamamlanınca rezervasyonunuz onaylanır. Referansınızı ve e-posta adresinizi saklayın.",
+                )
+            : confirmed
+              ? t(
+                  "Transferiniz onaylandı. Uçuş veya sefer saatiniz ya da adresiniz değişirse bizi en kısa sürede arayın.",
+                )
+              : t(
+                  "Ödeme tamamlanınca transferiniz onaylanır. Ödemesi tamamlanmayan kayıt en geç 24 saat sonra düşer. Referansınızı ve e-posta adresinizi saklayın.",
+                )}
         </p>
       </div>
     </article>

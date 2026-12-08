@@ -15,10 +15,12 @@ import {
   serviceFor,
 } from "./legal.mjs";
 import { pickupOf, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
+import { customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
 import { countryName } from "./passenger-id.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
 import { choiceOf, priceParty } from "./stay.mjs";
+import { extraInputSchema, extraLine, extrasAmount, extrasOf, tourBase } from "./extras.mjs";
 const longExpiry = (now) => now + 365 * 86400000;
 const MANUAL_METHODS = ["cash", "bank_transfer", "pos"];
 // Binen koltuklar: eski kayıtlarda (koltuk listesi yokken) okutulan biletin tüm
@@ -53,10 +55,11 @@ export async function createWorkflow(
     guide_name: null,
     guide_phone: null,
   });
+  // Seferi olmayan kayıtlar (isService: online transfer ve özel iş) sefer okumaz.
   const parse = async (r) => {
     if (!r) throw new AppError(404, "Rezervasyon bulunamadı.");
     const d =
-        r.kind === "transfer"
+        isService(r)
           ? null
           : await departures.get(r.departure_id, {
               allowClosed: true,
@@ -107,7 +110,9 @@ export async function createWorkflow(
             guide_name: d.guide_name,
             guide_phone: d.guide_phone,
           }
-        : transferInfo(r)),
+        : r.kind === "custom"
+          ? customInfo(r)
+          : transferInfo(r)),
       paid_total: paid,
       refunded_total: refunded,
       net_paid: net,
@@ -143,6 +148,8 @@ export async function createWorkflow(
   // Kalan bakiye için kartla ödeme bağlantısı üreten işlev (online ödeme açıksa
   // uygulama kurulurken bağlanır; ödenecek tutar yoksa null döner).
   let balanceLink = null;
+  const extrasText = (r) =>
+    extrasOf(r).length ? "\nEk hizmetler:\n" + extrasOf(r).map((e) => "- " + extraLine(e)).join("\n") : "";
   const notify = async (
     r,
     event,
@@ -158,11 +165,16 @@ export async function createWorkflow(
         (r.kind === "transfer"
           ? `Merhaba ${r.name},\n${r.reference} · ${tourName(r)}\n${transferDetailLines(r).join("\n")}\n${text}\n${extra ? extra + "\n" : ""}` +
             `\n— English —\n${transferEnglish(r, TRANSFER_EN[event] || "").filter(Boolean).join("\n")}`
+          : // Özel iş: koltuk ve buluşma yok; ayrıntı satırları, İngilizce yalnız İngilizce müşteriye.
+            r.kind === "custom"
+            ? `Merhaba ${r.name},\n${r.reference} · ${tourName(r)}\n${customJobDetailLines(r).join("\n")}\n${text}\n${extra ? extra + "\n" : ""}` +
+              (r.lang === "en" ? `\n— English —\n${customJobEnglish(r, CUSTOM_EN[event] || "").filter(Boolean).join("\n")}` : "")
           : `Merhaba ${r.name},\n${r.reference} · ${tourName(r)}\nTarih: ${r.date} · Saat: ${r.start_time}\nBuluşma: ${r.pickup}\n${text}\n${extra ? extra + "\n" : ""}Koltuklar: ${r.seats.join(", ")}.` +
             (r.transfer ? `\n${transferLine(r.transfer)}.` : "") +
             tripInfoLines(r, { customer: true })
               .map((line) => "\n" + line)
-              .join("")) +
+              .join("") +
+            extrasText(r)) +
         (documents?.length ? `\nEkler: ${documents.map((d) => d.title).join(", ")} (PDF).` : ""),
       actionUrl: actionUrl || ticketUrl(r),
       kind: event,
@@ -189,9 +201,21 @@ export async function createWorkflow(
             ticketUrl: ticketUrl(r),
             // Kalan ödeme gibi ek bilgi bilet kartının altına yazılır.
             extra: extra || null,
+            // Tur: ek hizmet satırları (bilet kartı, PDF ve düz metin).
+            ...(extrasOf(r).length ? { extras: extrasOf(r).map((e) => extraLine(e)) } : {}),
             // Transfer: koltuk yok, "Buluşma" yerine "Alınış"; altında İngilizce özet.
             ...(r.kind === "transfer"
               ? { kind: "transfer", english: transferEnglish(r, TRANSFER_EN[event] || "").filter(Boolean) }
+              : {}),
+            // Özel iş: ayrıntı satırları (not, bilet kartında ayrıca "note" olarak yazılır).
+            ...(r.kind === "custom"
+              ? {
+                  kind: "custom",
+                  customLines: customJobDetailLines(r, "tr", { note: false }),
+                  ...(r.lang === "en"
+                    ? { english: customJobEnglish(r, CUSTOM_EN[event] || "").filter(Boolean) }
+                    : {}),
+                }
               : {}),
           }
         : null,
@@ -215,6 +239,12 @@ export async function createWorkflow(
     reservation_cancelled: "Your transfer booking has been cancelled.",
     departure_reminder: "Your transfer is coming up. Please check the pickup details.",
   };
+  // Özel iş e-postalarının İngilizce başlığı (yalnız İngilizce müşteride).
+  const CUSTOM_EN = {
+    reservation_created: "Your booking has been created; it is not confirmed yet.",
+    reservation_confirmed: "Your booking is confirmed.",
+    reservation_cancelled: "Your booking has been cancelled.",
+  };
   const waLink = (phone) => {
     const digits = String(phone || "").replace(/\D/g, "");
     const intl = digits.startsWith("90") ? digits : digits.replace(/^0/, "90");
@@ -228,10 +258,14 @@ export async function createWorkflow(
         `${r.reference} · ${tourName(r)}`,
         ...(r.kind === "transfer"
           ? [...transferDetailLines(r), `Adres: ${r.transfer_booking?.address || ""}`]
-          : [`Tarih: ${r.date} ${r.start_time} · Koltuk: ${r.seats.join(", ")}`]),
+          : r.kind === "custom"
+            ? // Müşteriye görünen not aşağıda (tripInfoLines) "Müşteri notu" olarak yazılır.
+              customJobDetailLines(r, "tr", { note: false })
+            : [`Tarih: ${r.date} ${r.start_time} · Koltuk: ${r.seats.join(", ")}`]),
         `Müşteri: ${r.name} · ${r.phone} · ${r.email}`,
         `Tutar: ${(r.total / 100).toFixed(2)} TL · Durum: ${r.status}`,
         r.transfer && r.kind !== "transfer" && `${transferLine(r.transfer)} · ${(r.transfer.amount / 100).toFixed(2)} TL`,
+        extrasOf(r).length > 0 && extrasText(r).trim(),
         r.notes && `Not: ${r.notes}`,
         waLink(r.phone) && `WhatsApp: ${waLink(r.phone)}`,
         ...tripInfoLines(r),
@@ -258,8 +292,13 @@ export async function createWorkflow(
   // ek indirim yapılmaz). Transfer grup fiyatı yeni kişi kademesine göre güncellenir;
   // tabloda fiyat yoksa aynen kalır.
   const additionPlan = async (r, { seats, party = null }) => {
-    if (r.kind === "transfer")
-      throw new AppError(409, "Transfer rezervasyonuna yolcu eklenemez; kişi sayısı değişecekse iptal edip yeniden oluşturun.");
+    if (isService(r))
+      throw new AppError(
+        409,
+        r.kind === "custom"
+          ? "Özel işe yolcu eklenemez; kişi sayısı değişecekse özel işi düzenleyin."
+          : "Transfer rezervasyonuna yolcu eklenemez; kişi sayısı değişecekse iptal edip yeniden oluşturun.",
+      );
     if (!["pending_agency", "confirmed"].includes(r.status))
       throw new AppError(409, "Bu kayda yolcu eklenemez.");
     const added = [...new Set(seats)];
@@ -279,10 +318,9 @@ export async function createWorkflow(
     const tour = tours.find((t) => t.id === r.tourId),
       oldCount = r.seats.length,
       count = oldCount + added.length,
-      oldTransfer = r.transfer_amount || 0,
       kept = r.discount_amount || 0,
       fee = r.cancellation_fee || 0,
-      oldSubtotal = r.subtotal ?? r.total - oldTransfer + kept - fee,
+      oldSubtotal = tourBase(r),
       // Önceki yolcular sözleşmedeki fiyatla kalır; fark seferin güncel fiyatıyla eklenir.
       before = priceParty(tour, d.price, oldCount, partyChoice(r)),
       after = priceParty(tour, d.price, count, party || partyChoice(r, count)),
@@ -297,7 +335,7 @@ export async function createWorkflow(
         // Yeni kişi sayısı için tabloda fiyat yok: eski transfer tutarı korunur.
       }
     }
-    const total = subtotal - kept + (transfer?.amount || 0) + fee;
+    const total = subtotal - kept + (transfer?.amount || 0) + fee + extrasAmount(r);
     return {
       seats: added,
       count,
@@ -318,8 +356,13 @@ export async function createWorkflow(
   // payının kaporası (tam iptaldeki gibi en çok net tahsilat kadar) kesinti olarak toplamda
   // kalır; acente kararıyla (waive) kesinti yapılmaz.
   const removalPlan = async (r, seats, { waive = false } = {}) => {
-    if (r.kind === "transfer")
-      throw new AppError(409, "Transfer rezervasyonunda yolcu çıkarılamaz; kişi sayısı değişecekse iptal edip yeniden oluşturun.");
+    if (isService(r))
+      throw new AppError(
+        409,
+        r.kind === "custom"
+          ? "Özel işte yolcu çıkarılamaz; kişi sayısı değişecekse özel işi düzenleyin."
+          : "Transfer rezervasyonunda yolcu çıkarılamaz; kişi sayısı değişecekse iptal edip yeniden oluşturun.",
+      );
     if (!["pending_agency", "confirmed"].includes(r.status))
       throw new AppError(409, "Bu kayıttan yolcu çıkarılamaz.");
     const removed = [...new Set(seats)];
@@ -329,10 +372,9 @@ export async function createWorkflow(
       throw new AppError(400, "Bütün yolcular çıkarılamaz; rezervasyonun tamamı için İptal'i kullanın.");
     const keep = r.seats.map((_, i) => i).filter((i) => !removed.includes(r.seats[i])),
       count = r.seats.length,
-      oldTransfer = r.transfer_amount || 0,
       kept = r.discount_amount || 0,
       oldFee = r.cancellation_fee || 0,
-      oldSubtotal = r.subtotal ?? r.total - oldTransfer + kept - oldFee,
+      oldSubtotal = tourBase(r),
       subtotal = Math.round((oldSubtotal * keep.length) / count),
       discount = r.discount_percent
         ? Math.min(kept, Math.round((subtotal * r.discount_percent) / 100))
@@ -346,8 +388,10 @@ export async function createWorkflow(
       if (price)
         transfer = { ...transfer, tier: tier.id, tierLabel: tier.label, amount: Math.min(price, transfer.amount) };
     }
-    const base = subtotal - discount + (transfer?.amount || 0),
-      share = r.total - oldFee - base,
+    // Ekstra kalemler yolcu çıkarmadan etkilenmez: payın dışında kalır, toplamda aynen durur.
+    const ex = extrasAmount(r),
+      base = subtotal - discount + (transfer?.amount || 0),
+      share = r.total - oldFee - ex - base,
       q = cancellationQuote({
         tour: tours.find((t) => t.id === r.tourId),
         date: r.date,
@@ -358,7 +402,7 @@ export async function createWorkflow(
         depositPercent: DEPOSIT_PERCENT,
       }),
       fee = waive ? 0 : q.customer.retained,
-      total = base + oldFee + fee;
+      total = base + ex + oldFee + fee;
     return {
       seats: removed,
       names: removed.map((n) => r.passengers[r.seats.indexOf(n)]),
@@ -377,6 +421,102 @@ export async function createWorkflow(
       refund: Math.max(0, r.net_paid - total),
     };
   };
+  // Ekstra kalem toplamları: ekle / düzenle / sil aynı hesabı kullanır. Tur, transfer ve
+  // kesinti kısımları dokunulmaz; yalnız ekstra tutarının farkı toplama yansır. Kapora
+  // kuralı yolcu eklemedekiyle aynıdır (turda ödemede 0, tam ödemede toplam, aksi %30).
+  const extraTotals = (r, nextExtras) => {
+    if (r.kind || !["pending_agency", "confirmed"].includes(r.status))
+      throw new AppError(409, r.kind ? "Ekstra kalem yalnız tur rezervasyonuna eklenebilir." : "Bu kayda ekstra eklenemez.");
+    const extras_amount = nextExtras.reduce((n, e) => n + e.amount, 0),
+      total = r.total - extrasAmount(r) + extras_amount;
+    return {
+      extras_amount,
+      total,
+      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+      refundable: Math.max(0, r.net_paid - total),
+    };
+  };
+  const findExtra = (r, id) => {
+    const found = extrasOf(r).find((e) => e.id === id);
+    if (!found) throw new AppError(404, "Ekstra kalem bulunamadı.");
+    return found;
+  };
+  // id yok → ekle; id + input → düzenle; id + input yok → sil.
+  const extraPlan = (r, id, input, by) => {
+    const list = extrasOf(r),
+      now = clock();
+    let entry, next;
+    if (!id) {
+      entry = {
+        id: randomUUID(),
+        type: input.type,
+        label: input.label,
+        amount: input.amount,
+        nonRefundable: Boolean(input.nonRefundable),
+        ...(input.date ? { date: input.date } : {}),
+        created_at: now,
+        created_by: by ? { id: by.id, name: by.name } : null,
+        updated_at: now,
+      };
+      next = [...list, entry];
+    } else {
+      const old = findExtra(r, id);
+      entry = input
+        ? {
+            ...old,
+            type: input.type,
+            label: input.label,
+            amount: input.amount,
+            nonRefundable: Boolean(input.nonRefundable),
+            date: input.date,
+            updated_at: now,
+          }
+        : old;
+      if (input && !input.date) delete entry.date;
+      next = input ? list.map((e) => (e.id === id ? entry : e)) : list.filter((e) => e.id !== id);
+    }
+    return { entry, next, totals: extraTotals(r, next) };
+  };
+  const writeExtra = async (reference, id, input, { by, send, refundNote = "", event, heading }) => {
+    if (input) input = extraInputSchema().parse(input);
+    return tx(async () => {
+      await cleanup();
+      const r = await api.get(reference),
+        { entry, next, totals } = extraPlan(r, id, input, by);
+      await db.update(
+        "reservations",
+        { _id: r.id },
+        { extras: next, extras_amount: totals.extras_amount, total: totals.total, deposit: totals.deposit },
+      );
+      await audit(r, event, {
+        id: entry.id,
+        type: entry.type,
+        amount: entry.amount,
+        totalBefore: r.total,
+        totalAfter: totals.total,
+      });
+      const updated = await api.get(reference);
+      if (send) {
+        const payUrl = updated.balance_due > 0 && updated.email && balanceLink ? await balanceLink(updated).catch(() => null) : null;
+        await notify(
+          updated,
+          "reservation_updated",
+          "Rezervasyonunuz güncellendi.",
+          "reservation_updated:" + r.reference + ":" + randomUUID(),
+          {
+            extra:
+              `${heading}: ${extraLine(entry)}\n` +
+              `Güncel toplam: ${tl(totals.total)} TL (önceki ${tl(r.total)} TL).` +
+              (updated.balance_due > 0 ? `\nKalan ödeme: ${tl(updated.balance_due)} TL.` : "") +
+              (refundNote ? "\n" + refundNote : "") +
+              (payUrl ? `\nGüvenli ödeme bağlantısı: ${payUrl}` : ""),
+            actionUrl: payUrl,
+          },
+        );
+      }
+      return updated;
+    });
+  };
   const api = {
     // Hatırlatma e-postasına eklenecek ödeme bağlantısının üreticisi (server/app.mjs).
     useBalanceLink(fn) {
@@ -393,7 +533,7 @@ export async function createWorkflow(
     async list({ date, from, to, all = false, status, q, flag } = {}) {
       await cleanup();
       const dateFilter = date ? { date } : from || to ? { date: { ...(from ? { $gte: from } : {}), ...(to ? { $lte: to } : {}) } } : null;
-      // Transfer kayıtlarının sefer yerine kendi tarihi (service_date) vardır.
+      // Seferi olmayan kayıtların (online transfer, özel iş) kendi tarihi (service_date) vardır.
       const filter = dateFilter
         ? {
             $and: [
@@ -406,13 +546,14 @@ export async function createWorkflow(
                       ).map((d) => d.id),
                     },
                   },
-                  { kind: "transfer", service_date: dateFilter.date },
+                  { kind: { $in: ["transfer", "custom"] }, service_date: dateFilter.date },
                 ],
               },
             ],
           }
         : {};
       if (flag === "transfer") filter.kind = "transfer";
+      if (flag === "custom") filter.kind = "custom";
       if (status) filter.status = status;
       // Hızlı filtreler: iptal talebi bekleyenler ve bakiyesi kalan aktif kayıtlar.
       if (flag === "cancel_request")
@@ -545,7 +686,15 @@ export async function createWorkflow(
           );
           updated = await api.get(reference, { fresh: false });
         }
-        const documents = [legalDoc("contract", updated, contract), legalDoc("pre_info", updated, updated.pre_info_text)].filter(Boolean);
+        // Rezervasyondan sonra ek hizmet eklendiyse e-postadaki ön bilgilendirme güncel toplamı gösterir;
+        // kayıtlı metin kabul edilenin kaydı olarak değişmez.
+        const preInfo =
+          tour && updated.pre_info_text && extrasOf(updated).length > 0
+            ? preInfoText(
+                legalDataFromReservation(updated, tour, { depositPercent, onlinePayment: via === "online" }),
+              )
+            : updated.pre_info_text;
+        const documents = [legalDoc("contract", updated, contract), legalDoc("pre_info", updated, preInfo)].filter(Boolean);
         await notify(
           updated,
           "reservation_confirmed",
@@ -676,7 +825,8 @@ export async function createWorkflow(
             409,
             "Tamamlanan tur için acenteyle iletişime geçin.",
           );
-        if (r.status === "pending_agency" && r.net_paid === 0) {
+        // Özel işi yalnız acente iptal eder: ödenmemiş olsa da müşteri yalnız talep gönderir.
+        if (r.status === "pending_agency" && r.net_paid === 0 && r.kind !== "custom") {
           await db.update("reservations", { _id: r.id }, { status: "cancelled" });
           await db.remove("seat_locks", { owner: r.reference });
           await members.releaseCoupons();
@@ -746,10 +896,12 @@ export async function createWorkflow(
       return tx(async () => {
         await cleanup();
         const r = await api.get(reference);
-        if (r.kind === "transfer")
+        if (isService(r))
           throw new AppError(
             409,
-            "Transfer rezervasyonu sefere taşınamaz; tarih veya saat değişikliği için müşteriyle görüşüp iptal edin ve yeniden oluşturun.",
+            r.kind === "custom"
+              ? "Özel iş sefere taşınamaz; tarih veya saat değişikliği için özel işi düzenleyin."
+              : "Transfer rezervasyonu sefere taşınamaz; tarih veya saat değişikliği için müşteriyle görüşüp iptal edin ve yeniden oluşturun.",
           );
         if (!["pending_agency", "confirmed"].includes(r.status))
           throw new AppError(409, "Bu kayıt başka sefere taşınamaz.");
@@ -798,14 +950,14 @@ export async function createWorkflow(
           repriced = sameDeparture
             ? null
             : priceParty(tours.find((t) => t.id === d.tour_id), d.price, seats.length, partyChoice(r)),
-          subtotal = sameDeparture ? (r.subtotal ?? r.total - transfer + kept - fee) : repriced.subtotal,
+          subtotal = sameDeparture ? tourBase(r) : repriced.subtotal,
           discount = sameDeparture
             ? kept
             : r.discount_percent
               ? Math.round((subtotal * r.discount_percent) / 100)
               : Math.min(kept, subtotal),
           tourTotal = subtotal - discount,
-          total = sameDeparture ? r.total : tourTotal + transfer + fee;
+          total = sameDeparture ? r.total : tourTotal + transfer + fee + extrasAmount(r);
         if (r.net_paid > total)
           throw new AppError(
             409,
@@ -871,6 +1023,8 @@ export async function createWorkflow(
         await cleanup();
         const r = await api.get(reference, { fresh: false });
         if (r.payment_mode === mode) return r;
+        // Yalnız online transfer tam ödemelidir (b). Özel işte kapora ↔ tam ödeme turdaki
+        // kurallarla serbesttir; ön bilgilendirme metni olmadığı için yeniden yazılmaz.
         if (r.kind === "transfer")
           throw new AppError(
             409,
@@ -906,10 +1060,12 @@ export async function createWorkflow(
       return tx(async () => {
         await cleanup();
         const r = await api.get(reference);
-        if (r.kind === "transfer")
+        if (isService(r))
           throw new AppError(
             409,
-            "Transfer rezervasyonunda yolcu listesi tutulmaz.",
+            r.kind === "custom"
+              ? "Özel işte yolcu listesi tutulmaz; müşteri adı ve kişi sayısı özel iş düzenlemesinden değişir."
+              : "Transfer rezervasyonunda yolcu listesi tutulmaz.",
           );
         if (names.length !== r.seats.length || (details && details.length !== r.seats.length))
           throw new AppError(400, "Yolcu ve koltuk sayıları eşleşmeli.");
@@ -1088,6 +1244,30 @@ export async function createWorkflow(
         return updated;
       });
     },
+    // Ekstra kalem işlemi: yeni liste, değişen kalem ve toplamlar. Yazmadan önceki iade sınırı
+    // (panel uçları iadeyi bununla sınırlar) ile işlemin kendisi aynı hesabı kullanır.
+    async extraQuote(reference, id = null, input = null) {
+      if (input) input = extraInputSchema().parse(input);
+      else if (!id) throw new AppError(400, "Ekstra kalem bilgisi gerekli.");
+      const r = await api.get(reference),
+        plan = extraPlan(r, id, input, null);
+      return {
+        totalBefore: r.total,
+        total: plan.totals.total,
+        deposit: plan.totals.deposit,
+        netPaid: r.net_paid,
+        refundable: plan.totals.refundable,
+      };
+    },
+    async addExtra(reference, input, { by = null, notify: send = true } = {}) {
+      return writeExtra(reference, null, input, { by, send, event: "extra_added", heading: "Eklenen ekstra" });
+    },
+    async updateExtra(reference, id, input, { by = null, notify: send = true, refundNote = "" } = {}) {
+      return writeExtra(reference, id, input, { by, send, refundNote, event: "extra_updated", heading: "Güncellenen ekstra" });
+    },
+    async removeExtra(reference, id, { by = null, notify: send = true, refundNote = "" } = {}) {
+      return writeExtra(reference, id, null, { by, send, refundNote, event: "extra_removed", heading: "Kaldırılan ekstra" });
+    },
     async complete(reference) {
       return tx(async () => {
         await cleanup();
@@ -1143,10 +1323,30 @@ export async function createWorkflow(
       return {
         reference: r.reference,
         tourName: tourName(r),
-        kind: r.kind === "transfer" ? "transfer" : "tour",
+        kind: r.kind === "transfer" ? "transfer" : r.kind === "custom" ? "custom" : "tour",
         // Transferde bacaklar (geliş / dönüş), kişi ve bagaj.
         ...(r.kind === "transfer"
           ? { transferLines: transferDetailLines(r), pax: r.pax }
+          : {}),
+        // Özel işte ayrıntı satırları ve kişi; bilet herkese açık olduğundan not yazılmaz.
+        ...(r.kind === "custom"
+          ? {
+              customLines: customJobDetailLines(r, "tr", { note: false }),
+              customLinesEn: customJobDetailLines(r, "en", { note: false }),
+              pax: r.pax,
+            }
+          : {}),
+        // Tura eklenen ek hizmetler: bilet herkese açık olduğundan tutarsız satırlar (tür, ad ve
+        // iade edilmez ibaresi; kimlik ve ekleyen yok). Tutarlar müşteri belgesinde ve e-postada.
+        ...(extrasOf(r).length
+          ? {
+              extra_lines: extrasOf(r).map((e) =>
+                extraLine(e, "tr", { price: false }),
+              ),
+              extra_lines_en: extrasOf(r).map((e) =>
+                extraLine(e, "en", { price: false }),
+              ),
+            }
           : {}),
         date: r.date,
         startTime: r.start_time,

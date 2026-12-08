@@ -3,7 +3,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fontkit from "fontkit";
-import { documentPdf, pdfSafe, PDF_FONT_PATH } from "../server/mail-pdf.mjs";
+import { inflateSync } from "node:zlib";
+import {
+  documentPdf,
+  pdfSafe,
+  ticketPdf,
+  PDF_FONT_PATH,
+} from "../server/mail-pdf.mjs";
 
 const pages = (pdf) =>
   (pdf.toString("latin1").match(/\/Type\s*\/Page(?!s)/g) || []).length;
@@ -61,4 +67,31 @@ test("characters the font lacks are replaced so no blank boxes reach the PDF", (
   );
   for (const ch of pdfSafe("Kars ↔ Ani · ნ Ա 😀"))
     assert.ok(font.hasGlyphForCodePoint(ch.codePointAt(0)), `glif yok: ${ch}`);
+});
+
+// Çok satırlı değer (ek hizmetler) tek satıra yapışmaz: her satır ayrı yazı satırıdır.
+const showOps = (pdf) => {
+  let n = 0;
+  const raw = pdf.toString("latin1");
+  for (const m of raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)) {
+    let body;
+    try {
+      body = inflateSync(Buffer.from(m[1], "latin1")).toString("latin1");
+    } catch {
+      continue;
+    }
+    n += (body.match(/\]\s*TJ|\)\s*Tj|>\s*Tj/g) || []).length;
+  }
+  return n;
+};
+test("ticket PDF prints each line of a multi-line row on its own line", async () => {
+  const make = (value) =>
+    ticketPdf({
+      tour: "Tur",
+      when: "28 Kasım 2026",
+      rows: [["Ek hizmetler", value]],
+    });
+  const one = showOps(await make("Konaklama — Otel X")),
+    two = showOps(await make("Konaklama — Otel X\nÖzel transfer — Havalimanı"));
+  assert.equal(two - one, 1);
 });

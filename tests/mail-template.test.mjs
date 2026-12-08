@@ -136,3 +136,65 @@ test("a free booking (nothing paid, nothing due) still shows its total", async (
   const mail = await renderMail(ticketItem({ total: 0, paid: 0, balance: 0 }));
   assert.match(mail.html, /Toplam tutar[\s\S]*?0,00 TL/);
 });
+
+// Ek hizmetler ve özel iş: bilet kartı, düz metin ve PDF ekinde.
+test("ticket with extras lists 'Ek hizmetler' and keeps the non-refundable wording", async () => {
+  const lines = [
+    "Konaklama — Kars Otel X, 2 gece · 3.000,00 TL (iptalde iade edilmez)",
+    "Özel transfer — Havalimanı · 1.000,00 TL",
+  ];
+  const mail = await renderMail(ticketItem({ extras: lines }));
+  assert.match(mail.html, /Ek hizmetler/);
+  assert.match(mail.html, /\(iptalde iade edilmez\)/);
+  assert.match(mail.html, /Kars Otel X, 2 gece/);
+  assert.match(mail.text, /Ek hizmetler:\n.*Konaklama — Kars Otel X/);
+  assert.match(mail.text, /\(iptalde iade edilmez\)/);
+  assert.ok(mail.attachments.some((a) => a.filename.startsWith("Bilet-")));
+  // Ekstrasız bilette bölüm yoktur.
+  const plain = await renderMail(ticketItem());
+  assert.doesNotMatch(plain.html, /Ek hizmetler/);
+  assert.doesNotMatch(plain.text, /Ek hizmetler/);
+});
+
+test("custom job ticket: 'Alınış' and details, no seat row", async () => {
+  const mail = await renderMail(
+    ticketItem({
+      kind: "custom",
+      seats: [],
+      pickup: "Kars Harakani Havalimanı",
+      customLines: ["27.11.2026 12:00", "Kars Harakani Havalimanı → Ani Ören Yeri", "3 kişi · VIP Vito"],
+      english: ["Your booking is confirmed."],
+    }),
+  );
+  assert.match(mail.html, /Alınış/);
+  assert.doesNotMatch(mail.html, /Koltuk/);
+  assert.doesNotMatch(mail.html, /Buluşma/);
+  assert.match(mail.html, /Ani Ören Yeri/);
+  assert.match(mail.html, /3 kişi · VIP Vito/);
+  assert.doesNotMatch(mail.text, /Koltuk/);
+  assert.match(mail.text, /Alınış: Kars Harakani Havalimanı/);
+  assert.match(mail.text, /3 kişi · VIP Vito/);
+  assert.match(mail.text, /— English —\nYour booking is confirmed\./);
+});
+
+test("custom job ticket labels the agency's note 'Acente notu', a tour keeps 'Notunuz'", async () => {
+  const custom = await renderMail(
+    ticketItem({
+      kind: "custom",
+      seats: [],
+      note: "Şoförümüz sizi çıkış kapısında karşılar.",
+      customLines: ["27.11.2026 12:00", "Kars Harakani Havalimanı", "3 kişi"],
+    }),
+  );
+  assert.match(custom.html, /Acente notu/);
+  assert.doesNotMatch(custom.html, /Notunuz/);
+  assert.match(
+    custom.text,
+    /Acente notu: Şoförümüz sizi çıkış kapısında karşılar\./,
+  );
+  assert.doesNotMatch(custom.text, /Notunuz/);
+  const tour = await renderMail(ticketItem({ note: "Otelin önünden alın." }));
+  assert.match(tour.html, /Notunuz/);
+  assert.match(tour.text, /Notunuz: Otelin önünden alın\./);
+  assert.doesNotMatch(tour.text, /Acente notu/);
+});

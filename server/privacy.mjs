@@ -81,6 +81,24 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
               notes: "",
             }
           : {}),
+        // Özel işte başlık, alınış ve varış serbest metindir (ad, adres içerebilir); acentenin
+        // iç notu da silinir. Tür, araç, tarih ve tutar kalır.
+        ...(r.custom_job
+          ? {
+              custom_job: {
+                ...r.custom_job,
+                title: ANON,
+                pickup: ANON,
+                destination: r.custom_job.destination ? ANON : "",
+              },
+              notes: "",
+            }
+          : {}),
+        // Ek hizmetin adı serbest metindir (otel, kişi adı içerebilir); tür, tutar, iade edilmez
+        // işareti ve tarih kalır.
+        ...(Array.isArray(r.extras) && r.extras.length
+          ? { extras: r.extras.map((e) => ({ ...e, label: ANON })) }
+          : {}),
         member_id: null,
         // Onaylanan belge metinleri ad, e-posta ve telefon içerir; onay zamanı ve
         // sürümü (legal_version, pre_info_accepted_at, contract_at) kalır.
@@ -169,6 +187,33 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
       note: (pii ? pii.open(r.customer_note) : r.customer_note) || null,
       seats: r.seats,
       total: r.total / 100,
+      // Panelden açılan özel işin alanları ve tura eklenen ek hizmetler (varsa).
+      ...(r.custom_job
+        ? {
+            customJob: {
+              type: r.custom_job.type,
+              title: r.custom_job.title,
+              pickup: r.custom_job.pickup,
+              destination: r.custom_job.destination || null,
+              vehicle: r.custom_job.vehicle || null,
+              startDate: r.service_date || null,
+              startTime: r.service_time || null,
+              endDate: r.custom_job.endDate || null,
+              endTime: r.custom_job.endTime || null,
+            },
+          }
+        : {}),
+      ...(Array.isArray(r.extras) && r.extras.length
+        ? {
+            extras: r.extras.map((e) => ({
+              type: e.type,
+              label: e.label,
+              amount: (Number(e.amount) || 0) / 100,
+              nonRefundable: Boolean(e.nonRefundable),
+              ...(e.date ? { date: e.date } : {}),
+            })),
+          }
+        : {}),
       createdAt: new Date(r.created_at).toISOString(),
     })),
     requests: data.requests.map((r) => ({ kind: r.kind, body: r.body, createdAt: new Date(r.created_at).toISOString() })),
@@ -347,7 +392,8 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
         cutoff = localDate(now - retention.passengerIdDays * DAY);
       result.passengerIdsPurged = 0;
       for (const r of withIds) {
-        const date = dates.get(r.departure_id);
+        // Seferi olmayan kayıtta (online transfer, özel iş) hizmet tarihi.
+        const date = dates.get(r.departure_id) || r.service_date;
         if (!date || date >= cutoff) continue;
         await db.update(
           "reservations",

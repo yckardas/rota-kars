@@ -4,6 +4,7 @@
 // Metin değişirse LEGAL_VERSION yükseltilir; kayıtta hangi sürümün onaylandığı kalır.
 import { transferLine } from "./transfer.mjs";
 import { roomsLabel } from "./stay.mjs";
+import { extraLine, extrasOf, tourBase } from "./extras.mjs";
 import { business, tours } from "./catalog.mjs";
 import {
   TRANSFER_FREE_CANCEL_HOURS,
@@ -33,10 +34,14 @@ const stamp = (ms) =>
 // Rezervasyonun hizmeti: katalogdaki tur ya da turdan bağımsız transfer. Transferde
 // "tur" yerine bu nesne kullanılır; metin üreticileri kind: "transfer"e göre ayrılır.
 export const isTransferService = (tour) => tour?.kind === "transfer";
+// Özel işin (kind: "custom") tur sözleşmesi ve kuralı yoktur: hizmet nesnesi dönmez (panelden
+// "custom" adresli bir tur kopyalanmış olsa da ona düşülmez).
 export const serviceFor = (r) =>
   r?.kind === "transfer"
     ? { id: "transfer", kind: "transfer", name: transferTitle(r.transfer_booking) }
-    : tours.find((t) => t.id === r?.tourId);
+    : r?.kind === "custom"
+      ? undefined
+      : tours.find((t) => t.id === r?.tourId);
 // Yurt dışı turlarda kesintisiz iptal süresi 5, yurt içinde 3 gündür.
 export const isAbroad = (tour) => Boolean(tour?.abroad);
 export const isOvernight = (tour) => /gece/i.test(String(tour?.duration || ""));
@@ -85,6 +90,8 @@ export function minNoticeHoursOf(tour) {
 // acenteye ulaştığı an ile hareket saati arasında hesaplanır. Süre içinde ödenen
 // tutarın tamamı, süre geçtiyse kapora (toplam bedelin %30'u) düşülerek iade edilir.
 // Acentenin iptalinde (asgari katılımcı, hava, yol...) kesinti yoktur.
+// nonRefundable: iade edilmez ekstra kalemlerin toplamı; süreden bağımsız kesilir, kapora
+// kalan tutar üzerinden hesaplanır.
 export function cancellationQuote({
   tour,
   date,
@@ -94,19 +101,24 @@ export function cancellationQuote({
   requestedAt = null,
   now = Date.now(),
   depositPercent = DEFAULT_DEPOSIT_PERCENT,
+  nonRefundable = 0,
 }) {
   const start = Date.parse(`${date}T${startTime || "00:00"}:00+03:00`),
     freeUntil = start - freeCancelHours(tour) * 3600000,
     at = requestedAt || now,
     late = Number.isFinite(start) && at > freeUntil,
-    deposit = Math.round((Number(total) * depositPercent) / 100),
+    fixed = Math.max(0, Number(nonRefundable) || 0),
+    deposit = Math.round(
+      (Math.max(0, Number(total) - fixed) * depositPercent) / 100,
+    ),
     paid = Math.max(0, Number(netPaid) || 0),
-    retained = late ? Math.min(paid, deposit) : 0;
+    retained = Math.min(paid, (late ? deposit : 0) + fixed);
   return {
     netPaid: paid,
     freeUntil,
     late,
     deposit,
+    nonRefundable: Math.min(paid, fixed),
     customer: { retained, refund: paid - retained },
     agency: { retained: 0, refund: paid },
   };
@@ -123,18 +135,31 @@ export function legalEntity(b = business) {
 }
 
 // İptal ve iade koşulları (sitedeki /bilgilendirme#iptal metniyle aynı kurallar).
+// extras: kayda eklenen ek hizmetler. İade edilmez olarak işaretlenen varsa kapora bunlar
+// hariç tutar üzerinden yazılır ve iade edilmezlik cümlesi eklenir (cancellationQuote ile
+// aynı hesap); yoksa metin ekstrasız kayıttakiyle bayt bayt aynıdır.
 export function cancellationRules(
   tour,
-  { depositPercent = DEFAULT_DEPOSIT_PERCENT } = {},
+  { depositPercent = DEFAULT_DEPOSIT_PERCENT, extras = [] } = {},
 ) {
   if (isTransferService(tour))
     return transferCancellationRules({ depositPercent });
   const days = freeCancelDays(tour),
-    scope = isAbroad(tour) ? "yurt dışı" : "yurt içi";
+    scope = isAbroad(tour) ? "yurt dışı" : "yurt içi",
+    fixed = (extras || []).some((e) => e?.nonRefundable);
   return [
     "Ödeme yapılmamış ön rezervasyonu istediğiniz zaman ücretsiz iptal edebilirsiniz. 24 saat içinde ödeme kaydedilmeyen ön rezervasyon kendiliğinden düşer.",
-    `Bu tur ${scope} turdur. Onaylanmış rezervasyonu tur hareketinden ${days} gün (${days * 24} saat) öncesine kadar iptal ederseniz kapora dahil ödediğiniz tutarın tamamı iade edilir.`,
-    `Bu süreden sonra yapılan iptallerde kapora (toplam bedelin %${depositPercent}'u) iade edilmez; kaporayı aşan ödemeniz iade edilir.`,
+    fixed
+      ? `Bu tur ${scope} turdur. Onaylanmış rezervasyonu tur hareketinden ${days} gün (${days * 24} saat) öncesine kadar iptal ederseniz iade edilmez ek hizmetler dışında kapora dahil ödediğiniz tutarın tamamı iade edilir.`
+      : `Bu tur ${scope} turdur. Onaylanmış rezervasyonu tur hareketinden ${days} gün (${days * 24} saat) öncesine kadar iptal ederseniz kapora dahil ödediğiniz tutarın tamamı iade edilir.`,
+    fixed
+      ? `Bu süreden sonra yapılan iptallerde kapora (iade edilmez ek hizmetler hariç toplam bedelin %${depositPercent}'u) iade edilmez; kaporayı ve iade edilmez ek hizmet bedelini aşan ödemeniz iade edilir.`
+      : `Bu süreden sonra yapılan iptallerde kapora (toplam bedelin %${depositPercent}'u) iade edilmez; kaporayı aşan ödemeniz iade edilir.`,
+    ...(fixed
+      ? [
+          "İade edilmez olarak belirtilen ek hizmetlerin bedeli, iptalin zamanından bağımsız olarak iade edilmez.",
+        ]
+      : []),
     "Haber vermeden tura katılmazsanız veya buluşma saatinde hazır bulunmazsanız (gelmeme) ödediğiniz tutar iade edilmez.",
     "Süre, iptal talebinizin bize ulaştığı an ile turun hareket saati arasında hesaplanır. İptal talebi Rezervasyonum sayfasından, e-postayla veya telefonla iletilebilir.",
     "Turu biz iptal edersek (asgari katılımcıya ulaşılamaması, hava, yol, sınır koşulları veya resmî karar) ödediğiniz tutarın tamamını kesintisiz geri alırsınız ya da dilerseniz başka bir tarihe geçersiniz.",
@@ -210,6 +235,7 @@ export function preInfoText(data, b = business) {
       ...priceLines(data),
       data.discount ? `Kupon indirimi: -${tl(data.discount)}` : "",
       data.transfer ? `${transferLine(data.transfer)}: ${tl(data.transfer.amount)} (grup başına)` : "",
+      ...extraPriceLines(data),
       `Toplam (KDV dahil): ${tl(data.total)}`,
       full
         ? `Ödeme tercihi: tam ödeme (${tl(data.total)})`
@@ -237,7 +263,7 @@ export function preInfoText(data, b = business) {
       "Bunun yerine aşağıdaki iptal ve iade koşulları geçerlidir.",
     ]),
     section("8. İptal ve iade koşulları", [
-      ...cancellationRules(tour, { depositPercent: pct }),
+      ...cancellationRules(tour, { depositPercent: pct, extras: data.extras }),
       late && data.onlinePayment
         ? `Son dakika rezervasyonu: tur hareketine ${freeCancelDays(tour)} günden az kaldı. Ödeme yaptıktan sonra iptal ederseniz kapora iade edilmez.`
         : "",
@@ -292,6 +318,7 @@ export function contractText(data, b = business) {
     ]),
     section("Madde 4. Fiyat ve ödeme", [
       `Toplam bedel ${tl(data.total)} (KDV dahil); ${priceSummary(data)}${data.discount ? `, kupon indirimi ${tl(data.discount)}` : ""}${data.transfer ? `, ek hizmet olarak ${transferLine(data.transfer).replace(/^Transfer: /, "transfer (")}) ${tl(data.transfer.amount)}` : ""}.`,
+      ...extraPriceLines(data),
       `Onay için toplam bedelin %${pct}'u kapora olarak ödenir; kalan bedel en geç tur günü hareketten önce ödenir. Müşteri dilerse bedelin tamamını baştan ödeyebilir.`,
       "Ödemeler sitedeki güvenli ödeme formunda kartla (Vakıfbank sanal POS, 3D Secure), Acente'nin banka hesabına havale/EFT ile veya Acente ofisinde nakit yapılır. Kart bilgileri Acente'nin veritabanına yazılmaz ve saklanmaz.",
       "Sözleşme kurulduktan sonra toplam bedel artırılmaz.",
@@ -305,7 +332,7 @@ export function contractText(data, b = business) {
     ]),
     section(
       "Madde 6. İptal ve iade",
-      cancellationRules(tour, { depositPercent: pct }),
+      cancellationRules(tour, { depositPercent: pct, extras: data.extras }),
     ),
     section("Madde 7. Acente'nin turu iptal etmesi veya değiştirmesi", [
       tour.minParticipants && tour.minNoticeHours
@@ -348,6 +375,14 @@ function priceLines(data) {
     data.party.rooms ? `Oda dağılımı: ${roomsLabel(data.party.rooms)}` : "",
   ];
 }
+// Kayda sonradan eklenen ek hizmetler: başlık ve her kalem için girintili bir satır (tutar ve
+// "(iptalde iade edilmez)" ibaresiyle). Ekstrasız kayıtta satır yoktur.
+const extraPriceLines = (data) => {
+  const list = extrasOf(data);
+  return list.length
+    ? ["Ek hizmetler:", ...list.map((e) => "  - " + extraLine(e))]
+    : [];
+};
 const priceSummary = (data) =>
   data.party?.lines?.length
     ? data.party.lines
@@ -372,14 +407,20 @@ export function legalDataFromReservation(
       seat: r.seats[i],
       nationality: r.passenger_details?.[i]?.nationality || "",
     })),
+    // Toplam ek hizmetleri de içerir: alt toplamı olmayan eski kayıtta tur bedeli ayrıştırılır.
     unitPrice: r.seats.length
-      ? Math.round((r.subtotal || r.total) / r.seats.length)
+      ? Math.round(
+          (r.subtotal || (extrasOf(r).length ? tourBase(r) : r.total)) /
+            r.seats.length,
+        )
       : r.total,
     count: r.seats.length,
     // Yolcu çıkarmadan sonra döküm eskir; o zaman kişi başı satırı yazılır.
     party: r.party && r.party.count === r.seats.length ? r.party : null,
     discount: r.discount_amount || 0,
     transfer: r.transfer || null,
+    // Ek hizmetler fiyat satırlarında ve iptal koşullarında yazılır.
+    extras: extrasOf(r),
     total: r.total,
     deposit: r.deposit,
     paymentMode: r.payment_mode,
