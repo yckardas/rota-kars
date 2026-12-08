@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type FormEvent } from "react";
 import {
+  Pencil,
   Plus,
   Check,
   Download,
@@ -51,6 +52,8 @@ import { CardRefunds } from "./admin/CardRefunds";
 import { CancelDialog } from "./admin/CancelDialog";
 import { RemovePassengersDialog } from "./admin/RemovePassengersDialog";
 import { AddPassengersDialog } from "./admin/AddPassengersDialog";
+import { CustomJobDialog } from "./admin/CustomJobDialog";
+import { ExtrasDialog } from "./admin/ExtrasDialog";
 import { roomsLabel } from "../lib/stay";
 import { PaymentLink } from "./admin/PaymentLink";
 import { DepartureCalendar } from "./admin/DepartureCalendar";
@@ -781,6 +784,7 @@ const STATUS_FILTERS = [
   ["flag:cancel_request", "İptal talebi"],
   ["flag:balance", "Bakiyesi kalan"],
   ["flag:transfer", "Online transfer"],
+  ["flag:custom", "Özel iş"],
   ["confirmed", "Onaylı"],
   ["completed", "Tamamlandı"],
   ["no_show", "Gelmedi"],
@@ -807,6 +811,10 @@ const AUDIT_LABELS: Record<string, string> = {
   check_in_undone: "Biniş geri alındı",
   no_show: "Gelmedi olarak işaretlendi",
   payment_link_sent: "Kartla ödeme bağlantısı e-postayla gönderildi",
+  extra_added: "Ekstra eklendi",
+  extra_updated: "Ekstra güncellendi",
+  extra_removed: "Ekstra silindi",
+  custom_job_updated: "Özel iş güncellendi",
 };
 // Kupon özeti: "%10 · Şans çarkı" / "150 ₺ · Arkadaş daveti".
 const couponLabel = (r: Reservation) => {
@@ -888,7 +896,8 @@ export function ReservationManager({
     [search, setSearch] = useState(openRef || kept?.query || ""),
     [query, setQuery] = useState(openRef || kept?.query || ""),
     [shown, setShown] = useState(PAGE),
-    [creating, setCreating] = useState(startCreating);
+    [creating, setCreating] = useState(startCreating),
+    [creatingJob, setCreatingJob] = useState(false);
   // Arama yazarken her tuşta değil, kısa bir duraksamadan sonra sorgulanır.
   useEffect(() => {
     const t = setTimeout(() => setQuery(search.trim()), 300);
@@ -931,11 +940,12 @@ export function ReservationManager({
     }
   }
   const tourName = (id: string) => catalog.tours.find((t) => t.id === id)?.name || id;
-  const serviceName = (r: Reservation) => (r.kind === "transfer" ? r.tourName || "Online transfer" : tourName(r.tourId));
+  const serviceName = (r: Reservation) =>
+    r.kind === "transfer" ? r.tourName || "Online transfer" : r.kind === "custom" ? r.tourName || "Özel iş" : tourName(r.tourId);
   // "Tümü"nde iptal ve süresi dolan kayıtlar en sona iner (kendi içinde en yeni üstte kalır).
   // Online transfer listesi gün görünümü gibi: alınış tarihi ve saatine göre.
   const ordered =
-    filter === "flag:transfer"
+    filter === "flag:transfer" || filter === "flag:custom"
       ? [...rows].sort((a, b) => (a.date + (a.start_time || "")).localeCompare(b.date + (b.start_time || "")))
       : filter
     ? rows
@@ -969,7 +979,7 @@ export function ReservationManager({
         serviceName(r),
         r.date,
         r.start_time,
-        r.kind === "transfer" ? `${r.pax} kişi` : r.seats.join(" "),
+        r.kind === "transfer" || r.kind === "custom" ? `${r.pax} kişi` : r.seats.join(" "),
         r.name,
         r.phone,
         r.email,
@@ -992,6 +1002,12 @@ export function ReservationManager({
           <button className="btn" onClick={() => setCreating(true)}>
             <Plus size={16} />
             Yeni rezervasyon
+          </button>
+        )}
+        {canCreate && (
+          <button className="btn btn-outline" onClick={() => setCreatingJob(true)}>
+            <Plus size={16} />
+            Yeni özel iş
           </button>
         )}
         <label className="field reservation-search">
@@ -1125,6 +1141,19 @@ export function ReservationManager({
                         {r.pax} kişi · {r.transfer_booking?.bags || 0} bagaj · {r.transfer_booking?.address}
                       </small>
                     </td>
+                  ) : r.kind === "custom" ? (
+                    <td>
+                      {serviceName(r)}
+                      <small>
+                        {dateLabel(r.date)} · {r.start_time}
+                        {r.custom_job?.endDate ? ` → ${dateLabel(r.custom_job.endDate)}` : ""}
+                        {r.custom_job?.endTime ? ` ${r.custom_job.endTime}` : ""}
+                      </small>
+                      <small>
+                        {r.pax} kişi · {r.custom_job?.pickup || r.pickup}
+                        {r.custom_job?.vehicle ? ` · ${r.custom_job.vehicle}` : ""}
+                      </small>
+                    </td>
                   ) : (
                     <td>
                       {tourName(r.tourId)}
@@ -1132,6 +1161,7 @@ export function ReservationManager({
                         {dateLabel(r.date)} · {r.start_time}
                       </small>
                       <small>Koltuk: {r.seats.join(", ")}</small>
+                      {Boolean(r.extras?.length) && <small>Ek hizmet: {r.extras!.length} kalem</small>}
                     </td>
                   )}
                   <td>
@@ -1173,6 +1203,7 @@ export function ReservationManager({
       {creating && (
         <NewReservation catalog={catalog} onClose={() => setCreating(false)} onCreated={load} />
       )}
+      {creatingJob && <CustomJobDialog catalog={catalog} onClose={() => setCreatingJob(false)} onDone={load} />}
       {booking && (
         <BookingControls
           key={booking.reference}
@@ -1184,6 +1215,7 @@ export function ReservationManager({
           close={() => setSelected("")}
           paymentsOn={Boolean(catalog.payment?.enabled)}
           tour={catalog.tours.find((t) => t.id === booking.tourId)}
+          catalog={catalog}
         />
       )}
     </>
@@ -1316,9 +1348,11 @@ function BookingControls({
   close,
   paymentsOn = false,
   tour,
+  catalog,
 }: {
   booking: Reservation;
   tour?: Tour;
+  catalog: Catalog;
   tourName: string;
   busy: boolean;
   action: (ref: string, path: string, body?: unknown, done?: string) => Promise<boolean>;
@@ -1336,6 +1370,8 @@ function BookingControls({
     [cancelOpen, setCancelOpen] = useState(false),
     [removeOpen, setRemoveOpen] = useState(false),
     [addOpen, setAddOpen] = useState(false),
+    [extrasOpen, setExtrasOpen] = useState(false),
+    [editJobOpen, setEditJobOpen] = useState(false),
     [departures, setDepartures] = useState<Departure[]>([]),
     [target, setTarget] = useState(""),
     [selected, setSelected] = useState<number[]>([]),
@@ -1435,8 +1471,8 @@ function BookingControls({
         // Kartla tahsilat varsa net tahsilat sıfırlansa da açık kalır: askıdaki iadeler burada sonuçlanır.
         ["refund", "İade", Number(r.net_paid) > 0 || hasCard],
         // Online transferde sefer, koltuk ve yolcu kimliği yoktur.
-        ["move", "Tarih / koltuk", activeBooking && r.kind !== "transfer"],
-        ["passengers", "Yolcular ve kimlik", activeBooking && r.kind !== "transfer"],
+        ["move", "Tarih / koltuk", activeBooking && !r.kind],
+        ["passengers", "Yolcular ve kimlik", activeBooking && !r.kind],
         ["history", "Geçmiş", true],
       ] as const
     ).filter((m) => m[2]),
@@ -1469,14 +1505,44 @@ function BookingControls({
                   </small>
                 </li>
               </ul>
+            ) : r.kind === "custom" ? (
+              <ul className="passenger-ids">
+                <li>
+                  <span>{r.custom_job?.title || r.tourName}</span> {dateLabel(r.date)} · {r.start_time}
+                  {r.custom_job?.endDate || r.custom_job?.endTime
+                    ? ` → ${r.custom_job.endDate ? dateLabel(r.custom_job.endDate) : ""} ${r.custom_job.endTime || ""}`.trimEnd()
+                    : ""}
+                  <small>
+                    {r.custom_job?.pickup || r.pickup}
+                    {r.custom_job?.destination ? ` → ${r.custom_job.destination}` : ""} · {r.pax} kişi
+                    {r.custom_job?.vehicle ? ` · ${r.custom_job.vehicle}` : ""}
+                  </small>
+                </li>
+                {r.customer_note && (
+                  <li>
+                    <span>Müşteri notu</span> {r.customer_note}
+                  </li>
+                )}
+              </ul>
             ) : (
               <p className="muted">
                 {dateLabel(r.date)} · {r.start_time} · Koltuk {r.seats.join(", ")} · {r.passengers.length} kişi
               </p>
             )}
+            {/* Tura sonradan eklenen ek hizmetler. */}
+            {!r.kind && Boolean(r.extras?.length) && (
+              <ul className="passenger-ids" aria-label="Ek hizmetler">
+                {r.extras!.map((x, i) => (
+                  <li key={x.id || i}>
+                    <span>Ek hizmet</span> {x.label} · {currency(x.amount)}
+                    <small>{x.nonRefundable ? "İade edilmez" : "İade edilebilir"}</small>
+                  </li>
+                ))}
+              </ul>
+            )}
             {/* Yolcu kimlikleri (U-ETDS bildirimi için); yalnız panelde tam görünür. */}
             {/* Kimliği alınmamış yolcu (telefon rezervasyonu) "kimlik eksik" ile işaretlenir. */}
-            {r.kind !== "transfer" && (Boolean(r.passenger_details?.length) || activeBooking) && (
+            {!r.kind && (Boolean(r.passenger_details?.length) || activeBooking) && (
               <ul className="passenger-ids">
                 {r.seats.map((seat, i) => {
                   const p = r.passenger_details?.[i];
@@ -1501,7 +1567,7 @@ function BookingControls({
               </ul>
             )}
             {r.notes && <p className="row-note">Not: {r.notes}</p>}
-            {r.kind !== "transfer" && <PickupEditor booking={r} busy={busy} action={action} />}
+            {!r.kind && <PickupEditor booking={r} busy={busy} action={action} />}
             <TripInfoNotes booking={r} as="p" pickup={false} />
             {r.transfer && r.kind !== "transfer" && (
               <p className="row-note">
@@ -1615,9 +1681,19 @@ function BookingControls({
               <UserX size={15} /> Gelmedi
             </button>
           )}
-          {activeBooking && r.kind !== "transfer" && (
+          {activeBooking && !r.kind && (
             <button className="btn btn-outline btn-small" disabled={busy} onClick={() => setAddOpen(true)}>
               <UserPlus size={15} /> Yolcu ekle
+            </button>
+          )}
+          {activeBooking && !r.kind && (
+            <button className="btn btn-outline btn-small" disabled={busy} onClick={() => setExtrasOpen(true)}>
+              <Plus size={15} /> Ekstra ekle
+            </button>
+          )}
+          {activeBooking && r.kind === "custom" && (
+            <button className="btn btn-outline btn-small" disabled={busy} onClick={() => setEditJobOpen(true)}>
+              <Pencil size={15} /> Düzenle
             </button>
           )}
           {activeBooking && r.seats.length > 1 && (
@@ -1813,6 +1889,8 @@ function BookingControls({
         {addOpen && (
           <AddPassengersDialog booking={r} tour={tour} onClose={() => setAddOpen(false)} onDone={reload} />
         )}
+        {extrasOpen && <ExtrasDialog booking={r} onClose={() => setExtrasOpen(false)} onDone={reload} />}
+        {editJobOpen && <CustomJobDialog catalog={catalog} job={r} onClose={() => setEditJobOpen(false)} onDone={reload} />}
       </section>
     </Modal>
   );
@@ -2394,7 +2472,7 @@ function PriceBreakdown({ r }: { r: Reservation }) {
     fee = Number(r.cancellation_fee) || 0;
   // Oda/çocuk dökümü yalnız yolcu sayısı kayıttakiyle aynıysa güncel (yolcu çıkarmada eskir).
   const party = r.party && r.party.count === r.seats.length ? r.party : null;
-  if (r.kind === "transfer" || !r.subtotal || (!discount && !transfer && !fee && !party)) return null;
+  if (r.kind || !r.subtotal || (!discount && !transfer && !fee && !party)) return null;
   return (
     <dl className="price-breakdown" aria-label="Fiyat dökümü">
       {party ? (

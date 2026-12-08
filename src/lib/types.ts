@@ -309,6 +309,8 @@ export type Reservation = {
   // Tura sonradan eklenen ek hizmetler (kimin eklediği müşteriye gelmez) ve sunucunun
   // yazdığı satırlar ("(iptalde iade edilmez)" ibaresi dahil).
   extras?: {
+    id?: string;
+    created_by?: { id: string | null; name: string } | null;
     type: "private_transfer" | "accommodation" | "other";
     label: string;
     amount: number;
@@ -316,6 +318,8 @@ export type Reservation = {
     date?: string;
   }[];
   extras_amount?: number;
+  // Müşterinin dili (e-posta ve bilet); panelden açılan özel işte seçilir.
+  lang?: "tr" | "en";
   extra_lines?: string[];
   extra_lines_en?: string[];
   pax?: number;
