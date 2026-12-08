@@ -155,6 +155,28 @@ export function customJobEnglish(r, headline) {
     `Total: ${(r.total / 100).toFixed(2)} TL`,
   ];
 }
+// Ödeme ekranında onaylanan metinler: tur sözleşmesi ve tur iptal koşulları özel işe uymaz;
+// müşteri hizmet özetini ve acentenin belirlediği iptal cümlesini onaylar.
+export const CUSTOM_LEGAL_VERSION = "custom-2026-12-08";
+export const CUSTOM_CANCELLATION = [
+  "Bu özel hizmetin iptal ve iadesi acenteyle birlikte belirlenir; iptal talebinizi Rezervasyonum sayfasından, telefonla veya e-postayla iletebilirsiniz.",
+];
+const tl = (kurus) =>
+  (kurus / 100).toLocaleString("tr-TR", { minimumFractionDigits: 2 }) + " TL";
+// amount: bu ödeme oturumunun tutarı (kuruş).
+export function customDocuments(r, amount) {
+  return {
+    kind: "custom",
+    version: CUSTOM_LEGAL_VERSION,
+    summary: [
+      customJobTitle(r),
+      ...customJobDetailLines(r, "tr", { note: false }),
+      `Toplam: ${tl(r.total)}`,
+      `Bu ödeme: ${tl(amount)}`,
+    ],
+    cancellation: CUSTOM_CANCELLATION,
+  };
+}
 // Seferi olmayan kayıtta tur bilgisinin yerine (workflow.parse).
 export const customInfo = (r) => ({
   vehicle: null,

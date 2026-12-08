@@ -12,6 +12,7 @@ import {
 import { simulatorFetch } from "./bank-simulator.mjs";
 import { localDate } from "./departures.mjs";
 import { nonRefundableAmount } from "./extras.mjs";
+import { CUSTOM_LEGAL_VERSION, customDocuments } from "./custom-job.mjs";
 import {
   LEGAL_VERSION,
   cancellationQuote,
@@ -551,7 +552,7 @@ export function createPayments(
           count: r.pax || r.seats.length,
           seats: r.seats,
           // Turdan bağımsız transfer: tam ödeme, koltuk yok.
-          kind: r.kind === "transfer" ? "transfer" : "tour",
+          kind: r.kind === "transfer" || r.kind === "custom" ? r.kind : "tour",
           paymentMode: r.payment_mode,
           total: r.total,
           deposit: r.deposit,
@@ -564,8 +565,10 @@ export function createPayments(
         bookingConsentAt:
           r.booking_consents?.pre_info || r.pre_info_accepted_at || null,
         documents:
-          open && legal
-            ? {
+          open && r.kind === "custom"
+            ? customDocuments(r, s.amount)
+            : open && legal
+              ? {
                 version: LEGAL_VERSION,
                 preInfo: r.pre_info_text || preInfoText(legal),
                 // Kalan ödemede sözleşme zaten kurulmuştur: kurulan metin gösterilir.
@@ -629,7 +632,8 @@ export function createPayments(
           "Ödeme süresi doldu. Rezervasyonum sayfasından yeniden başlatın.",
         );
       const r = await workflow.get(s.reference),
-        at = clock();
+        at = clock(),
+        custom = r.kind === "custom";
       await db.update(
         "payment_sessions",
         { _id: s.id },
@@ -637,14 +641,20 @@ export function createPayments(
           consents_at: at,
           consents: {
             pre_info: at,
-            service_contract: at,
+            // Özel işte tur hizmet sözleşmesi yoktur.
+            ...(custom ? {} : { service_contract: at }),
             cancellation_terms: at,
-            version: LEGAL_VERSION,
+            version: custom ? CUSTOM_LEGAL_VERSION : LEGAL_VERSION,
             ip: String(ip).slice(0, 64),
           },
         },
       );
-      return { reference: r.reference, email: r.email, memberId: r.member_id || null };
+      return {
+        reference: r.reference,
+        email: r.email,
+        memberId: r.member_id || null,
+        custom,
+      };
     },
     // Yönetim: rezervasyonun kartla alınmış tahsilatları ve iade durumu.
     async cardPayments(reference) {
@@ -979,12 +989,14 @@ export function createPayments(
           409,
           "Ödeme süresi doldu. Rezervasyonum sayfasından yeniden başlatın.",
         );
+      const r = await workflow.get(s.reference);
       if (!s.consents_at)
         throw new AppError(
           409,
-          "Ödemeden önce ön bilgilendirme formu, tur hizmet sözleşmesi ve iptal-iade koşulları onay kutusunu işaretleyin.",
+          r.kind === "custom"
+            ? "Ödemeden önce hizmet özeti ve iptal koşulu onay kutusunu işaretleyin."
+            : "Ödemeden önce ön bilgilendirme formu, tur hizmet sözleşmesi ve iptal-iade koşulları onay kutusunu işaretleyin.",
         );
-      const r = await workflow.get(s.reference);
       if (!payable(r) || due(r) !== s.amount)
         throw new AppError(
           409,

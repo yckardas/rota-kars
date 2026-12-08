@@ -1571,7 +1571,9 @@ export function createApp(
       const owner = await payments.consent(id, {
         ip: clientIp(q),
       });
-      for (const type of ["pre_info", "service_contract", "cancellation_terms"])
+      for (const type of owner.custom
+        ? ["pre_info", "cancellation_terms"]
+        : ["pre_info", "service_contract", "cancellation_terms"])
         await store.privacy.recordConsent({
           email: owner.email,
           memberId: owner.memberId,

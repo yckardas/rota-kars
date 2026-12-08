@@ -5620,6 +5620,25 @@ html:has(.kp) {
 .kp .payment-terms .consent-item {
   border-top: 0;
 }
+/* Özel iş: hizmet özeti ve iptal cümlesi onay kutusunun üstünde açık metin */
+.kp .custom-terms {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--kp-ink-2);
+}
+.kp .custom-terms h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--kp-ink);
+}
+.kp .custom-terms ul {
+  margin: 0 0 12px;
+  padding-left: 18px;
+}
+.kp .custom-terms p {
+  margin: 0;
+}
 .kp .consent-privacy-line {
   margin: 0 0 12px;
   padding-top: 8px;

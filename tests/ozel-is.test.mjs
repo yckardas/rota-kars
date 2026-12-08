@@ -7,7 +7,9 @@ import { createApp } from "../server/app.mjs";
 import { openStore } from "../server/store.mjs";
 import { serviceFor } from "../server/legal.mjs";
 import {
+  CUSTOM_CANCELLATION,
   CUSTOM_JOB_TYPES,
+  CUSTOM_LEGAL_VERSION,
   createCustomJobs,
   customInfo,
   customJobDetailLines,
@@ -26,13 +28,14 @@ const OWNER = {
   password: "sahip-parolasi-2026",
 };
 
-async function fixture(t, { owner = true } = {}) {
+async function fixture(t, { owner = true, envExtra = {} } = {}) {
   let now = START;
   const env = {
     ADMIN_PASSWORD: "ilk-kurulum-parolasi",
     SITE_URL: "https://rotakarsturizm.com",
     PAYMENT_PROVIDER: "test",
     AGENCY_EMAIL: "ekip@example.com",
+    ...envExtra,
   };
   const store = await openStore(":memory:", { clock: () => now, env });
   const app = createApp(store, {
@@ -824,4 +827,75 @@ test("finans: özel işler 'Özel iş' satırında", async (t) => {
     "Özel iş",
   );
   assert.match(month.reservations[0].tourName, /^Özel transfer · /);
+});
+
+// Ödeme ekranı: özel işte tur sözleşmesi / tur iptal koşulları değil, hizmet özeti ve acentenin
+// belirlediği iptal cümlesi onaylanır.
+const sessionFor = async (call, reference) => {
+  const link = await call(`/admin/reservations/${reference}/payment-link`, {});
+  assert.equal(link.status, 200, JSON.stringify(link.json));
+  const start = await call("/payments/start-ticket", {
+    token: link.json.url.split("/").pop(),
+  });
+  assert.equal(start.status, 200, JSON.stringify(start.json));
+  const id = start.json.redirectUrl.split("/").pop();
+  return { id, session: (await call("/payments/sessions/" + id)).json };
+};
+
+test("ödeme ekranı: özel işte hizmet özeti ve iptal cümlesi onaylanır, tur metni yoktur", async (t) => {
+  const { call, store, now } = await fixture(t);
+  const body = job(now(), { endDate: at(now(), 74).date, endTime: "18:30" });
+  const created = await create(call, body);
+  const { id, session } = await sessionFor(call, created.reference);
+  assert.equal(session.summary.kind, "custom");
+  assert.equal(session.documents.kind, "custom");
+  assert.equal(session.documents.version, CUSTOM_LEGAL_VERSION);
+  assert.deepEqual(session.documents.cancellation, CUSTOM_CANCELLATION);
+  assert.equal(session.documents.preInfo, undefined);
+  assert.equal(session.documents.contract, undefined);
+  assert.deepEqual(session.documents.summary, [
+    "Özel transfer · " + body.title,
+    ...customJobDetailLines(created, "tr", { note: false }),
+    "Toplam: 3.500,00 TL",
+    "Bu ödeme: 3.500,00 TL",
+  ]);
+  assert.match(session.documents.summary.join("\n"), /Kars Harakani Havalimanı → Ani Ören Yeri/);
+  assert.doesNotMatch(JSON.stringify(session.documents), /TUR HİZMET|bilgilendirme/);
+  // Onay: tur sözleşmesi alanı yazılmaz, sürüm özel işin sürümüdür.
+  assert.equal((await call(`/payments/consent/${id}`, { terms: true })).status, 200);
+  const row = await store.db.one("payment_sessions", { _id: id });
+  assert.equal(row.consents.version, "custom-2026-12-08");
+  assert.equal(row.consents.service_contract, undefined);
+  assert.ok(row.consents.cancellation_terms);
+  // Test sağlayıcısıyla ödeme kaydı onaylar.
+  const paid = await call(`/payments/test/${id}/result`, { result: "paid" });
+  assert.equal(paid.json.status, "paid");
+  assert.equal((await store.workflow.get(created.reference)).status, "confirmed");
+  // Tur ödeme oturumunun belgeleri bu dala girmez: kapora oturumunda "Bu ödeme" kaporadır.
+  const half = await create(call, job(now(), { paymentMode: "deposit" }));
+  const d = await sessionFor(call, half.reference);
+  assert.deepEqual(d.session.documents.summary.slice(-2), [
+    "Toplam: 3.500,00 TL",
+    "Bu ödeme: 1.050,00 TL",
+  ]);
+});
+
+test("ödeme ekranı: özel işte onaysız kart adımı özel mesajla reddedilir", async (t) => {
+  const { call, store, now } = await fixture(t, {
+    envExtra: { PAYMENT_PROVIDER: "vakifbank", VAKIFBANK_ENV: "simulator" },
+  });
+  const created = await create(call, job(now()));
+  const { id } = await sessionFor(call, created.reference);
+  const card = await call(`/payments/card/${id}`, {
+    holder: "A B",
+    pan: "4111111111111111",
+    expiry: "12/30",
+    cvv: "123",
+  });
+  assert.equal(card.status, 409);
+  assert.equal(
+    card.json.message,
+    "Ödemeden önce hizmet özeti ve iptal koşulu onay kutusunu işaretleyin.",
+  );
+  assert.equal((await store.db.find("payment_attempts")).length, 0);
 });
