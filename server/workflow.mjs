@@ -244,13 +244,16 @@ export async function createWorkflow(
     reservation_created: "Your booking has been created; it is not confirmed yet.",
     reservation_confirmed: "Your booking is confirmed.",
     reservation_cancelled: "Your booking has been cancelled.",
+    reservation_updated: "Your booking has been updated.",
+    departure_reminder: "Your booking is coming up. Please check the date, time and pickup details.",
   };
   const waLink = (phone) => {
     const digits = String(phone || "").replace(/\D/g, "");
     const intl = digits.startsWith("90") ? digits : digits.replace(/^0/, "90");
     return intl.length >= 11 ? `https://wa.me/${intl}` : "";
   };
-  const agencyAlert = (r, kind, title) =>
+  // lines: tutar satırının altına yazılan ek satırlar (ör. kartla ödemede tahsilat ve kalan).
+  const agencyAlert = (r, kind, title, lines = []) =>
     notifications.notifyAgency({
       subject: `${title}: ${r.reference} · ${tourName(r)} · ${r.date}`,
       body: [
@@ -264,6 +267,7 @@ export async function createWorkflow(
             : [`Tarih: ${r.date} ${r.start_time} · Koltuk: ${r.seats.join(", ")}`]),
         `Müşteri: ${r.name} · ${r.phone} · ${r.email}`,
         `Tutar: ${(r.total / 100).toFixed(2)} TL · Durum: ${r.status}`,
+        ...lines,
         r.transfer && r.kind !== "transfer" && `${transferLine(r.transfer)} · ${(r.transfer.amount / 100).toFixed(2)} TL`,
         extrasOf(r).length > 0 && extrasText(r).trim(),
         r.notes && `Not: ${r.notes}`,
@@ -496,31 +500,60 @@ export async function createWorkflow(
         totalAfter: totals.total,
       });
       const updated = await api.get(reference);
-      if (send) {
-        const payUrl = updated.balance_due > 0 && updated.email && balanceLink ? await balanceLink(updated).catch(() => null) : null;
-        await notify(
-          updated,
-          "reservation_updated",
-          "Rezervasyonunuz güncellendi.",
-          "reservation_updated:" + r.reference + ":" + randomUUID(),
-          {
-            extra:
-              `${heading}: ${extraLine(entry)}\n` +
-              `Güncel toplam: ${tl(totals.total)} TL (önceki ${tl(r.total)} TL).` +
-              (updated.balance_due > 0 ? `\nKalan ödeme: ${tl(updated.balance_due)} TL.` : "") +
-              (refundNote ? "\n" + refundNote : "") +
-              (payUrl ? `\nGüvenli ödeme bağlantısı: ${payUrl}` : ""),
-            actionUrl: payUrl,
-          },
-        );
-      }
+      if (send) await sendUpdated(updated, { lines: [`${heading}: ${extraLine(entry)}`], totalBefore: r.total, refundNote });
       return updated;
     });
+  };
+  // Müşteriye "Rezervasyonunuz güncellendi." e-postası (ekstra kalem, özel iş düzenlemesi):
+  // değişiklik satırları, totalBefore verilirse güncel toplam, kalan ödeme, varsa iade notu ve
+  // online ödeme açıksa güvenli ödeme bağlantısı (e-postanın düğmesi olur).
+  const sendUpdated = async (updated, { lines = [], totalBefore = null, refundNote = "" } = {}) => {
+    const payUrl = updated.balance_due > 0 && updated.email && balanceLink ? await balanceLink(updated).catch(() => null) : null;
+    await notify(
+      updated,
+      "reservation_updated",
+      "Rezervasyonunuz güncellendi.",
+      "reservation_updated:" + updated.reference + ":" + randomUUID(),
+      {
+        extra: [
+          ...lines,
+          totalBefore !== null && `Güncel toplam: ${tl(updated.total)} TL (önceki ${tl(totalBefore)} TL).`,
+          updated.balance_due > 0 && `Kalan ödeme: ${tl(updated.balance_due)} TL.`,
+          refundNote,
+          payUrl && `Güvenli ödeme bağlantısı: ${payUrl}`,
+        ]
+          .filter(Boolean)
+          .join("\n"),
+        actionUrl: payUrl,
+      },
+    );
+  };
+  // Hatırlatmadaki kalan ödeme: tutar ve online ödeme açıksa güvenli ödeme bağlantısı (e-postanın
+  // düğmesi olur, bilet bağlantısı gövdede kalır). before: bağlantı cümlesinin başı; fallback:
+  // bağlantı yoksa yazılan cümle.
+  const reminderBalance = async (r, { before, fallback }) => {
+    const balance = Math.max(0, Number(r.balance_due) || 0),
+      payUrl = balance > 0 && r.email && balanceLink ? await balanceLink(r).catch(() => null) : null;
+    return {
+      payUrl,
+      extra:
+        balance > 0
+          ? `Kalan ödemeniz ${tl(balance)} TL. ` +
+            (payUrl
+              ? `${before} aşağıdaki güvenli ödeme bağlantısından kartla (3D Secure) ödeyebilirsiniz. Acentemiz telefonla, e-postayla veya mesajla kart bilgisi istemez.`
+              : fallback) +
+            (payUrl ? `\nBiletiniz: ${ticketUrl(r)}` : "")
+          : "",
+    };
   };
   const api = {
     // Hatırlatma e-postasına eklenecek ödeme bağlantısının üreticisi (server/app.mjs).
     useBalanceLink(fn) {
       balanceLink = fn;
+    },
+    // Özel iş düzenlemesi (server/custom-job.mjs): "Rezervasyonunuz güncellendi." e-postası.
+    async notifyUpdated(reference, { lines = [], totalBefore = null, refundNote = "" } = {}) {
+      await sendUpdated(await api.get(reference, { fresh: false }), { lines, totalBefore, refundNote });
     },
     async get(reference, { fresh = true } = {}) {
       if (fresh) await cleanup();
@@ -711,6 +744,19 @@ export async function createWorkflow(
             "transfer_confirmed",
             "Yeni transfer (ödendi)",
           );
+        // Kartla ödenip kendiliğinden onaylanan tur ve özel iş: acente ödemeyi öğrenir. Panelden
+        // açılıp ödeme bağlantısıyla ödenen kayıtta acentenin başka haberi olmaz; sitedeki turda
+        // "Yeni ön rezervasyon" bildiriminden sonra ödeme de bildirilir. Kalan bakiyenin kartla
+        // ödenmesi ayrıca bildirilir (payments.mjs).
+        else if (via === "online") {
+          const custom = updated.kind === "custom";
+          await agencyAlert(
+            updated,
+            custom ? "custom_paid" : "tour_paid",
+            custom ? "Özel iş kartla ödendi" : "Tur rezervasyonu kartla ödendi",
+            [`Net tahsilat: ${tl(updated.net_paid)} TL · Kalan: ${tl(updated.balance_due)} TL`],
+          );
+        }
         return updated;
       });
     },
@@ -1473,6 +1519,30 @@ export async function createWorkflow(
             );
         }
       }
+      // Özel iş: hizmetin başlangıcından önce. Düzenlemede başlangıç değişirse yeni tarih ve saat
+      // için yeniden hatırlatılır (tur kaydının başka sefere taşınması gibi).
+      const customs = await db.find(
+        "reservations",
+        { kind: "custom", status: "confirmed", service_date: { $in: days } },
+        { projection: { reference: 1 } },
+      );
+      for (const { reference } of customs) {
+        const r = await api.get(reference, { fresh: false });
+        const start = Date.parse(`${r.service_date}T${r.service_time}:00+03:00`);
+        if (!(start > now && start <= now + hours * 3600000)) continue;
+        const { extra, payUrl } = await reminderBalance(r, {
+          before: "Hizmetten önce",
+          fallback: "Ödemenizi acentemizle kararlaştırdığınız şekilde yapabilirsiniz.",
+        });
+        await notify(
+          r,
+          "departure_reminder",
+          "Hizmetiniz yaklaşıyor. Tarih, saat ve alınış bilgilerinizi kontrol edin.",
+          `departure_reminder:${r.reference}:${r.service_date}:${r.service_time}`,
+          // Bilet kartı, QR ve PDF bilet: hizmette e-postadan gösterilir.
+          { extra, actionUrl: payUrl, ticket: true },
+        );
+      }
       const departureIds = (
         await db.find("departures", { date: { $in: days } }, { projection: { id: 1 } })
       ).map((d) => d.id);
@@ -1488,16 +1558,10 @@ export async function createWorkflow(
         if (!(start > now && start <= now + hours * 3600000)) continue;
         // Kalan bakiye varsa tutar yazılır; online ödeme açıksa e-postanın düğmesi
         // güvenli ödeme bağlantısı olur, bilet bağlantısı gövdede kalır.
-        const balance = Math.max(0, Number(r.balance_due) || 0),
-          payUrl = balance > 0 && r.email && balanceLink ? await balanceLink(r).catch(() => null) : null,
-          extra =
-            balance > 0
-              ? `Kalan ödemeniz ${tl(balance)} TL. ` +
-                (payUrl
-                  ? "Hareketten önce aşağıdaki güvenli ödeme bağlantısından kartla (3D Secure) ödeyebilirsiniz. Acentemiz telefonla, e-postayla veya mesajla kart bilgisi istemez."
-                  : "Lütfen tur günü hareketten önce ödeyin.") +
-                (payUrl ? `\nBiletiniz: ${ticketUrl(r)}` : "")
-              : "";
+        const { extra, payUrl } = await reminderBalance(r, {
+          before: "Hareketten önce",
+          fallback: "Lütfen tur günü hareketten önce ödeyin.",
+        });
         // Sefer değişirse (taşıma) yeni sefer için yeniden hatırlatılır.
         await notify(
           r,

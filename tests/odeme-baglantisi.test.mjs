@@ -287,3 +287,91 @@ test("bilet sayfasından QR görseli ve PDF bilet indirilir", async (t) => {
   assert.equal(Buffer.from(await pdf.arrayBuffer()).subarray(0, 4).toString(), "%PDF");
   assert.equal((await call.raw("/tickets/" + "a".repeat(48) + "/pdf")).status, 404);
 });
+
+test("kartla ödenip onaylanan tur acenteye bildirilir: sitedeki kapora ve panelden açılan turun ödeme bağlantısı", async (t) => {
+  const { store, call, r, pay } = await fixture(t);
+  const agency = async (kind) =>
+    (await store.db.find("notification_outbox", {})).filter((m) => m.kind === "agency_" + kind);
+  const tl = (kurus) => (kurus / 100).toLocaleString("tr-TR", { minimumFractionDigits: 2 }) + " TL";
+  const payLink = async (reference) => {
+    const link = await call(`/admin/reservations/${reference}/payment-link`, {}, { admin: true });
+    assert.equal(link.status, 200, JSON.stringify(link.json));
+    const start = await call("/payments/start-ticket", { token: link.json.url.split("/").pop() });
+    assert.equal(start.status, 200, JSON.stringify(start.json));
+    const done = await call(`/payments/test/${start.json.redirectUrl.split("/").pop()}/result`, { result: "paid" });
+    assert.equal(done.json.status, "paid");
+  };
+  // Sitedeki tur: "Yeni ön rezervasyon" bildiriminden sonra kartla ödenen kapora da bildirilir.
+  assert.equal((await agency("reservation_created")).length, 1);
+  assert.equal((await agency("tour_paid")).length, 0);
+  await pay();
+  const paid = await store.workflow.get(r.reference);
+  assert.equal(paid.status, "confirmed");
+  assert.ok(paid.balance_due > 0);
+  const tourPaid = await agency("tour_paid");
+  assert.equal(tourPaid.length, 1, "acenteye kartla ödeme bildirimi");
+  const [mail] = tourPaid;
+  assert.equal(mail.recipient, "ekip@rotakars.test");
+  assert.match(
+    mail.subject,
+    new RegExp(`^\\[Acente\\] Tur rezervasyonu kartla ödendi: ${r.reference} · .+ · 2026-10-24$`),
+  );
+  assert.match(mail.body, /Koltuk: 2/);
+  assert.match(mail.body, /Müşteri: Ayşe Yılmaz · 05551112233 · ayse@example\.com/);
+  assert.ok(
+    mail.body.includes(`Net tahsilat: ${tl(paid.net_paid)} · Kalan: ${tl(paid.balance_due)}`),
+    mail.body,
+  );
+  assert.ok(mail.action_url.endsWith(`/yonetim?sekme=reservations&ref=${r.reference}`));
+  // Kalan bakiye kartla ödenince "Kalan ödeme kartla alındı" gider; onay bildirimi tekrarlanmaz.
+  await payLink(r.reference);
+  assert.equal((await store.workflow.get(r.reference)).balance_due, 0);
+  assert.equal((await agency("balance_paid")).length, 1);
+  assert.equal((await agency("tour_paid")).length, 1);
+  // Panelden (telefonla) açılan tur: acente kendine "yeni rezervasyon" bildirimi almaz; müşteri
+  // ödeme bağlantısıyla kaporayı kartla ödeyince bildirim gelir.
+  const { departure_id } = await store.db.one("reservations", { reference: r.reference });
+  const phone = await store.adminReserve(
+    {
+      departureId: departure_id,
+      seats: [5],
+      name: "Telefon Müşteri",
+      phone: "0555 111 22 44",
+      email: "telefon@example.com",
+      passengers: ["Telefon Müşteri"],
+      paymentMode: "deposit",
+      notes: "",
+      confirm: false,
+    },
+    { id: "ops-1", role: "operations", name: "Operasyon" },
+  );
+  assert.equal(phone.status, "pending_agency");
+  assert.equal(
+    (await agency("reservation_created")).filter((m) => m.subject.includes(phone.reference)).length,
+    0,
+  );
+  await payLink(phone.reference);
+  assert.equal((await store.workflow.get(phone.reference)).status, "confirmed");
+  assert.equal(
+    (await agency("tour_paid")).filter((m) => m.subject.includes(phone.reference)).length,
+    1,
+    "panelden açılan turun kartla ödemesi acenteye bildirilir",
+  );
+  // Panelden onay (kartsız) bu bildirimi üretmez.
+  const cash = await store.adminReserve(
+    {
+      departureId: departure_id,
+      seats: [6],
+      name: "Nakit Müşteri",
+      phone: "0555 111 22 55",
+      email: "",
+      passengers: ["Nakit Müşteri"],
+      paymentMode: "on_tour",
+      notes: "",
+      confirm: true,
+    },
+    { id: "ops-1", role: "operations", name: "Operasyon" },
+  );
+  assert.equal(cash.status, "confirmed");
+  assert.equal((await agency("tour_paid")).filter((m) => m.subject.includes(cash.reference)).length, 0);
+});

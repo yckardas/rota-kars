@@ -94,7 +94,8 @@ export function CustomJobDialog({
     [paidAmount, setPaidAmount] = useState(""),
     [payMethod, setPayMethod] = useState<PayMethod>("cash"),
     [confirm, setConfirm] = useState(true),
-    // Düzenlemede iade.
+    // Düzenlemede müşteriye "Rezervasyonunuz güncellendi." e-postası ve iade.
+    [notify, setNotify] = useState(true),
     [cardInfo, setCardInfo] = useState<CardInfo | null>(null),
     [refundMethod, setRefundMethod] = useState<RefundMethod>("later"),
     [refundAmount, setRefundAmount] = useState(""),
@@ -208,7 +209,7 @@ export function CustomJobDialog({
       try {
         const res = await post<EditResult>(
           "/admin/custom-jobs/" + job.reference,
-          { ...fields, ...(refund ? { refund } : {}) },
+          { ...fields, notify, ...(refund ? { refund } : {}) },
         );
         if (!res.refund || res.refund.status === "succeeded")
           feedback.ok(
@@ -553,21 +554,40 @@ export function CustomJobDialog({
           </>
         )}
         {editing && (
-          <p className="form-hint">
-            Net tahsilat {currency(netPaid)}
-            {total > 0 && (
-              <>
-                {" "}
-                · yeni tutar {currency(total)}
-                {refundable > 0
-                  ? ` · fazla tahsilat ${currency(refundable)}`
-                  : total > netPaid
-                    ? ` · kalan borç ${currency(total - netPaid)}`
-                    : ""}
-              </>
+          <>
+            <p className="form-hint">
+              Net tahsilat {currency(netPaid)}
+              {total > 0 && (
+                <>
+                  {" "}
+                  · yeni tutar {currency(total)}
+                  {refundable > 0
+                    ? ` · fazla tahsilat ${currency(refundable)}`
+                    : total > netPaid
+                      ? ` · kalan borç ${currency(total - netPaid)}`
+                      : ""}
+                </>
+              )}
+              .
+            </p>
+            {email.trim() ? (
+              <label className="checkbox-label">
+                <input
+                  type="checkbox"
+                  checked={notify}
+                  onChange={(e) => setNotify(e.target.checked)}
+                />
+                <span>
+                  Müşteriye e-posta gönder (tarih, saat, güzergâh, kişi/araç,
+                  not veya tutar değişirse)
+                </span>
+              </label>
+            ) : (
+              <p className="form-hint">
+                E-posta adresi yok; müşteriye güncelleme e-postası gitmez.
+              </p>
             )}
-            . Düzenleme müşteriye e-posta göndermez.
-          </p>
+          </>
         )}
         {refundable > 0 && (
           <>
