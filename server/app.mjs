@@ -1942,17 +1942,23 @@ export function createApp(
     }),
   );
   // Düzenleme; tutar düşerse fazla tahsilat için isteğe bağlı iade, yazmadan önce hesaplanan
-  // sınırla (ekstra kalem düzenlemesindeki gibi). Düzenleme müşteriye e-posta göndermez.
+  // sınırla (ekstra kalem düzenlemesindeki gibi). Müşteriye görünen bir alan ya da tutar
+  // değişirse müşteriye "Rezervasyonunuz güncellendi." e-postası gider (notify: false → gitmez).
   app.post(
     "/api/admin/custom-jobs/:reference",
     requireAdmin,
     route(async (q, r) => {
       const agent = customJobAgent(q),
-        { refund } = z.object({ refund: refundInput }).parse(q.body || {}),
+        { refund, notify } = z
+          .object({ refund: refundInput, notify: z.boolean().default(true) })
+          .parse(q.body || {}),
         reference = q.params.reference,
         quote = await store.customJobs.quote(reference, q.body || {});
       await checkRefund(q, reference, refund, quote.refundable);
-      const updated = await store.customJobs.update(reference, q.body || {}, agent);
+      const updated = await store.customJobs.update(reference, q.body || {}, agent, {
+        notify,
+        refundNote: refundNote(refund),
+      });
       const refundResult = await settleRefund(q, reference, refund);
       const fresh = refund ? await store.workflow.get(reference) : updated;
       r.json({

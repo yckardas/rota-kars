@@ -146,6 +146,26 @@ export function customJobDetailLines(r, lang = "tr", { note = true } = {}) {
     note && r.customer_note && `${en ? "Note" : "Not"}: ${r.customer_note}`,
   ].filter(Boolean);
 }
+// Düzenlemede müşteriye görünen değişiklikler ("Rezervasyonunuz güncellendi." e-postasının
+// satırları): hizmet, tarih-saat, alınış → varış, kişi · araç ve müşteriye görünen not. Fiyat
+// değişikliği e-postada ayrıca "Güncel toplam" satırıyla yazılır; acentenin iç notu, telefon ve
+// dil müşteriye bildirilmez.
+export function customJobChanges(before, after) {
+  const was = customJobDetailLines(before, "tr", { note: false }),
+    now = customJobDetailLines(after, "tr", { note: false }),
+    labels = [
+      "Tarih ve saat",
+      after?.custom_job?.destination ? "Güzergâh" : "Alınış yeri",
+      "Kişi ve araç",
+    ],
+    changed = (label, a, b) => a !== b && `${label}: ${b} (önceki: ${a})`;
+  return [
+    changed("Hizmet", customJobTitle(before), customJobTitle(after)),
+    ...labels.map((label, i) => changed(label, was[i], now[i])),
+    (before?.customer_note || "") !== (after?.customer_note || "") &&
+      (after?.customer_note ? "Not güncellendi." : "Not kaldırıldı."),
+  ].filter(Boolean);
+}
 // İngilizce e-posta bölümü (yalnız İngilizce müşteride, Türkçenin altında). Müşteriye görünen
 // not acentenin notudur; "Note from the agency" olarak yazılır.
 export function customJobEnglish(r, headline) {
@@ -372,7 +392,10 @@ export function createCustomJobs(
     // kapora kuralı yeniden uygulanır. Onaysız ve ödenmemiş işin düşme anı yeni başlangıçtır.
     // Tutar düşürülebilir (ekstra kalemdeki kural): net tahsilatın yeni toplamı aşan kısmı iade
     // edilebilir olarak kalır; iade panel ucunda kaydedilir.
-    update(reference, raw, agent) {
+    // Müşteriye görünen bir alan (customJobChanges), tutar değiştiyse ya da iade yapılıyorsa
+    // müşteriye "Rezervasyonunuz güncellendi." e-postası gider (notify: false → gitmez).
+    // refundNote: panelde düzenlemeyle birlikte yapılan iadenin müşteriye giden cümlesi.
+    update(reference, raw, agent, { notify = true, refundNote = "" } = {}) {
       const input = customJobUpdateSchema().parse(raw);
       return tx(async () => {
         await cleanup();
@@ -402,7 +425,16 @@ export function createCustomJobs(
             : {}),
           by: agent ? { id: agent.id || null, name: agent.name || "" } : null,
         });
-        return workflow.get(reference);
+        const updated = await workflow.get(reference),
+          lines = customJobChanges(r, updated),
+          repriced = updated.total !== r.total;
+        if (notify && updated.email && (lines.length || repriced || refundNote))
+          await workflow.notifyUpdated(reference, {
+            lines,
+            totalBefore: repriced ? r.total : null,
+            refundNote,
+          });
+        return updated;
       });
     },
   };
