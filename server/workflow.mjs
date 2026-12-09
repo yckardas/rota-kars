@@ -744,12 +744,19 @@ export async function createWorkflow(
             "transfer_confirmed",
             "Yeni transfer (ödendi)",
           );
-        // Özel iş: acente kendi açtığı işin müşteri tarafından ödeme bağlantısıyla kartla
-        // ödendiğini öğrenir (kalan bakiyenin kartla ödenmesi ayrıca bildirilir, payments.mjs).
-        else if (updated.kind === "custom" && via === "online")
-          await agencyAlert(updated, "custom_paid", "Özel iş kartla ödendi", [
-            `Net tahsilat: ${tl(updated.net_paid)} TL · Kalan: ${tl(updated.balance_due)} TL`,
-          ]);
+        // Kartla ödenip kendiliğinden onaylanan tur ve özel iş: acente ödemeyi öğrenir. Panelden
+        // açılıp ödeme bağlantısıyla ödenen kayıtta acentenin başka haberi olmaz; sitedeki turda
+        // "Yeni ön rezervasyon" bildiriminden sonra ödeme de bildirilir. Kalan bakiyenin kartla
+        // ödenmesi ayrıca bildirilir (payments.mjs).
+        else if (via === "online") {
+          const custom = updated.kind === "custom";
+          await agencyAlert(
+            updated,
+            custom ? "custom_paid" : "tour_paid",
+            custom ? "Özel iş kartla ödendi" : "Tur rezervasyonu kartla ödendi",
+            [`Net tahsilat: ${tl(updated.net_paid)} TL · Kalan: ${tl(updated.balance_due)} TL`],
+          );
+        }
         return updated;
       });
     },
