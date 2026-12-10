@@ -394,3 +394,48 @@ test("özel iş düzenlemesi indirimi korur", async (t) => {
 test("tourBase yedek formülü manuel indirimi geri ekler", () => {
   assert.equal(tourBase({ total: 150000, manual_discount_amount: 50000 }), 200000);
 });
+
+// ---- Task 4: panelden yeni rezervasyonda indirim ----
+const phoneBooking = (d, extra = {}) => ({
+  departureId: d.id,
+  seats: [1, 2],
+  name: "Telefon Müşteri",
+  phone: "05551112233",
+  email: "tel@example.com",
+  passengers: ["Ali Bir", "Veli İki"],
+  paymentMode: "deposit",
+  ...extra,
+});
+
+test("panelden yeni rezervasyon indirimle açılır", async (t) => {
+  const { call, d, audits, mails } = await fixture(t);
+  const res = await call("/admin/reservations", phoneBooking(d, { discount: { amount: 50000, reason: "Telefonda pazarlık" } }));
+  assert.equal(res.status, 201, JSON.stringify(res.json));
+  assert.equal(res.json.total, 150000);
+  assert.equal(res.json.deposit, depositFor(150000));
+  assert.equal(res.json.manual_discount_amount, 50000);
+  assert.equal(res.json.manual_discounts[0].reason, "Telefonda pazarlık");
+  assert.equal(res.json.manual_discounts[0].created_by.name, "Sahip");
+  const [a] = await audits("manual_discount_added");
+  assert.equal(a.details.totalBefore, 200000);
+  assert.equal(a.details.totalAfter, 150000);
+  assert.equal((await mails("agency_manual_discount")).length, 1);
+});
+
+test("yeni rezervasyon indirim doğrulaması", async (t) => {
+  const { call, d, store } = await fixture(t);
+  assert.equal((await call("/admin/reservations", phoneBooking(d, { discount: { amount: 50000 } }))).status, 400);
+  const overpaid = await call(
+    "/admin/reservations",
+    phoneBooking(d, { discount: { amount: 50000, reason: REASON }, payment: { amount: 160000, method: "cash" } }),
+  );
+  assert.equal(overpaid.status, 400, JSON.stringify(overpaid.json));
+  const big = await call("/admin/reservations", phoneBooking(d, { discount: { amount: 200001, reason: REASON } }));
+  assert.equal(big.status, 409, JSON.stringify(big.json));
+  assert.match(big.json.message, /tur bedelinden büyük olamaz/);
+  assert.equal(await store.db.count("reservations", {}), 0, "başarısız denemeler kayıt bırakmaz");
+  assert.equal(await store.db.count("seat_locks", {}), 0, "başarısız denemeler koltuk tutmaz");
+  const pct = await call("/admin/reservations", phoneBooking(d, { discount: { percent: 10, reason: REASON } }));
+  assert.equal(pct.status, 201, JSON.stringify(pct.json));
+  assert.equal(pct.json.total, 180000);
+});

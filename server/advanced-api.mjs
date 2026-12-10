@@ -10,6 +10,7 @@ import { maskDetails, passengerDetail } from "./passenger-id.mjs";
 import { pickupAddressSchema } from "./trip-info.mjs";
 import { partyChoiceSchema } from "./stay.mjs";
 import { customerExtra, extraLine, extrasOf } from "./extras.mjs";
+import { discountInputSchema } from "./discounts.mjs";
 import { ticketPdfFile, ticketQrPng } from "./mail-template.mjs";
 export const siteBase = (q, env) => configuredBase(env, q);
 // Bilet sayfasından indirilen PDF'in verisi (workflow.ticket çıktısından): yalnız bilet
@@ -367,6 +368,8 @@ export function attachAdvancedApi(
           belowDeposit: z.boolean().default(false),
           // Konaklamalı turda oda dağılımı / çocuk sayısı (bkz. stay.mjs).
           party: partyChoiceSchema.optional(),
+          // Manuel indirim: açıklama zorunlu (bkz. server/discounts.mjs).
+          discount: discountInputSchema().optional(),
         })
         .parse(q.body);
       if (q.adminCtx?.bootstrap)
