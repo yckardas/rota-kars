@@ -268,6 +268,7 @@ export async function createWorkflow(
             : [`Tarih: ${r.date} ${r.start_time} · Koltuk: ${r.seats.join(", ")}`]),
         `Müşteri: ${r.name} · ${r.phone} · ${r.email}`,
         `Tutar: ${(r.total / 100).toFixed(2)} TL · Durum: ${r.status}`,
+        manualDiscountOf(r) > 0 && `İndirim: −${tl(manualDiscountOf(r))} TL`,
         ...lines,
         r.transfer && r.kind !== "transfer" && `${transferLine(r.transfer)} · ${(r.transfer.amount / 100).toFixed(2)} TL`,
         extrasOf(r).length > 0 && extrasText(r).trim(),

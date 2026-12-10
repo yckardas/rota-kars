@@ -253,3 +253,52 @@ test("rol: operasyon indirim yapar, rehber yapamaz", async (t) => {
   assert.equal(res.status, 201, JSON.stringify(res.json));
   assert.equal(res.json.reservation.manual_discounts[0].created_by.name, "operations");
 });
+
+// ---- Task 2: bildirimler ve müşteri yanıtı ----
+
+test("müşteri e-postası indirim tutarını yazar, açıklamayı yazmaz; notify=false göndermez", async (t) => {
+  const { call, book, mails } = await fixture(t),
+    r = await book([1, 2]);
+  assert.equal((await call(dc(r), { amount: 50000, reason: "Şikâyet telafisi" })).status, 201);
+  const [mail] = await mails("reservation_updated");
+  assert.match(mail.body, /İndirim uygulandı: −500,00 TL\./);
+  assert.match(mail.body, /Güncel toplam: 1\.500,00 TL \(önceki 2\.000,00 TL\)\./);
+  assert.ok(!mail.body.includes("Şikâyet telafisi"));
+  const other = await book([3]);
+  assert.equal((await call(dc(other), { amount: 10000, reason: REASON, notify: false })).status, 201);
+  assert.equal((await mails("reservation_updated")).length, 1);
+});
+
+test("acente her indirim ve geri almada bildirim alır", async (t) => {
+  const { call, book, mails } = await fixture(t),
+    r = await book([1, 2]);
+  const added = (await call(dc(r), { amount: 50000, reason: "Şikâyet telafisi" })).json.reservation;
+  const [alert] = await mails("agency_manual_discount");
+  assert.ok(alert, "acente e-postası");
+  for (const part of ["Şikâyet telafisi", "Sahip", "−500,00 TL"]) assert.ok(alert.body.includes(part), part);
+  assert.equal((await call(`${dc(r)}/${added.manual_discounts[0].id}/remove`, {})).status, 200);
+  assert.equal((await mails("agency_manual_discount_removed")).length, 1);
+});
+
+test("müşteri yanıtında indirim tutarı var, açıklama ve yapan yok", async (t) => {
+  const { call, book } = await fixture(t),
+    r = await book([1, 2]);
+  await call(dc(r), { amount: 50000, reason: "Şikâyet telafisi" });
+  const got = await call("/reservations/lookup", { reference: r.reference, email: "ayse@example.com" });
+  assert.equal(got.status, 200, JSON.stringify(got.json));
+  assert.equal(got.json.manual_discount_amount, 50000);
+  assert.equal(got.json.manual_discounts, undefined);
+  assert.ok(!JSON.stringify(got.json).includes("Şikâyet telafisi"));
+});
+
+test("acente bildirimlerinde indirim satırı", async (t) => {
+  const { call, book, mails } = await fixture(t),
+    r = await book([1, 2]);
+  await call(dc(r), { amount: 50000, reason: REASON });
+  const s = await call("/payments/start", { reference: r.reference, email: "ayse@example.com" });
+  const id = s.json.redirectUrl.split("/").pop();
+  await call(`/payments/test/${id}/result`, { result: "paid" });
+  const [paid] = await mails("agency_tour_paid");
+  assert.ok(paid, "kartla ödeme bildirimi");
+  assert.match(paid.body, /İndirim: −500,00 TL/);
+});
