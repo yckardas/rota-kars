@@ -41,7 +41,9 @@ export function TransferTicket({
         </div>
         {Boolean(r.manual_discount_amount) && (
           <p className="ticket-discount">
-            {t("İndirim: −{discount}", { discount: currency(r.manual_discount_amount || 0) })}
+            {t("İndirim: −{discount}", {
+              discount: currency(r.manual_discount_amount || 0),
+            })}
           </p>
         )}
         <div className="ticket-data">

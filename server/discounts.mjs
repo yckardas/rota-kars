@@ -27,12 +27,20 @@ export const discountReasonSchema = lazy(() =>
 export const discountInputSchema = lazy(() =>
   z
     .object({
-      amount: z.number().int().min(1, "İndirim tutarı en az 0,01 TL olmalı.").max(100000000).optional(),
+      amount: z
+        .number()
+        .int()
+        .min(1, "İndirim tutarı en az 0,01 TL olmalı.")
+        .max(100000000)
+        .optional(),
       percent: z
         .number()
         .gt(0, "İndirim yüzdesi 0'dan büyük olmalı.")
         .max(100, "İndirim yüzdesi en çok 100 olabilir.")
-        .refine((p) => Math.abs(p * 100 - Math.round(p * 100)) < 1e-9, "İndirim yüzdesi en çok iki ondalık olabilir.")
+        .refine(
+          (p) => Math.abs(p * 100 - Math.round(p * 100)) < 1e-9,
+          "İndirim yüzdesi en çok iki ondalık olabilir.",
+        )
         .optional(),
       reason: discountReasonSchema(),
       requestId: z.string().uuid().optional(),
@@ -44,7 +52,8 @@ export const discountInputSchema = lazy(() =>
     }),
 );
 
-export const discountsOf = (r) => (Array.isArray(r?.manual_discounts) ? r.manual_discounts : []);
+export const discountsOf = (r) =>
+  Array.isArray(r?.manual_discounts) ? r.manual_discounts : [];
 export const manualDiscountOf = (r) => Number(r?.manual_discount_amount) || 0;
 
 // Yüzdenin tabanı: etkin kayıtta o anki toplam, yeni rezervasyonda tur bedeli.

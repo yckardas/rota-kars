@@ -4,13 +4,27 @@ import { post } from "../../lib/api";
 import { currency, type Reservation } from "../../lib/types";
 import { Modal } from "../Modal";
 import { useFeedback } from "./feedback";
-import { DiscountFields, discountBody, discountFromDraft, emptyDiscount, reasonOk, type DiscountDraft } from "./DiscountFields";
+import {
+  DiscountFields,
+  discountBody,
+  discountFromDraft,
+  emptyDiscount,
+  reasonOk,
+  type DiscountDraft,
+} from "./DiscountFields";
 
 // Manuel indirim (etkin rezervasyon): açıklama zorunlu, en çok kalan bakiye (toplam − net
 // tahsilat). Para geri verilecekse önce İade sekmesinden iade kaydedilir. Sunucu toplamı ve
 // kaporayı yeniden yazar; her indirim geçmişe ve acenteye bildirilir.
 const stamp = (ms?: number) =>
-  ms ? new Date(ms).toLocaleString("tr-TR", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  ms
+    ? new Date(ms).toLocaleString("tr-TR", {
+        day: "2-digit",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : "";
 
 // Sunucudaki kapora kuralının önizlemesi (kesin tutar sunucudan döner).
 function depositPreview(r: Reservation, total: number, pct: number) {
@@ -43,15 +57,26 @@ export function DiscountDialog({
     computed = discountFromDraft(draft, r.total),
     amount = computed?.amount || 0,
     total = r.total - amount,
-    ok = Boolean(computed) && amount >= 1 && amount <= room && reasonOk(draft.reason);
+    ok =
+      Boolean(computed) &&
+      amount >= 1 &&
+      amount <= room &&
+      reasonOk(draft.reason);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const body = discountBody(draft, r.total);
-    if (!ok || !body) return setError("Geçerli bir tutar ya da yüzde ve en az 5 karakterlik açıklama girin.");
+    if (!ok || !body)
+      return setError(
+        "Geçerli bir tutar ya da yüzde ve en az 5 karakterlik açıklama girin.",
+      );
     setBusy(true);
     setError("");
     try {
-      await post(`/admin/reservations/${r.reference}/discounts`, { ...body, notify, requestId });
+      await post(`/admin/reservations/${r.reference}/discounts`, {
+        ...body,
+        notify,
+        requestId,
+      });
       feedback.ok(`İndirim uygulandı: −${currency(amount)}.`);
       await onDone();
       onClose();
@@ -66,18 +91,27 @@ export function DiscountDialog({
       <form className="admin-editor discount-dialog" onSubmit={submit}>
         {room <= 0 ? (
           <p className="error">
-            Kalan bakiye yok; indirim yapılamaz. Müşteriye para geri verilecekse önce İade sekmesinden iadeyi kaydedin,
-            sonra indirim yapın.
+            Kalan bakiye yok; indirim yapılamaz. Müşteriye para geri verilecekse
+            önce İade sekmesinden iadeyi kaydedin, sonra indirim yapın.
           </p>
         ) : (
           <>
             <p className="muted">
-              İndirim en çok kalan bakiye kadar olabilir: {currency(room)}. Toplam ve onay için kapora yeniden
-              hesaplanır.
+              İndirim en çok kalan bakiye kadar olabilir: {currency(room)}.
+              Toplam ve onay için kapora yeniden hesaplanır.
             </p>
-            <DiscountFields value={draft} onChange={setDraft} base={r.total} max={room} name={"discount-" + r.reference} />
+            <DiscountFields
+              value={draft}
+              onChange={setDraft}
+              base={r.total}
+              max={room}
+              name={"discount-" + r.reference}
+            />
             {computed && amount >= 1 && amount <= room && (
-              <dl className="price-breakdown discount-preview" aria-label="İndirim sonrası">
+              <dl
+                className="price-breakdown discount-preview"
+                aria-label="İndirim sonrası"
+              >
                 <div className="discount">
                   <dt>İndirim</dt>
                   <dd>−{currency(amount)}</dd>
@@ -93,15 +127,24 @@ export function DiscountDialog({
                 {r.status === "pending_agency" && (
                   <div>
                     <dt>Onay için kapora</dt>
-                    <dd>{currency(depositPreview(r, total, depositPercent))}</dd>
+                    <dd>
+                      {currency(depositPreview(r, total, depositPercent))}
+                    </dd>
                   </div>
                 )}
               </dl>
             )}
             {r.email ? (
               <label className="checkbox-label">
-                <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
-                <span>Müşteriye "Rezervasyonunuz güncellendi" e-postası gönder (açıklama yazılmaz)</span>
+                <input
+                  type="checkbox"
+                  checked={notify}
+                  onChange={(e) => setNotify(e.target.checked)}
+                />
+                <span>
+                  Müşteriye "Rezervasyonunuz güncellendi" e-postası gönder
+                  (açıklama yazılmaz)
+                </span>
               </label>
             ) : null}
           </>
@@ -114,11 +157,20 @@ export function DiscountDialog({
         <div className="desk-action-buttons">
           {room > 0 && (
             <button className="btn btn-small" disabled={busy || !ok}>
-              {busy ? <LoaderCircle size={15} className="spin" /> : <BadgePercent size={15} />}
-              İndirimi uygula{amount >= 1 && amount <= room ? ` · −${currency(amount)}` : ""}
+              {busy ? (
+                <LoaderCircle size={15} className="spin" />
+              ) : (
+                <BadgePercent size={15} />
+              )}
+              İndirimi uygula
+              {amount >= 1 && amount <= room ? ` · −${currency(amount)}` : ""}
             </button>
           )}
-          <button type="button" className="btn btn-outline btn-small" onClick={onClose}>
+          <button
+            type="button"
+            className="btn btn-outline btn-small"
+            onClick={onClose}
+          >
             Vazgeç
           </button>
         </div>
@@ -148,7 +200,10 @@ export function DiscountList({
   async function undo(id: string) {
     setWorking(true);
     try {
-      await post(`/admin/reservations/${r.reference}/discounts/${encodeURIComponent(id)}/remove`, { notify });
+      await post(
+        `/admin/reservations/${r.reference}/discounts/${encodeURIComponent(id)}/remove`,
+        { notify },
+      );
       feedback.ok("İndirim geri alındı.");
       setUndoing("");
       await onChange();
@@ -163,37 +218,69 @@ export function DiscountList({
       {list.map((x) => (
         <li key={x.id}>
           <span>İndirim</span> −{currency(x.amount)}
-          {x.percent ? ` (%${String(x.percent).replace(".", ",")})` : ""} · {x.reason}
+          {x.percent ? ` (%${String(x.percent).replace(".", ",")})` : ""} ·{" "}
+          {x.reason}
           <small>
-            {[x.created_by?.name, stamp(x.created_at)].filter(Boolean).join(" · ")}
+            {[x.created_by?.name, stamp(x.created_at)]
+              .filter(Boolean)
+              .join(" · ")}
             {active && undoing !== x.id && (
               <>
                 {" · "}
-                <button type="button" className="text-link" disabled={busy || working} onClick={() => setUndoing(x.id)}>
+                <button
+                  type="button"
+                  className="text-link"
+                  disabled={busy || working}
+                  onClick={() => setUndoing(x.id)}
+                >
                   Geri al
                 </button>
               </>
             )}
           </small>
           {undoing === x.id && (
-            <div className="discount-undo" role="group" aria-label="İndirimi geri al">
+            <div
+              className="discount-undo"
+              role="group"
+              aria-label="İndirimi geri al"
+            >
               <p>
-                {currency(x.amount)} indirim kaldırılır; toplam {currency(r.total + x.amount)} olur.
+                {currency(x.amount)} indirim kaldırılır; toplam{" "}
+                {currency(r.total + x.amount)} olur.
                 {r.status === "confirmed" && r.contract_at
                   ? " Sözleşme kuruldu; yeni toplam sözleşme bedelini geçebilir ve müşteriye fark için ödeme bağlantısı gidebilir."
                   : ""}
               </p>
               {r.email ? (
                 <label className="checkbox-label">
-                  <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} />
+                  <input
+                    type="checkbox"
+                    checked={notify}
+                    onChange={(e) => setNotify(e.target.checked)}
+                  />
                   <span>Müşteriye e-posta gönder</span>
                 </label>
               ) : null}
               <div className="desk-action-buttons">
-                <button type="button" className="btn btn-small danger-text" disabled={working} onClick={() => undo(x.id)}>
-                  {working ? <LoaderCircle size={15} className="spin" /> : <Undo2 size={15} />} Geri al
+                <button
+                  type="button"
+                  className="btn btn-small danger-text"
+                  disabled={working}
+                  onClick={() => undo(x.id)}
+                >
+                  {working ? (
+                    <LoaderCircle size={15} className="spin" />
+                  ) : (
+                    <Undo2 size={15} />
+                  )}{" "}
+                  Geri al
                 </button>
-                <button type="button" className="btn btn-outline btn-small" disabled={working} onClick={() => setUndoing("")}>
+                <button
+                  type="button"
+                  className="btn btn-outline btn-small"
+                  disabled={working}
+                  onClick={() => setUndoing("")}
+                >
                   Vazgeç
                 </button>
               </div>
