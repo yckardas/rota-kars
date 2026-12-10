@@ -1786,6 +1786,36 @@ export function createApp(
       ),
     ),
   );
+  // Manuel indirim: açıklama zorunlu, en çok kalan bakiye kadar; geri alma her zaman serbest.
+  // "Kim" kaydı kişisel hesap ister (ilk kurulum hesabıyla yapılmaz).
+  const discountAgent = (q) => {
+    if (q.adminCtx?.bootstrap)
+      throw new AppError(403, "İndirim için kendi yönetici hesabınızla giriş yapın.");
+    return q.admin;
+  };
+  app.post(
+    "/api/admin/reservations/:reference/discounts",
+    requireAdmin,
+    route(async (q, r) => {
+      const by = discountAgent(q),
+        { notify = true, ...input } = q.body || {},
+        updated = await store.workflow.addDiscount(q.params.reference, input, {
+          by,
+          notify: z.boolean().parse(notify),
+        });
+      r.status(201).json({ reservation: await receipt(updated, q, env) });
+    }),
+  );
+  app.post(
+    "/api/admin/reservations/:reference/discounts/:id/remove",
+    requireAdmin,
+    route(async (q, r) => {
+      const by = discountAgent(q),
+        { notify } = z.object({ notify: z.boolean().default(true) }).parse(q.body || {}),
+        updated = await store.workflow.removeDiscount(q.params.reference, String(q.params.id), { by, notify });
+      r.json({ reservation: await receipt(updated, q, env) });
+    }),
+  );
   // Yolcu çıkarma (kısmi iptal) penceresi: seçilen koltuklara göre yeni bedel ve iade önerisi.
   const seatList = z
     .array(z.number().int().min(1).max(60))

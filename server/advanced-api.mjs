@@ -10,6 +10,7 @@ import { maskDetails, passengerDetail } from "./passenger-id.mjs";
 import { pickupAddressSchema } from "./trip-info.mjs";
 import { partyChoiceSchema } from "./stay.mjs";
 import { customerExtra, extraLine, extrasOf } from "./extras.mjs";
+import { discountInputSchema } from "./discounts.mjs";
 import { ticketPdfFile, ticketQrPng } from "./mail-template.mjs";
 export const siteBase = (q, env) => configuredBase(env, q);
 // Bilet sayfasından indirilen PDF'in verisi (workflow.ticket çıktısından): yalnız bilet
@@ -37,6 +38,8 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   const { ledger, created_by, pay_token, ...safe } = reservation;
   // Özel işte notes acentenin iç notudur; müşteriye yalnız customer_note görünür.
   if (customer && reservation.kind === "custom") delete safe.notes;
+  // Manuel indirimin açıklaması ve yapan yönetici iç bilgidir; müşteriye yalnız toplam tutar gider.
+  if (customer) delete safe.manual_discounts;
   // Ek hizmetler: müşteriye kimin eklediği gitmez; satır metni sunucudan (iade edilmez ibaresi tek yerde).
   const extras = extrasOf(reservation);
   if (customer && extras.length) safe.extras = extras.map(customerExtra);
@@ -365,6 +368,8 @@ export function attachAdvancedApi(
           belowDeposit: z.boolean().default(false),
           // Konaklamalı turda oda dağılımı / çocuk sayısı (bkz. stay.mjs).
           party: partyChoiceSchema.optional(),
+          // Manuel indirim: açıklama zorunlu (bkz. server/discounts.mjs).
+          discount: discountInputSchema().optional(),
         })
         .parse(q.body);
       if (q.adminCtx?.bootstrap)

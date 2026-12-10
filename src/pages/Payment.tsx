@@ -71,6 +71,8 @@ type Session = {
     // Tura eklenen ek hizmet satırları (Türkçe ve İngilizce).
     extras?: string[];
     extrasEn?: string[];
+    // Panelden yapılan manuel indirimin toplamı.
+    manualDiscount?: number;
   };
   consented?: boolean;
   bookingConsentAt?: number | null;
@@ -662,6 +664,12 @@ export function CardPayment({ catalog }: { catalog: Catalog }) {
                     </span>
                   ))}
                 </dd>
+              </div>
+            )}
+            {Boolean(sum.manualDiscount) && (
+              <div>
+                <dt>{t("İndirim")}</dt>
+                <dd>−{currency(sum.manualDiscount || 0)}</dd>
               </div>
             )}
             <div>

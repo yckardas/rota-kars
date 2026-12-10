@@ -39,6 +39,13 @@ export function TransferTicket({
           <span>{t("Referans numarası")}</span>
           <strong>{r.reference}</strong>
         </div>
+        {Boolean(r.manual_discount_amount) && (
+          <p className="ticket-discount">
+            {t("İndirim: −{discount}", {
+              discount: currency(r.manual_discount_amount || 0),
+            })}
+          </p>
+        )}
         <div className="ticket-data">
           <div>
             <span>{custom ? t("Toplam tutar") : t("Transfer bedeli")}</span>

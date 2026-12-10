@@ -21,6 +21,14 @@ import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
 import { choiceOf, priceParty } from "./stay.mjs";
 import { extraInputSchema, extraLine, extrasAmount, extrasOf, tourBase } from "./extras.mjs";
+import {
+  assertNonNegative,
+  depositAfter,
+  discountAmount,
+  discountInputSchema,
+  discountsOf,
+  manualDiscountOf,
+} from "./discounts.mjs";
 const longExpiry = (now) => now + 365 * 86400000;
 const MANUAL_METHODS = ["cash", "bank_transfer", "pos"];
 // Binen koltuklar: eski kayıtlarda (koltuk listesi yokken) okutulan biletin tüm
@@ -194,6 +202,8 @@ export async function createWorkflow(
             children: childrenDetail(r.children) || null,
             note: r.customer_note || null,
             total: r.total,
+            // Manuel indirim toplamı (bilet kartında "İndirim" satırı).
+            discount: manualDiscountOf(r) || null,
             paid: r.net_paid || 0,
             balance: r.balance_due ?? r.total,
             status: r.status === "confirmed" ? "confirmed" : "pending",
@@ -267,6 +277,7 @@ export async function createWorkflow(
             : [`Tarih: ${r.date} ${r.start_time} · Koltuk: ${r.seats.join(", ")}`]),
         `Müşteri: ${r.name} · ${r.phone} · ${r.email}`,
         `Tutar: ${(r.total / 100).toFixed(2)} TL · Durum: ${r.status}`,
+        manualDiscountOf(r) > 0 && `İndirim: −${tl(manualDiscountOf(r))} TL`,
         ...lines,
         r.transfer && r.kind !== "transfer" && `${transferLine(r.transfer)} · ${(r.transfer.amount / 100).toFixed(2)} TL`,
         extrasOf(r).length > 0 && extrasText(r).trim(),
@@ -339,7 +350,9 @@ export async function createWorkflow(
         // Yeni kişi sayısı için tabloda fiyat yok: eski transfer tutarı korunur.
       }
     }
-    const total = subtotal - kept + (transfer?.amount || 0) + fee + extrasAmount(r);
+    // Manuel indirim tutarıyla aynen kalır (yeni yolculara oranlanmaz).
+    const total = subtotal - kept + (transfer?.amount || 0) + fee + extrasAmount(r) - manualDiscountOf(r);
+    assertNonNegative(total);
     return {
       seats: added,
       count,
@@ -349,7 +362,7 @@ export async function createWorkflow(
       party: after.party,
       transfer,
       total,
-      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+      deposit: depositAfter(r, total),
     };
   };
   // Yolcu çıkarma (kısmi iptal) hesabı. Kişi başı bedel kayıttaki sözleşme fiyatıdır (tur
@@ -393,9 +406,12 @@ export async function createWorkflow(
         transfer = { ...transfer, tier: tier.id, tierLabel: tier.label, amount: Math.min(price, transfer.amount) };
     }
     // Ekstra kalemler yolcu çıkarmadan etkilenmez: payın dışında kalır, toplamda aynen durur.
+    // Manuel indirim (D) sabit tutardır ve kalan yolcularda kalır: çıkan yolcuların payı
+    // indirimsiz hesaplanır (kesinti de bu paydan), yeni toplamdan D yine düşülür.
     const ex = extrasAmount(r),
+      D = manualDiscountOf(r),
       base = subtotal - discount + (transfer?.amount || 0),
-      share = r.total - oldFee - ex - base,
+      share = r.total + D - oldFee - ex - base,
       q = cancellationQuote({
         tour: tours.find((t) => t.id === r.tourId),
         date: r.date,
@@ -406,7 +422,8 @@ export async function createWorkflow(
         depositPercent: DEPOSIT_PERCENT,
       }),
       fee = waive ? 0 : q.customer.retained,
-      total = base + ex + oldFee + fee;
+      total = base + ex + oldFee + fee - D;
+    assertNonNegative(total);
     return {
       seats: removed,
       names: removed.map((n) => r.passengers[r.seats.indexOf(n)]),
@@ -420,7 +437,7 @@ export async function createWorkflow(
       fee,
       total,
       // Turda ödenecek kayıt kapora istemez; tam ödeme tam, kapora %30 kalır.
-      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+      deposit: depositAfter(r, total),
       // Yeni bedeli aşan tahsilat iade edilebilir.
       refund: Math.max(0, r.net_paid - total),
     };
@@ -433,10 +450,12 @@ export async function createWorkflow(
       throw new AppError(409, r.kind ? "Ekstra kalem yalnız tur rezervasyonuna eklenebilir." : "Bu kayda ekstra eklenemez.");
     const extras_amount = nextExtras.reduce((n, e) => n + e.amount, 0),
       total = r.total - extrasAmount(r) + extras_amount;
+    // Manuel indirim toplamın içinde kalır; ekstra düşünce toplam eksiye inemez.
+    assertNonNegative(total);
     return {
       extras_amount,
       total,
-      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+      deposit: depositAfter(r, total),
       refundable: Math.max(0, r.net_paid - total),
     };
   };
@@ -545,6 +564,29 @@ export async function createWorkflow(
             (payUrl ? `\nBiletiniz: ${ticketUrl(r)}` : "")
           : "",
     };
+  };
+  // Manuel indirimi yapan / geri alan yönetici (denetim kaydı ve indirim satırı).
+  const byOf = (by) => (by ? { id: by.id || null, name: by.name || by.email || "" } : null);
+  // Her manuel indirim ve geri alma acenteye bildirilir (e-posta + yönetici uygulaması):
+  // tutar, açıklama, yapan kişi, toplamın öncesi / sonrası. Açıklama yalnız ekibe gider.
+  const discountAlert = (r, entry, { removed = false, totalBefore, totalAfter, by }) => {
+    const title = removed ? "İndirim geri alındı" : "İndirim uygulandı",
+      sign = removed ? "+" : "−";
+    return notifications.notifyAgency({
+      subject: `${title}: ${r.reference} · ${sign}${tl(entry.amount)} TL`,
+      body: [
+        title,
+        `${r.reference} · ${tourName(r)} · ${r.name}`,
+        `Tutar: ${sign}${tl(entry.amount)} TL${entry.percent ? ` (%${entry.percent})` : ""}`,
+        `Açıklama: ${entry.reason}`,
+        `Yapan: ${by?.name || "-"}`,
+        `Toplam: ${tl(totalBefore)} TL → ${tl(totalAfter)} TL · Kalan: ${tl(r.balance_due || 0)} TL`,
+      ].join("\n"),
+      actionUrl: (env.PUBLIC_BASE_URL || "") + "/yonetim?sekme=reservations&ref=" + r.reference,
+      pushUrl: "/yonetim?sekme=reservations&ref=" + r.reference,
+      kind: removed ? "manual_discount_removed" : "manual_discount",
+      dedupeKey: (removed ? "manual-discount-removed:" : "manual-discount:") + r.reference + ":" + entry.id,
+    });
   };
   const api = {
     // Hatırlatma e-postasına eklenecek ödeme bağlantısının üreticisi (server/app.mjs).
@@ -915,6 +957,119 @@ export async function createWorkflow(
         return api.get(reference);
       });
     },
+    // Manuel indirim (panel): açıklama zorunlu, tutar en çok kalan bakiye (toplam − net
+    // tahsilat). Toplam ve kapora yeniden yazılır; denetim kaydı ve acente bildirimi her
+    // indirimde, müşteriye "güncellendi" e-postası notify ile (açıklama müşteriye yazılmaz).
+    // Aynı requestId ile gelen ikinci istek (çift tıklama) yeni indirim yazmaz.
+    async addDiscount(reference, raw, { by = null, notify: send = true } = {}) {
+      const input = discountInputSchema().parse(raw);
+      return tx(async () => {
+        await cleanup();
+        const r = await api.get(reference);
+        if (!["pending_agency", "confirmed"].includes(r.status))
+          throw new AppError(409, "Bu kayda indirim yapılamaz.");
+        // Aynı istek yeniden gelirse (çift tıklama, ağ hatası) ikinci indirim yazılmaz; aynı kimlikle
+        // farklı tutar ya da açıklama gelirse ilk kayıt korunur ve istek reddedilir.
+        const repeat = input.requestId && discountsOf(r).find((e) => e.id === input.requestId);
+        if (repeat) {
+          if (repeat.amount === discountAmount(r.total + repeat.amount, input) && repeat.reason === input.reason) return r;
+          throw new AppError(
+            409,
+            `Bu indirim isteği daha önce farklı bir tutarla kaydedildi (−${tl(repeat.amount)} TL). Listeyi kontrol edin; yeni indirim için pencereyi yeniden açın.`,
+          );
+        }
+        // Kart satışı bankada işlenirken (ödeme kilidi açık) indirim yapılmaz: ödeme kalan
+        // borcu aşacağı için kayda işlenemez, kart çekilmiş ama işlenmemiş kalırdı.
+        if (await db.one("payment_locks", { _id: r.reference, expires_at: { $gt: clock() } }))
+          throw new AppError(
+            409,
+            "Bu rezervasyonda kartla ödeme şu anda bankada işleniyor. Birkaç dakika sonra yeniden deneyin.",
+          );
+        const amount = discountAmount(r.total, input),
+          room = Math.max(0, r.total - r.net_paid);
+        if (amount < 1) throw new AppError(400, "İndirim tutarı en az 0,01 TL olmalı.");
+        if (amount > room)
+          throw new AppError(
+            409,
+            `İndirim en çok kalan bakiye kadar olabilir (${tl(room)} TL). Para geri verilecekse önce İade sekmesinden iadeyi kaydedin.`,
+          );
+        const entry = {
+            id: input.requestId || randomUUID(),
+            amount,
+            percent: input.percent ?? null,
+            reason: input.reason,
+            created_at: clock(),
+            created_by: byOf(by),
+          },
+          total = r.total - amount;
+        await db.update(
+          "reservations",
+          { _id: r.id },
+          {
+            manual_discounts: [...discountsOf(r), entry],
+            manual_discount_amount: manualDiscountOf(r) + amount,
+            total,
+            deposit: depositAfter(r, total),
+          },
+        );
+        const updated = await api.get(reference);
+        await api.noteDiscount(updated, entry, { totalBefore: r.total, totalAfter: total });
+        if (send)
+          await sendUpdated(updated, { lines: [`İndirim uygulandı: −${tl(amount)} TL.`], totalBefore: r.total });
+        return updated;
+      });
+    },
+    // İndirimin denetim kaydı ve acente bildirimi (yeni rezervasyonda store.adminReserve de çağırır).
+    async noteDiscount(r, entry, { totalBefore, totalAfter }) {
+      await audit(r, "manual_discount_added", {
+        id: entry.id,
+        amount: entry.amount,
+        percent: entry.percent,
+        reason: entry.reason,
+        by: entry.created_by,
+        totalBefore,
+        totalAfter,
+      });
+      await discountAlert(r, entry, { totalBefore, totalAfter, by: entry.created_by });
+    },
+    // Geri alma sözleşme kurulmuş olsa da serbesttir (yanlış girişi düzeltmek için); panel uyarır.
+    async removeDiscount(reference, id, { by = null, notify: send = true } = {}) {
+      return tx(async () => {
+        await cleanup();
+        const r = await api.get(reference);
+        if (!["pending_agency", "confirmed"].includes(r.status))
+          throw new AppError(409, "Bu kayıtta indirim geri alınamaz.");
+        const entry = discountsOf(r).find((e) => e.id === id);
+        if (!entry) throw new AppError(404, "İndirim bulunamadı.");
+        const total = r.total + entry.amount;
+        await db.update(
+          "reservations",
+          { _id: r.id },
+          {
+            manual_discounts: discountsOf(r).filter((e) => e.id !== id),
+            manual_discount_amount: Math.max(0, manualDiscountOf(r) - entry.amount),
+            total,
+            deposit: depositAfter(r, total),
+          },
+        );
+        await audit(r, "manual_discount_removed", {
+          id,
+          amount: entry.amount,
+          reason: entry.reason,
+          by: byOf(by),
+          totalBefore: r.total,
+          totalAfter: total,
+        });
+        const updated = await api.get(reference);
+        await discountAlert(updated, entry, { removed: true, totalBefore: r.total, totalAfter: total, by: byOf(by) });
+        if (send)
+          await sendUpdated(updated, {
+            lines: [`Daha önce uygulanan ${tl(entry.amount)} TL indirim kaldırıldı.`],
+            totalBefore: r.total,
+          });
+        return updated;
+      });
+    },
     // refundNote: panelde iptalle birlikte iade de yapılıyorsa müşteriye giden e-postada
     // "iade ayrıca yürütülür" yerine yazılır.
     async cancel(reference, { refundNote = "" } = {}) {
@@ -1003,7 +1158,9 @@ export async function createWorkflow(
               ? Math.round((subtotal * r.discount_percent) / 100)
               : Math.min(kept, subtotal),
           tourTotal = subtotal - discount,
-          total = sameDeparture ? r.total : tourTotal + transfer + fee + extrasAmount(r);
+          // Manuel indirim taşımada tutarıyla aynen kalır.
+          total = sameDeparture ? r.total : tourTotal + transfer + fee + extrasAmount(r) - manualDiscountOf(r);
+        assertNonNegative(total);
         if (r.net_paid > total)
           throw new AppError(
             409,
@@ -1038,13 +1195,7 @@ export async function createWorkflow(
             discount_amount: subtotal - tourTotal,
             total,
             // Turda ödenecek kayıt kapora istemez; tam ödeme tam, kapora %30 kalır.
-            deposit: sameDeparture
-              ? r.deposit
-              : r.payment_mode === "on_tour"
-                ? 0
-                : r.deposit === r.total
-                  ? total
-                  : depositFor(total),
+            deposit: sameDeparture ? r.deposit : depositAfter(r, total),
             expires_at: expires,
           },
         );

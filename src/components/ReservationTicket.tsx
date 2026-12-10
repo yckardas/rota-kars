@@ -92,8 +92,14 @@ export function ReservationTicket({
           <p className="ticket-discount">
             {t("Üyelik indirimi: −{discount} · İndirim sonrası {total}", {
               discount: currency(r.discount_amount || 0),
-              total: currency(r.total),
+              // Manuel indirim ayrı satırda yazılır; burada yalnız kupon sonrası tutar.
+              total: currency(r.total + (r.manual_discount_amount || 0)),
             })}
+          </p>
+        )}
+        {Boolean(r.manual_discount_amount) && (
+          <p className="ticket-discount">
+            {t("İndirim: −{discount}", { discount: currency(r.manual_discount_amount || 0) })}
           </p>
         )}
         <div className="ticket-data">

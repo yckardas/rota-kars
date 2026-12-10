@@ -633,6 +633,35 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
+/* Manuel indirim: giriş alanları, karttaki satırlar ve geri alma kutusu. */
+.rk-admin .discount-fields {
+  display: grid;
+  gap: 10px;
+}
+.rk-admin .discount-fields textarea {
+  resize: vertical;
+}
+.rk-admin .discount-list li {
+  overflow-wrap: anywhere;
+}
+.rk-admin .discount-list small .text-link {
+  margin-left: 2px;
+}
+.rk-admin .discount-undo {
+  margin: 8px 0 4px;
+  padding: 10px 12px;
+  border: 1px solid var(--mortar);
+  border-radius: 6px;
+  background: var(--ochre-wash);
+  display: grid;
+  gap: 8px;
+}
+.rk-admin .discount-undo p {
+  margin: 0;
+}
+.rk-admin .discount-preview {
+  margin: 4px 0 0;
+}
 .rk-admin .row-note {
   color: var(--ochre) !important;
 }

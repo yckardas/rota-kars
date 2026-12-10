@@ -16,6 +16,7 @@ import { piiCipher } from "./pii.mjs";
 import { createCompanions } from "./companions.mjs";
 import { createUetds } from "./uetds.mjs";
 import { depositFor } from "./payments.mjs";
+import { discountAmount } from "./discounts.mjs";
 import { createPush } from "./push.mjs";
 import { createContent } from "./content.mjs";
 import { createArticles } from "./articles.mjs";
@@ -462,6 +463,9 @@ export async function openStore(
       note = "",
       // Oda dağılımı ve çocuk sayısı (bkz. stay.mjs); ayar kapalı turda yok sayılır.
       party = null,
+      // Panelden yeni rezervasyonda manuel indirim ({ amount, percent, reason }); adminReserve
+      // doğrular. Toplamdan düşülür, kapora indirimli toplamdan hesaplanır.
+      manualDiscount = null,
     }) {
       return tx(async () => {
         await cleanup();
@@ -506,7 +510,17 @@ export async function openStore(
           // İsteğe bağlı transfer: tur ayarındaki grup fiyatı, kişi sayısına göre.
           // Kupon yalnız tur bedeline uygulanır; transfer toplamın üstüne eklenir.
           pricedTransfer = priceTransfer((await operations.get(d.tour_id)).transfer, transfer, seats.length),
-          total = discounted.total + (pricedTransfer?.amount || 0),
+          // Manuel indirim yalnız panelden (acente) gelir; site rezervasyonunda yok sayılır.
+          applied = agent ? manualDiscount : null,
+          total = discounted.total + (pricedTransfer?.amount || 0) - (applied?.amount || 0),
+          discountEntry = applied && {
+            id: randomUUID(),
+            amount: applied.amount,
+            percent: applied.percent ?? null,
+            reason: applied.reason,
+            created_at: clock(),
+            created_by: agent ? { id: agent.id || null, name: agent.name || agent.email || "" } : null,
+          },
           // "Turda ödenecek" yalnız acentenin panelden eklediği kayıtlarda seçilebilir.
           deposit =
             agent && paymentMode === "on_tour"
@@ -570,6 +584,9 @@ export async function openStore(
           pickup_address: pii.seal(pickupAddress || ""),
           children: childrenRecord(children),
           customer_note: pii.seal(note || ""),
+          ...(discountEntry
+            ? { manual_discounts: [discountEntry], manual_discount_amount: discountEntry.amount }
+            : {}),
         });
 
         await db.updateMany(
@@ -595,12 +612,17 @@ export async function openStore(
         const d = await departures.get(input.departureId, { allowClosed: true });
         if (input.passengers.length !== input.seats.length)
           throw new AppError(400, "Her seçili koltuk için bir yolcu adı girin.");
-        const total = priceParty(
+        const subtotal = priceParty(
             tours.find((t) => t.id === d.tour_id),
             d.price,
             input.seats.length,
             input.party || {},
           ).subtotal,
+          // Manuel indirim: yüzdenin tabanı tur bedeli; en çok tur bedeli kadar.
+          discount = input.discount ? discountAmount(subtotal, input.discount) : 0;
+        if (input.discount && discount < 1) throw new AppError(400, "İndirim tutarı en az 0,01 TL olmalı.");
+        if (discount > subtotal) throw new AppError(409, "İndirim tur bedelinden büyük olamaz.");
+        const total = subtotal - discount,
           deposit = input.paymentMode === "on_tour" ? 0 : input.paymentMode === "deposit" ? depositFor(total) : total,
           paid = input.payment?.amount || 0;
         if (paid > total) throw new AppError(400, "Tahsilat tutarı rezervasyon toplamını aşamaz.");
@@ -624,6 +646,9 @@ export async function openStore(
             notes: input.notes,
             confirmNow: Boolean(input.confirm),
             party: input.party || null,
+            manualDiscount: input.discount
+              ? { amount: discount, percent: input.discount.percent ?? null, reason: input.discount.reason }
+              : null,
           });
           if (input.payment)
             await workflow.payment(r.reference, {
@@ -635,7 +660,14 @@ export async function openStore(
               kind: "payment",
             });
           if (input.confirm) await workflow.confirm(r.reference, { belowDeposit: Boolean(input.belowDeposit) });
-          return workflow.get(r.reference);
+          const created = await workflow.get(r.reference);
+          // İndirim bildirimi tahsilat ve onaydan sonra: "Kalan" satırı güncel bakiyeyi yazar.
+          if (discount)
+            await workflow.noteDiscount(created, created.manual_discounts[0], {
+              totalBefore: created.total + discount,
+              totalAfter: created.total,
+            });
+          return created;
         } catch (error) {
           if (r) {
             await db.remove("payment_ledger", { reservation_id: r.id });

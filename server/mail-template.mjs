@@ -95,6 +95,7 @@ ${
         cell("Rezervasyon", escape(t.reference)),
       )
 }
+${t.discount > 0 ? row(cell("İndirim", escape("−" + tl(t.discount)))) : ""}
 ${amounts.length ? row(...amounts) : ""}
 ${t.extras?.length ? row(cell("Ek hizmetler", t.extras.map(escape).join("<br>"))) : ""}
 ${
@@ -158,6 +159,7 @@ const ticketRows = (t) => [
   ["Çocuk", t.children],
   noSeats(t) ? null : [(t.seats || []).length > 1 ? "Koltuklar" : "Koltuk", (t.seats || []).join(", ")],
   ["Rezervasyon", t.reference],
+  ["İndirim", t.discount > 0 ? "−" + tl(t.discount) : ""],
   ["Ödenen", t.paid > 0 ? tl(t.paid) : ""],
   ["Kalan bakiye", t.balance > 0 ? tl(t.balance) : ""],
   ["Ek hizmetler", (t.extras || []).join("\n")],
@@ -192,6 +194,7 @@ async function renderTicketMail({ recipient, subject, url, ticket: t, documents 
     t.pickupAddress ? `Alınış yeri: ${t.pickupAddress}` : "",
     t.children ? `Çocuk: ${t.children}` : "",
     t.note ? `${noteLabel(t)}: ${t.note}` : "",
+    t.discount > 0 ? `İndirim: −${tl(t.discount)}` : "",
     amountText,
     t.extras?.length ? "Ek hizmetler:\n" + t.extras.map((l) => "- " + l).join("\n") : "",
     t.extra || "",

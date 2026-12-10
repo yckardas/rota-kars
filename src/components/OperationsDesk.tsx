@@ -20,6 +20,7 @@ import {
   Trash2,
   Send,
   MapPin,
+  BadgePercent,
 } from "lucide-react";
 import { TicketScanner } from "./admin/TicketScanner";
 import { BoardingBoard } from "./admin/BoardingBoard";
@@ -54,6 +55,7 @@ import { RemovePassengersDialog } from "./admin/RemovePassengersDialog";
 import { AddPassengersDialog } from "./admin/AddPassengersDialog";
 import { CustomJobDialog } from "./admin/CustomJobDialog";
 import { ExtrasDialog } from "./admin/ExtrasDialog";
+import { DiscountDialog, DiscountList } from "./admin/DiscountDialog";
 import { roomsLabel } from "../lib/stay";
 import { PaymentLink } from "./admin/PaymentLink";
 import { DepartureCalendar } from "./admin/DepartureCalendar";
@@ -815,6 +817,8 @@ const AUDIT_LABELS: Record<string, string> = {
   extra_added: "Ekstra eklendi",
   extra_updated: "Ekstra güncellendi",
   extra_removed: "Ekstra silindi",
+  manual_discount_added: "İndirim uygulandı",
+  manual_discount_removed: "İndirim geri alındı",
   custom_job_updated: "Özel iş güncellendi",
 };
 // Kupon özeti: "%10 · Şans çarkı" / "150 ₺ · Arkadaş daveti".
@@ -855,6 +859,12 @@ const extrasSummary = (r: Reservation) =>
             `${e.label} ${(e.amount / 100).toFixed(2)}${e.nonRefundable ? " (iade edilmez)" : ""}`,
         )
         .join(" · ")
+    : "";
+// CSV'de manuel indirimler (Not sütununda): tutar ve açıklama (acentenin iç dosyası).
+const discountSummary = (r: Reservation) =>
+  (r.manual_discounts || []).length
+    ? "İndirim: " +
+      (r.manual_discounts || []).map((x) => `-${(x.amount / 100).toFixed(2)} (${x.reason})`).join(" · ")
     : "";
 // Online transfer satırı (CSV): bacaklar ve adres.
 const transferSummary = (r: Reservation) =>
@@ -1003,6 +1013,7 @@ export function ReservationManager({
           r.notes,
           r.kind === "transfer" ? transferSummary(r) : "",
           extrasSummary(r),
+          discountSummary(r),
         ]
           .filter(Boolean)
           .join(" · "),
@@ -1189,6 +1200,9 @@ export function ReservationManager({
                         Kupon −{currency(r.discount_amount || 0)}
                         {couponLabel(r) && ` (${couponLabel(r)})`}
                       </small>
+                    )}
+                    {Number(r.manual_discount_amount) > 0 && (
+                      <small className="coupon-note">İndirim −{currency(r.manual_discount_amount || 0)}</small>
                     )}
                     <small>Net tahsilat: {currency(r.net_paid || 0)}</small>
                     {Number(r.balance_due) > 0 && <small>Kalan: {currency(r.balance_due || 0)}</small>}
@@ -1389,6 +1403,7 @@ function BookingControls({
     [removeOpen, setRemoveOpen] = useState(false),
     [addOpen, setAddOpen] = useState(false),
     [extrasOpen, setExtrasOpen] = useState(false),
+    [discountOpen, setDiscountOpen] = useState(false),
     [editJobOpen, setEditJobOpen] = useState(false),
     [departures, setDepartures] = useState<Departure[]>([]),
     [target, setTarget] = useState(""),
@@ -1673,6 +1688,7 @@ function BookingControls({
           </div>
         </div>
         <PriceBreakdown r={r} />
+        <DiscountList booking={r} busy={busy} onChange={reload} />
         <div className="desk-action-buttons">
           {r.status === "pending_agency" && (
             <button
@@ -1724,6 +1740,11 @@ function BookingControls({
           {activeBooking && r.kind === "custom" && (
             <button className="btn btn-outline btn-small" disabled={busy} onClick={() => setEditJobOpen(true)}>
               <Pencil size={15} /> Düzenle
+            </button>
+          )}
+          {activeBooking && (
+            <button className="btn btn-outline btn-small" disabled={busy} onClick={() => setDiscountOpen(true)}>
+              <BadgePercent size={15} /> İndirim
             </button>
           )}
           {activeBooking && r.seats.length > 1 && (
@@ -1786,6 +1807,10 @@ function BookingControls({
                         a.details.seats.length > 0 &&
                         " · koltuk " + a.details.seats.join(", ")}
                       {typeof a.details?.fee === "number" && a.details.fee > 0 && ` · kesinti ${currency(a.details.fee)}`}
+                      {a.event.startsWith("manual_discount") && typeof a.details?.reason === "string" && ` · ${a.details.reason}`}
+                      {a.event.startsWith("manual_discount") &&
+                        typeof (a.details?.by as { name?: string } | null)?.name === "string" &&
+                        ` · yapan: ${(a.details.by as { name: string }).name}`}
                       {low && ` · kapora altı (tahsilat ${currency(low.paid)}, kapora ${currency(low.deposit)})`}
                     </span>
                   </li>
@@ -1920,6 +1945,14 @@ function BookingControls({
           <AddPassengersDialog booking={r} tour={tour} onClose={() => setAddOpen(false)} onDone={reload} />
         )}
         {extrasOpen && <ExtrasDialog booking={r} onClose={() => setExtrasOpen(false)} onDone={reload} />}
+        {discountOpen && (
+          <DiscountDialog
+            booking={r}
+            depositPercent={catalog.payment?.depositPercent ?? 30}
+            onClose={() => setDiscountOpen(false)}
+            onDone={reload}
+          />
+        )}
         {editJobOpen && <CustomJobDialog catalog={catalog} job={r} onClose={() => setEditJobOpen(false)} onDone={reload} />}
       </section>
     </Modal>
@@ -2498,6 +2531,7 @@ export function NotificationManager() {
 // tahsilatta müşterinin hangi indirimden yararlandığını görür. Yalnız döküm toplamdan farklıysa çıkar.
 function PriceBreakdown({ r }: { r: Reservation }) {
   const discount = Number(r.discount_amount) || 0,
+    manual = Number(r.manual_discount_amount) || 0,
     transfer = Number(r.transfer_amount) || 0,
     extras = Number(r.extras_amount) || 0,
     fee = Number(r.cancellation_fee) || 0;
@@ -2506,7 +2540,7 @@ function PriceBreakdown({ r }: { r: Reservation }) {
   if (
     r.kind ||
     !r.subtotal ||
-    (!discount && !transfer && !extras && !fee && !party)
+    (!discount && !manual && !transfer && !extras && !fee && !party)
   )
     return null;
   return (
@@ -2560,6 +2594,12 @@ function PriceBreakdown({ r }: { r: Reservation }) {
         <div>
           <dt>Yolcu çıkarma kesintisi</dt>
           <dd>+{currency(fee)}</dd>
+        </div>
+      )}
+      {manual > 0 && (
+        <div className="discount">
+          <dt>Manuel indirim</dt>
+          <dd>−{currency(manual)}</dd>
         </div>
       )}
       <div className="total">

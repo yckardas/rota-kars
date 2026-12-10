@@ -234,6 +234,7 @@ export function preInfoText(data, b = business) {
     section("5. Fiyat ve ödeme", [
       ...priceLines(data),
       data.discount ? `Kupon indirimi: -${tl(data.discount)}` : "",
+      data.manualDiscount ? `İndirim: -${tl(data.manualDiscount)}` : "",
       data.transfer ? `${transferLine(data.transfer)}: ${tl(data.transfer.amount)} (grup başına)` : "",
       ...extraPriceLines(data),
       `Toplam (KDV dahil): ${tl(data.total)}`,
@@ -317,7 +318,7 @@ export function contractText(data, b = business) {
       `Yolcular ve koltuklar: ${data.passengers.map((p) => `${p.name}${p.seat != null ? " (" + p.seat + ")" : ""}`).join(", ")}`,
     ]),
     section("Madde 4. Fiyat ve ödeme", [
-      `Toplam bedel ${tl(data.total)} (KDV dahil); ${priceSummary(data)}${data.discount ? `, kupon indirimi ${tl(data.discount)}` : ""}${data.transfer ? `, ek hizmet olarak ${transferLine(data.transfer).replace(/^Transfer: /, "transfer (")}) ${tl(data.transfer.amount)}` : ""}.`,
+      `Toplam bedel ${tl(data.total)} (KDV dahil); ${priceSummary(data)}${data.discount ? `, kupon indirimi ${tl(data.discount)}` : ""}${data.manualDiscount ? `, indirim ${tl(data.manualDiscount)}` : ""}${data.transfer ? `, ek hizmet olarak ${transferLine(data.transfer).replace(/^Transfer: /, "transfer (")}) ${tl(data.transfer.amount)}` : ""}.`,
       ...extraPriceLines(data),
       `Onay için toplam bedelin %${pct}'u kapora olarak ödenir; kalan bedel en geç tur günü hareketten önce ödenir. Müşteri dilerse bedelin tamamını baştan ödeyebilir.`,
       "Ödemeler sitedeki güvenli ödeme formunda kartla (Vakıfbank sanal POS, 3D Secure), Acente'nin banka hesabına havale/EFT ile veya Acente ofisinde nakit yapılır. Kart bilgileri Acente'nin veritabanına yazılmaz ve saklanmaz.",
@@ -418,6 +419,8 @@ export function legalDataFromReservation(
     // Yolcu çıkarmadan sonra döküm eskir; o zaman kişi başı satırı yazılır.
     party: r.party && r.party.count === r.seats.length ? r.party : null,
     discount: r.discount_amount || 0,
+    // Panelden yapılan manuel indirimin toplamı (açıklama belgeye yazılmaz).
+    manualDiscount: r.manual_discount_amount || 0,
     transfer: r.transfer || null,
     // Ek hizmetler fiyat satırlarında ve iptal koşullarında yazılır.
     extras: extrasOf(r),
@@ -484,7 +487,10 @@ export function transferPreInfoText(data, b = business) {
     ]),
     section("3. Transfer", transferServiceLines(data)),
     section("4. Fiyat ve ödeme", [
-      data.transfer ? `Transfer bedeli (grup başına, ${data.transfer.tierLabel}): ${tl(data.total)}` : "",
+      data.transfer
+        ? `Transfer bedeli (grup başına, ${data.transfer.tierLabel}): ${tl(data.total + (data.manualDiscount || 0))}`
+        : "",
+      data.manualDiscount ? `İndirim: -${tl(data.manualDiscount)}` : "",
       `Toplam (KDV dahil): ${tl(data.total)}`,
       `Ödeme tercihi: tam ödeme (${tl(data.total)})`,
       "Online ödeme: kart bilgileriniz sitemizdeki güvenli ödeme formunda girilir, şifreli bağlantıyla Vakıfbank sanal POS'una iletilir ve 3D Secure ile kartınızı veren bankada doğrulanır. Kart bilgileri veritabanımıza yazılmaz ve saklanmaz. Ödeme başarıyla tamamlandığında rezervasyonunuz otomatik onaylanır.",
@@ -534,7 +540,7 @@ export function transferContractText(data, b = business) {
     ]),
     section("Madde 3. Transfer bilgileri", transferServiceLines(data)),
     section("Madde 4. Fiyat ve ödeme", [
-      `Toplam bedel ${tl(data.total)} (KDV dahil, grup başına${data.transfer ? ", " + data.transfer.tierLabel : ""}).`,
+      `Toplam bedel ${tl(data.total)} (KDV dahil, grup başına${data.transfer ? ", " + data.transfer.tierLabel : ""}${data.manualDiscount ? `; indirim ${tl(data.manualDiscount)}` : ""}).`,
       "Bedelin tamamı sitedeki güvenli ödeme formunda kartla (Vakıfbank sanal POS, 3D Secure) ödenir. Kart bilgileri Acente'nin veritabanına yazılmaz ve saklanmaz.",
       "Sözleşme kurulduktan sonra toplam bedel artırılmaz.",
     ]),

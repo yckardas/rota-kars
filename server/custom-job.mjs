@@ -10,6 +10,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AppError } from "./store.mjs";
 import { depositFor } from "./payments.mjs";
+import { assertNonNegative, manualDiscountOf } from "./discounts.mjs";
 
 export const CUSTOM_JOB_TYPES = {
   private_transfer: "Özel transfer",
@@ -193,6 +194,7 @@ export function customDocuments(r, amount) {
     summary: [
       customJobTitle(r),
       ...customJobDetailLines(r, "tr", { note: false }),
+      ...(manualDiscountOf(r) ? [`İndirim: -${tl(manualDiscountOf(r))}`] : []),
       `Toplam: ${tl(r.total)}`,
       `Bu ödeme: ${tl(amount)}`,
     ],
@@ -277,7 +279,9 @@ export function createCustomJobs(
     const moved =
         input.startDate !== r.service_date ||
         input.startTime !== r.service_time,
-      total = input.amount;
+      // Manuel indirim tutarıyla kalır: toplam = tutar − indirim; tutar indirimden küçük olamaz.
+      total = input.amount - manualDiscountOf(r);
+    assertNonNegative(total);
     return {
       moved,
       startsAt: moved ? future(input) : startOf(input),
@@ -407,7 +411,7 @@ export function createCustomJobs(
           {
             ...recordFields(input, pii, r),
             total: p.total,
-            subtotal: p.total,
+            subtotal: input.amount,
             deposit: p.deposit,
             ...(r.status === "pending_agency" && r.net_paid === 0
               ? { expires_at: p.startsAt }

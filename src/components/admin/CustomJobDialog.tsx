@@ -77,7 +77,10 @@ export function CustomJobDialog({
     [destination, setDestination] = useState(cj?.destination || ""),
     [pax, setPax] = useState(String(job?.pax || 1)),
     [vehicle, setVehicle] = useState(cj?.vehicle || ""),
-    [amount, setAmount] = useState(job ? String(job.total / 100) : ""),
+    // Düzenlemede tutar indirimsiz bedeldir (subtotal); manuel indirim sunucuda düşülür.
+    [amount, setAmount] = useState(
+      job ? String((job.subtotal ?? job.total) / 100) : "",
+    ),
     [paymentMode, setPaymentMode] = useState<Mode>(
       job?.payment_mode || "on_tour",
     ),
@@ -102,9 +105,16 @@ export function CustomJobDialog({
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [result, setResult] = useState<Reservation | null>(null);
+  // Düzenlemede girilen tutar indirimsiz bedeldir; manuel indirim sunucuda düşülür
+  // (yeni toplam = tutar − indirim). Fazla tahsilat ve kalan borç yeni toplamla hesaplanır.
   const total = toKurus(amount),
+    discount = editing ? Number(job?.manual_discount_amount) || 0 : 0,
+    newTotal = total - discount,
     netPaid = Number(job?.net_paid) || 0,
-    refundable = editing && total > 0 ? Math.max(0, netPaid - total) : 0;
+    refundable =
+      editing && total > 0 && newTotal >= 0
+        ? Math.max(0, netPaid - newTotal)
+        : 0;
   // Kartla tahsilat varsa karta iade seçeneği için iptal hesabındaki kart bilgisi alınır.
   useEffect(() => {
     if (!job || refundable <= 0 || cardInfo) return;
@@ -143,6 +153,10 @@ export function CustomJobDialog({
     if (total <= 0) return setError("Tutar sıfırdan büyük olmalı.");
     if (total > MAX_KURUS)
       return setError("Tutar en çok 1.000.000 ₺ olabilir.");
+    if (newTotal < 0)
+      return setError(
+        `Tutar indirimden (${currency(discount)}) küçük olamaz; önce indirimi geri alın.`,
+      );
     const people = Math.round(Number(pax));
     if (!Number.isFinite(people) || people < 1 || people > 60)
       return setError("Kişi sayısı 1 ile 60 arasında olmalı.");
@@ -560,12 +574,16 @@ export function CustomJobDialog({
               {total > 0 && (
                 <>
                   {" "}
-                  · yeni tutar {currency(total)}
-                  {refundable > 0
-                    ? ` · fazla tahsilat ${currency(refundable)}`
-                    : total > netPaid
-                      ? ` · kalan borç ${currency(total - netPaid)}`
-                      : ""}
+                  {discount
+                    ? `· tutar ${currency(total)} · indirim −${currency(discount)} → yeni toplam ${currency(newTotal)}`
+                    : `· yeni tutar ${currency(total)}`}
+                  {newTotal < 0
+                    ? " · tutar indirimden küçük olamaz; önce indirimi geri alın"
+                    : refundable > 0
+                      ? ` · fazla tahsilat ${currency(refundable)}`
+                      : newTotal > netPaid
+                        ? ` · kalan borç ${currency(newTotal - netPaid)}`
+                        : ""}
                 </>
               )}
               .
@@ -668,7 +686,7 @@ export function CustomJobDialog({
             <Save size={17} />
           )}
           {editing ? "Değişiklikleri kaydet" : "Özel işi kaydet"}
-          {total > 0 ? ` · ${currency(total)}` : ""}
+          {total > 0 && newTotal >= 0 ? ` · ${currency(newTotal)}` : ""}
         </button>
       </form>
     </Modal>
