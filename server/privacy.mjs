@@ -64,8 +64,19 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
         })
       ).map((d) => [d.id, d.date]),
     );
-  const anonymizeReservation = (r) =>
-    db.update(
+  // Manuel indirim açıklaması serbest metindir (sağlık durumu, yakın adı içerebilir): kayıtta
+  // ve denetim kaydında silinir; tutar, yapan ve zaman kalır.
+  const MANUAL_DISCOUNT_EVENTS = ["manual_discount_added", "manual_discount_removed"];
+  const anonymizeDiscountAudit = async (r) => {
+    for (const a of await db.find("reservation_audit", {
+      reservation_id: r.id,
+      event: { $in: MANUAL_DISCOUNT_EVENTS },
+    }))
+      await db.update("reservation_audit", { _id: a.id }, { details: { ...a.details, reason: ANON } });
+  };
+  const anonymizeReservation = async (r) => {
+    await anonymizeDiscountAudit(r);
+    return db.update(
       "reservations",
       { _id: r.id },
       {
@@ -99,6 +110,9 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
         ...(Array.isArray(r.extras) && r.extras.length
           ? { extras: r.extras.map((e) => ({ ...e, label: ANON })) }
           : {}),
+        ...(Array.isArray(r.manual_discounts) && r.manual_discounts.length
+          ? { manual_discounts: r.manual_discounts.map((e) => ({ ...e, reason: ANON })) }
+          : {}),
         member_id: null,
         // Onaylanan belge metinleri ad, e-posta ve telefon içerir; onay zamanı ve
         // sürümü (legal_version, pre_info_accepted_at, contract_at) kalır.
@@ -113,6 +127,7 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
         anonymized_at: clock(),
       },
     );
+  };
   // Bir e-posta adresine (ve varsa üyeye) ait tüm kayıtlar.
   // byEmail=false: yalnız üyeye bağlı kayıtlar. Üyenin e-postası doğrulanmamışsa
   // aynı e-postayla yapılmış misafir kayıtları ona verilmez (başkasının e-postasıyla

@@ -502,3 +502,27 @@ test("özel iş ödeme özeti indirimi yazar", async (t) => {
   const session = await call(`/payments/sessions/${s.json.redirectUrl.split("/").pop()}`);
   assert.ok(session.json.documents.summary.some((l) => /İndirim: -1\.000,00 TL/.test(l)), JSON.stringify(session.json.documents.summary));
 });
+
+// ---- Task 6: KVKK ----
+test("KVKK: anonimleştirmede indirim açıklaması rezervasyondan ve denetim kaydından silinir", async (t) => {
+  const { call, book, store } = await fixture(t),
+    r = await book([1, 2]),
+    secret = "Engelli yolcu, Ayşe'nin annesi";
+  const added = (await call(dc(r), { amount: 50000, reason: secret })).json.reservation;
+  await call(`${dc(r)}/${added.manual_discounts[0].id}/remove`, {});
+  await call(dc(r), { amount: 30000, reason: secret });
+  await store.workflow.cancel(r.reference);
+  await store.privacy.eraseByEmail("ayse@example.com");
+  const row = await store.db.one("reservations", { _id: r.id });
+  assert.ok(row.anonymized_at, "kayıt anonimleşti");
+  assert.equal(row.manual_discounts[0].reason, "Anonim");
+  assert.equal(row.manual_discounts[0].amount, 30000);
+  const logs = await store.db.find("reservation_audit", { reservation_id: r.id });
+  const discountLogs = logs.filter((a) => a.event.startsWith("manual_discount"));
+  assert.equal(discountLogs.length, 3);
+  for (const a of discountLogs) {
+    assert.equal(a.details.reason, "Anonim");
+    assert.ok(a.details.amount > 0);
+  }
+  assert.ok(!JSON.stringify(logs).includes(secret));
+});
