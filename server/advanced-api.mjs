@@ -37,6 +37,8 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   const { ledger, created_by, pay_token, ...safe } = reservation;
   // Özel işte notes acentenin iç notudur; müşteriye yalnız customer_note görünür.
   if (customer && reservation.kind === "custom") delete safe.notes;
+  // Manuel indirimin açıklaması ve yapan yönetici iç bilgidir; müşteriye yalnız toplam tutar gider.
+  if (customer) delete safe.manual_discounts;
   // Ek hizmetler: müşteriye kimin eklediği gitmez; satır metni sunucudan (iade edilmez ibaresi tek yerde).
   const extras = extrasOf(reservation);
   if (customer && extras.length) safe.extras = extras.map(customerExtra);

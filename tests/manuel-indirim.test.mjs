@@ -1,0 +1,255 @@
+// Manuel indirim: panelden açıklamalı, geri alınabilir indirim (etkin rezervasyon ve yeni
+// rezervasyon). Toplam, kapora, kalan ve online ödeme tutarı indirime göre hesaplanır; her
+// indirim denetim kaydına yazılır ve acenteye bildirilir; açıklama müşteriye gitmez.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { randomUUID } from "node:crypto";
+import { openStore } from "../server/store.mjs";
+import { createApp } from "../server/app.mjs";
+import { depositFor } from "../server/payments.mjs";
+
+const OWNER = {
+  email: "sahip@rotakars.test",
+  name: "Sahip",
+  password: "sahip-parolasi-2026",
+};
+async function fixture(t) {
+  let now = Date.parse("2026-10-17T06:00:00Z");
+  const env = {
+      ADMIN_PASSWORD: "ilk-kurulum-parolasi",
+      SITE_URL: "https://rotakarsturizm.com",
+      PAYMENT_PROVIDER: "test",
+      AGENCY_EMAIL: "ekip@rotakars.test",
+    },
+    store = await openStore(":memory:", { clock: () => now, env }),
+    server = createApp(store, { env }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    await store.db.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+  let cookie = "";
+  const call = async (path, body, { as = cookie } = {}) => {
+    const r = await fetch(base + path, {
+      method: body ? "POST" : "GET",
+      body: body ? JSON.stringify(body) : undefined,
+      headers: {
+        "Content-Type": "application/json",
+        "X-Rota-Client": "web",
+        Cookie: as,
+      },
+    });
+    return {
+      status: r.status,
+      json: await r.json().catch(() => null),
+      cookie: r.headers.get("set-cookie")?.split(";")[0],
+    };
+  };
+  cookie = (await call("/admin/login", { password: "ilk-kurulum-parolasi" })).cookie;
+  cookie = (await call("/admin/users", { ...OWNER, role: "owner" })).cookie;
+  const departure = (date = "2026-10-25") =>
+    store.departures.save({
+      tourId: "ani-cildir",
+      date,
+      startTime: "12:30",
+      pickup: "Kars Garı",
+      guideName: "Rehber",
+      guidePhone: "05550000000",
+      price: 100000,
+      vehicleModel: "vip-minibus",
+      passengerSeats: 9,
+      active: true,
+    });
+  const d = await departure();
+  const book = async (seats, { pay = 0, confirm = false, on = d } = {}) => {
+    const h = await store.hold(on.id, seats),
+      r = await store.reserve({
+        holdToken: h.token,
+        name: "Ayşe Yılmaz",
+        email: "ayse@example.com",
+        phone: "05551112233",
+        passengers: seats.map((n) => "Yolcu " + n),
+        paymentMode: "deposit",
+      });
+    if (pay)
+      await store.workflow.payment(r.reference, {
+        amount: pay,
+        method: "bank_transfer",
+        externalReference: "B-" + r.reference,
+      });
+    if (confirm) await store.workflow.confirm(r.reference);
+    return r;
+  };
+  const mails = async (kind) =>
+    (await store.db.find("notification_outbox", {})).filter((m) => m.kind === kind);
+  const audits = (event) => store.db.find("reservation_audit", { event });
+  const addUser = async (email, role) => {
+    await call("/admin/users", { email, name: role, role, password: role + "-parolasi-12345" });
+    return (await call("/admin/login", { email, password: role + "-parolasi-12345" }, { as: "" })).cookie;
+  };
+  return {
+    store,
+    call,
+    d,
+    departure,
+    book,
+    mails,
+    audits,
+    addUser,
+    advance: (ms) => (now += ms),
+  };
+}
+const dc = (r) => `/admin/reservations/${r.reference}/discounts`;
+const REASON = "Sadık müşteri";
+
+// ---- Task 1: ekle / geri al ----
+
+test("indirim: toplam, kapora, kalan, online ödeme ve denetim kaydı", async (t) => {
+  const { call, book, audits } = await fixture(t),
+    r = await book([1, 2]);
+  assert.equal(r.total, 200000);
+  const res = await call(dc(r), { amount: 50000, reason: REASON });
+  assert.equal(res.status, 201, JSON.stringify(res.json));
+  const got = res.json.reservation;
+  assert.equal(got.total, 150000);
+  assert.equal(got.deposit, depositFor(150000));
+  assert.equal(got.balance_due, 150000);
+  assert.equal(got.manual_discount_amount, 50000);
+  assert.equal(got.manual_discounts.length, 1);
+  assert.equal(got.manual_discounts[0].amount, 50000);
+  assert.equal(got.manual_discounts[0].percent, null);
+  assert.equal(got.manual_discounts[0].reason, REASON);
+  assert.equal(got.manual_discounts[0].created_by.name, "Sahip");
+  const pay = await call("/payments/start", { reference: r.reference, email: "ayse@example.com" });
+  assert.equal(pay.status, 200, JSON.stringify(pay.json));
+  assert.equal(pay.json.amount, depositFor(150000));
+  const [a] = await audits("manual_discount_added");
+  assert.equal(a.details.amount, 50000);
+  assert.equal(a.details.reason, REASON);
+  assert.equal(a.details.totalBefore, 200000);
+  assert.equal(a.details.totalAfter, 150000);
+  assert.equal(a.details.by.name, "Sahip");
+});
+
+test("indirim doğrulaması: açıklama, tutar/yüzde, kalan bakiye, durum", async (t) => {
+  const { call, book, store } = await fixture(t),
+    r = await book([1, 2]);
+  for (const body of [
+    { amount: 10000 },
+    { amount: 10000, reason: "    " },
+    { amount: 10000, reason: "abcd" },
+    { amount: 10000, reason: "12345" },
+    { amount: 10000, percent: 5, reason: REASON },
+    { reason: REASON },
+    { amount: 0, reason: REASON },
+  ])
+    assert.equal((await call(dc(r), body)).status, 400, JSON.stringify(body));
+  const over = await call(dc(r), { amount: 200001, reason: REASON });
+  assert.equal(over.status, 409);
+  assert.match(over.json.message, /kalan bakiye/);
+  const c = await book([3]);
+  await store.workflow.cancel(c.reference);
+  assert.equal((await call(dc(c), { amount: 10000, reason: REASON })).status, 409);
+  assert.equal((await store.workflow.get(r.reference)).total, 200000, "reddedilen istekler toplamı değiştirmez");
+});
+
+test("yüzde indirim TL'ye çevrilir ve yüzde saklanır", async (t) => {
+  const { call, book } = await fixture(t),
+    r = await book([1, 2]);
+  const res = await call(dc(r), { percent: 10, reason: REASON });
+  assert.equal(res.status, 201, JSON.stringify(res.json));
+  assert.equal(res.json.reservation.manual_discounts[0].amount, 20000);
+  assert.equal(res.json.reservation.manual_discounts[0].percent, 10);
+  assert.equal(res.json.reservation.total, 180000);
+});
+
+test("birden fazla indirim; biri geri alınır", async (t) => {
+  const { call, book, audits } = await fixture(t),
+    r = await book([1, 2]);
+  const first = (await call(dc(r), { amount: 30000, reason: "Grup indirimi" })).json.reservation;
+  const second = (await call(dc(r), { amount: 20000, reason: REASON })).json.reservation;
+  assert.equal(second.total, 150000);
+  assert.equal(second.manual_discount_amount, 50000);
+  const id = first.manual_discounts[0].id;
+  const gone = await call(`${dc(r)}/${id}/remove`, {});
+  assert.equal(gone.status, 200, JSON.stringify(gone.json));
+  assert.equal(gone.json.reservation.total, 180000);
+  assert.equal(gone.json.reservation.deposit, depositFor(180000));
+  assert.equal(gone.json.reservation.manual_discounts.length, 1);
+  assert.equal(gone.json.reservation.manual_discount_amount, 20000);
+  const [a] = await audits("manual_discount_removed");
+  assert.equal(a.details.amount, 30000);
+  assert.equal(a.details.reason, "Grup indirimi");
+  assert.equal(a.details.by.name, "Sahip");
+  assert.equal((await call(`${dc(r)}/${id}/remove`, {})).status, 404);
+});
+
+test("tamamı ödenmiş kayıtta indirim reddedilir; kısmi ödemede sınır kalan bakiye", async (t) => {
+  const { call, book } = await fixture(t),
+    paid = await book([1, 2], { pay: 200000, confirm: true });
+  assert.equal((await call(dc(paid), { amount: 1, reason: REASON })).status, 409);
+  const part = await book([3, 4], { pay: 60000 });
+  assert.equal((await call(dc(part), { amount: 140001, reason: REASON })).status, 409);
+  const ok = await call(dc(part), { amount: 140000, reason: REASON });
+  assert.equal(ok.status, 201, JSON.stringify(ok.json));
+  assert.equal(ok.json.reservation.total, 60000);
+  assert.equal(ok.json.reservation.balance_due, 0);
+});
+
+test("aynı requestId ikinci kez indirim yazmaz", async (t) => {
+  const { call, book } = await fixture(t),
+    r = await book([1, 2]),
+    requestId = randomUUID(),
+    body = { amount: 10000, reason: REASON, requestId };
+  const a = await call(dc(r), body),
+    b = await call(dc(r), body);
+  assert.ok(a.status < 300 && b.status < 300, `${a.status} ${b.status}`);
+  assert.equal(b.json.reservation.manual_discounts.length, 1);
+  assert.equal(b.json.reservation.total, 190000);
+});
+
+test("indirimden önce açılmış ödeme oturumu eski tutarla tamamlanamaz", async (t) => {
+  const { call, book, store } = await fixture(t),
+    r = await book([1, 2]);
+  const s = await call("/payments/start", { reference: r.reference, email: "ayse@example.com" });
+  assert.equal(s.json.amount, depositFor(200000));
+  const id = s.json.redirectUrl.split("/").pop();
+  assert.equal((await call(dc(r), { amount: 50000, reason: REASON })).status, 201);
+  await call(`/payments/test/${id}/result`, { result: "paid" });
+  assert.equal((await store.workflow.get(r.reference)).net_paid, 0);
+});
+
+test("iptal talebi bekleyen kayda indirim yapılır, kartla ödeme kapalı kalır", async (t) => {
+  const { call, book, store, d } = await fixture(t),
+    r = await book([1, 2]);
+  await store.db.update("reservations", { _id: r.id }, { cancellation_requested_at: Date.parse("2026-10-17T06:00:00Z") });
+  assert.ok(d);
+  const res = await call(dc(r), { amount: 50000, reason: REASON });
+  assert.equal(res.status, 201, JSON.stringify(res.json));
+  assert.equal((await call("/payments/start", { reference: r.reference, email: "ayse@example.com" })).status, 409);
+});
+
+test("sözleşme kurulmuş onaylı kayıtta indirim geri alınabilir", async (t) => {
+  const { call, book, store } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  const added = (await call(dc(r), { amount: 20000, reason: REASON })).json.reservation;
+  await store.workflow.confirm(r.reference);
+  assert.ok((await store.workflow.get(r.reference)).contract_at);
+  const gone = await call(`${dc(r)}/${added.manual_discounts[0].id}/remove`, {});
+  assert.equal(gone.status, 200, JSON.stringify(gone.json));
+  assert.equal(gone.json.reservation.total, 200000);
+});
+
+test("rol: operasyon indirim yapar, rehber yapamaz", async (t) => {
+  const { call, book, addUser } = await fixture(t),
+    r = await book([1, 2]),
+    ops = await addUser("ops@rotakars.test", "operations"),
+    guide = await addUser("rehber@rotakars.test", "guide");
+  assert.ok(ops && guide);
+  assert.equal((await call(dc(r), { amount: 10000, reason: REASON }, { as: guide })).status, 403);
+  const res = await call(dc(r), { amount: 10000, reason: REASON }, { as: ops });
+  assert.equal(res.status, 201, JSON.stringify(res.json));
+  assert.equal(res.json.reservation.manual_discounts[0].created_by.name, "operations");
+});

@@ -21,6 +21,7 @@ import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
 import { choiceOf, priceParty } from "./stay.mjs";
 import { extraInputSchema, extraLine, extrasAmount, extrasOf, tourBase } from "./extras.mjs";
+import { depositAfter, discountAmount, discountInputSchema, discountsOf, manualDiscountOf } from "./discounts.mjs";
 const longExpiry = (now) => now + 365 * 86400000;
 const MANUAL_METHODS = ["cash", "bank_transfer", "pos"];
 // Binen koltuklar: eski kayıtlarda (koltuk listesi yokken) okutulan biletin tüm
@@ -546,6 +547,29 @@ export async function createWorkflow(
           : "",
     };
   };
+  // Manuel indirimi yapan / geri alan yönetici (denetim kaydı ve indirim satırı).
+  const byOf = (by) => (by ? { id: by.id || null, name: by.name || by.email || "" } : null);
+  // Her manuel indirim ve geri alma acenteye bildirilir (e-posta + yönetici uygulaması):
+  // tutar, açıklama, yapan kişi, toplamın öncesi / sonrası. Açıklama yalnız ekibe gider.
+  const discountAlert = (r, entry, { removed = false, totalBefore, totalAfter, by }) => {
+    const title = removed ? "İndirim geri alındı" : "İndirim uygulandı",
+      sign = removed ? "+" : "−";
+    return notifications.notifyAgency({
+      subject: `${title}: ${r.reference} · ${sign}${tl(entry.amount)} TL`,
+      body: [
+        title,
+        `${r.reference} · ${tourName(r)} · ${r.name}`,
+        `Tutar: ${sign}${tl(entry.amount)} TL${entry.percent ? ` (%${entry.percent})` : ""}`,
+        `Açıklama: ${entry.reason}`,
+        `Yapan: ${by?.name || "-"}`,
+        `Toplam: ${tl(totalBefore)} TL → ${tl(totalAfter)} TL · Kalan: ${tl(r.balance_due || 0)} TL`,
+      ].join("\n"),
+      actionUrl: (env.PUBLIC_BASE_URL || "") + "/yonetim?sekme=reservations&ref=" + r.reference,
+      pushUrl: "/yonetim?sekme=reservations&ref=" + r.reference,
+      kind: removed ? "manual_discount_removed" : "manual_discount",
+      dedupeKey: (removed ? "manual-discount-removed:" : "manual-discount:") + r.reference + ":" + entry.id,
+    });
+  };
   const api = {
     // Hatırlatma e-postasına eklenecek ödeme bağlantısının üreticisi (server/app.mjs).
     useBalanceLink(fn) {
@@ -913,6 +937,103 @@ export async function createWorkflow(
           requestedAt: r.cancellation_requested_at,
         });
         return api.get(reference);
+      });
+    },
+    // Manuel indirim (panel): açıklama zorunlu, tutar en çok kalan bakiye (toplam − net
+    // tahsilat). Toplam ve kapora yeniden yazılır; denetim kaydı ve acente bildirimi her
+    // indirimde, müşteriye "güncellendi" e-postası notify ile (açıklama müşteriye yazılmaz).
+    // Aynı requestId ile gelen ikinci istek (çift tıklama) yeni indirim yazmaz.
+    async addDiscount(reference, raw, { by = null, notify: send = true } = {}) {
+      const input = discountInputSchema().parse(raw);
+      return tx(async () => {
+        await cleanup();
+        const r = await api.get(reference);
+        if (!["pending_agency", "confirmed"].includes(r.status))
+          throw new AppError(409, "Bu kayda indirim yapılamaz.");
+        if (input.requestId && discountsOf(r).some((e) => e.id === input.requestId)) return r;
+        const amount = discountAmount(r.total, input),
+          room = Math.max(0, r.total - r.net_paid);
+        if (amount < 1) throw new AppError(400, "İndirim tutarı en az 0,01 TL olmalı.");
+        if (amount > room)
+          throw new AppError(
+            409,
+            `İndirim en çok kalan bakiye kadar olabilir (${tl(room)} TL). Para geri verilecekse önce İade sekmesinden iadeyi kaydedin.`,
+          );
+        const entry = {
+            id: input.requestId || randomUUID(),
+            amount,
+            percent: input.percent ?? null,
+            reason: input.reason,
+            created_at: clock(),
+            created_by: byOf(by),
+          },
+          total = r.total - amount;
+        await db.update(
+          "reservations",
+          { _id: r.id },
+          {
+            manual_discounts: [...discountsOf(r), entry],
+            manual_discount_amount: manualDiscountOf(r) + amount,
+            total,
+            deposit: depositAfter(r, total),
+          },
+        );
+        const updated = await api.get(reference);
+        await api.noteDiscount(updated, entry, { totalBefore: r.total, totalAfter: total });
+        if (send)
+          await sendUpdated(updated, { lines: [`İndirim uygulandı: −${tl(amount)} TL.`], totalBefore: r.total });
+        return updated;
+      });
+    },
+    // İndirimin denetim kaydı ve acente bildirimi (yeni rezervasyonda store.adminReserve de çağırır).
+    async noteDiscount(r, entry, { totalBefore, totalAfter }) {
+      await audit(r, "manual_discount_added", {
+        id: entry.id,
+        amount: entry.amount,
+        percent: entry.percent,
+        reason: entry.reason,
+        by: entry.created_by,
+        totalBefore,
+        totalAfter,
+      });
+      await discountAlert(r, entry, { totalBefore, totalAfter, by: entry.created_by });
+    },
+    // Geri alma sözleşme kurulmuş olsa da serbesttir (yanlış girişi düzeltmek için); panel uyarır.
+    async removeDiscount(reference, id, { by = null, notify: send = true } = {}) {
+      return tx(async () => {
+        await cleanup();
+        const r = await api.get(reference);
+        if (!["pending_agency", "confirmed"].includes(r.status))
+          throw new AppError(409, "Bu kayıtta indirim geri alınamaz.");
+        const entry = discountsOf(r).find((e) => e.id === id);
+        if (!entry) throw new AppError(404, "İndirim bulunamadı.");
+        const total = r.total + entry.amount;
+        await db.update(
+          "reservations",
+          { _id: r.id },
+          {
+            manual_discounts: discountsOf(r).filter((e) => e.id !== id),
+            manual_discount_amount: Math.max(0, manualDiscountOf(r) - entry.amount),
+            total,
+            deposit: depositAfter(r, total),
+          },
+        );
+        await audit(r, "manual_discount_removed", {
+          id,
+          amount: entry.amount,
+          reason: entry.reason,
+          by: byOf(by),
+          totalBefore: r.total,
+          totalAfter: total,
+        });
+        const updated = await api.get(reference);
+        await discountAlert(updated, entry, { removed: true, totalBefore: r.total, totalAfter: total, by: byOf(by) });
+        if (send)
+          await sendUpdated(updated, {
+            lines: [`Daha önce uygulanan ${tl(entry.amount)} TL indirim kaldırıldı.`],
+            totalBefore: r.total,
+          });
+        return updated;
       });
     },
     // refundNote: panelde iptalle birlikte iade de yapılıyorsa müşteriye giden e-postada

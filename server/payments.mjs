@@ -965,11 +965,14 @@ export function createPayments(
         s = await getSession(result.sessionId);
       if (s.status !== "pending")
         return { status: s.status, reference: s.reference };
-      // Oturum açıldıktan sonra iptal talebi geldiyse (ya da iptal edildiyse) ödeme işlenmez.
+      // Oturum açıldıktan sonra iptal talebi geldiyse (ya da iptal edildiyse) ya da ödenecek
+      // tutar değiştiyse (ör. manuel indirim) ödeme işlenmez; Vakıfbank yolundaki kuralın aynısı.
+      const current = await workflow.get(s.reference);
       if (
         !result.paid ||
         s.expires_at < clock() ||
-        !payable(await workflow.get(s.reference))
+        !payable(current) ||
+        due(current) !== s.amount
       ) {
         await db.update(
           "payment_sessions",
