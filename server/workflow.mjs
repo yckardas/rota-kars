@@ -21,7 +21,14 @@ import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
 import { choiceOf, priceParty } from "./stay.mjs";
 import { extraInputSchema, extraLine, extrasAmount, extrasOf, tourBase } from "./extras.mjs";
-import { depositAfter, discountAmount, discountInputSchema, discountsOf, manualDiscountOf } from "./discounts.mjs";
+import {
+  assertNonNegative,
+  depositAfter,
+  discountAmount,
+  discountInputSchema,
+  discountsOf,
+  manualDiscountOf,
+} from "./discounts.mjs";
 const longExpiry = (now) => now + 365 * 86400000;
 const MANUAL_METHODS = ["cash", "bank_transfer", "pos"];
 // Binen koltuklar: eski kayıtlarda (koltuk listesi yokken) okutulan biletin tüm
@@ -341,7 +348,9 @@ export async function createWorkflow(
         // Yeni kişi sayısı için tabloda fiyat yok: eski transfer tutarı korunur.
       }
     }
-    const total = subtotal - kept + (transfer?.amount || 0) + fee + extrasAmount(r);
+    // Manuel indirim tutarıyla aynen kalır (yeni yolculara oranlanmaz).
+    const total = subtotal - kept + (transfer?.amount || 0) + fee + extrasAmount(r) - manualDiscountOf(r);
+    assertNonNegative(total);
     return {
       seats: added,
       count,
@@ -395,9 +404,12 @@ export async function createWorkflow(
         transfer = { ...transfer, tier: tier.id, tierLabel: tier.label, amount: Math.min(price, transfer.amount) };
     }
     // Ekstra kalemler yolcu çıkarmadan etkilenmez: payın dışında kalır, toplamda aynen durur.
+    // Manuel indirim (D) sabit tutardır ve kalan yolcularda kalır: çıkan yolcuların payı
+    // indirimsiz hesaplanır (kesinti de bu paydan), yeni toplamdan D yine düşülür.
     const ex = extrasAmount(r),
+      D = manualDiscountOf(r),
       base = subtotal - discount + (transfer?.amount || 0),
-      share = r.total - oldFee - ex - base,
+      share = r.total + D - oldFee - ex - base,
       q = cancellationQuote({
         tour: tours.find((t) => t.id === r.tourId),
         date: r.date,
@@ -408,7 +420,8 @@ export async function createWorkflow(
         depositPercent: DEPOSIT_PERCENT,
       }),
       fee = waive ? 0 : q.customer.retained,
-      total = base + ex + oldFee + fee;
+      total = base + ex + oldFee + fee - D;
+    assertNonNegative(total);
     return {
       seats: removed,
       names: removed.map((n) => r.passengers[r.seats.indexOf(n)]),
@@ -435,6 +448,8 @@ export async function createWorkflow(
       throw new AppError(409, r.kind ? "Ekstra kalem yalnız tur rezervasyonuna eklenebilir." : "Bu kayda ekstra eklenemez.");
     const extras_amount = nextExtras.reduce((n, e) => n + e.amount, 0),
       total = r.total - extrasAmount(r) + extras_amount;
+    // Manuel indirim toplamın içinde kalır; ekstra düşünce toplam eksiye inemez.
+    assertNonNegative(total);
     return {
       extras_amount,
       total,
@@ -1125,7 +1140,9 @@ export async function createWorkflow(
               ? Math.round((subtotal * r.discount_percent) / 100)
               : Math.min(kept, subtotal),
           tourTotal = subtotal - discount,
-          total = sameDeparture ? r.total : tourTotal + transfer + fee + extrasAmount(r);
+          // Manuel indirim taşımada tutarıyla aynen kalır.
+          total = sameDeparture ? r.total : tourTotal + transfer + fee + extrasAmount(r) - manualDiscountOf(r);
+        assertNonNegative(total);
         if (r.net_paid > total)
           throw new AppError(
             409,

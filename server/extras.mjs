@@ -46,13 +46,15 @@ export const nonRefundableAmount = (r) =>
     0,
   );
 
-// Turun kendi bedeli: indirim öncesi tur toplamı (transfer, ekstra ve iptal kesintisi hariç).
+// Turun kendi bedeli: indirim öncesi tur toplamı (transfer, ekstra ve iptal kesintisi hariç;
+// kupon ve manuel indirim geri eklenir).
 export const tourBase = (r) =>
   r.subtotal ??
   r.total -
     (r.transfer_amount || 0) -
     extrasAmount(r) +
-    (r.discount_amount || 0) -
+    (r.discount_amount || 0) +
+    (r.manual_discount_amount || 0) -
     (r.cancellation_fee || 0);
 
 // price: false → tutarsız satır (herkese açık bilet sayfası ve PDF'i: belirteci bilen herkes

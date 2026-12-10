@@ -302,3 +302,95 @@ test("acente bildirimlerinde indirim satırı", async (t) => {
   assert.ok(paid, "kartla ödeme bildirimi");
   assert.match(paid.body, /İndirim: −500,00 TL/);
 });
+
+// ---- Task 3: toplamı yeniden kuran işlemler indirimi korur ----
+import { tourBase } from "../server/extras.mjs";
+const rp = (r, action) => `/admin/reservations/${r.reference}/${action}`;
+
+test("indirim yolcu eklemede korunur", async (t) => {
+  const { call, book } = await fixture(t),
+    r = await book([1, 2]);
+  await call(dc(r), { amount: 50000, reason: REASON });
+  const res = await call(rp(r, "add-passengers"), { seats: [3], passengers: ["Yolcu 3"] });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.reservation.total, 250000);
+  assert.equal(res.json.reservation.manual_discount_amount, 50000);
+});
+
+test("indirim yolcu çıkarmada korunur; önizleme ile işlem aynı", async (t) => {
+  const { call, book } = await fixture(t),
+    r = await book([1, 2, 3]);
+  await call(dc(r), { amount: 50000, reason: REASON });
+  const q = await call(rp(r, "removal-quote") + "?seats=3");
+  assert.equal(q.status, 200, JSON.stringify(q.json));
+  assert.equal(q.json.customer.total, 150000);
+  const res = await call(rp(r, "remove-passengers"), { seats: [3] });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.reservation.total, 150000);
+  assert.equal(res.json.reservation.manual_discount_amount, 50000);
+});
+
+test("indirim kalan bedelden büyükse yolcu çıkarma reddedilir", async (t) => {
+  const { call, book, store } = await fixture(t),
+    r = await book([1, 2]);
+  await call(dc(r), { amount: 150000, reason: REASON });
+  const res = await call(rp(r, "remove-passengers"), { seats: [2] });
+  assert.equal(res.status, 409, JSON.stringify(res.json));
+  assert.match(res.json.message, /önce indirimi geri alın/);
+  assert.deepEqual((await store.workflow.get(r.reference)).seats, [1, 2]);
+});
+
+test("indirim başka sefere taşımada korunur", async (t) => {
+  const { call, book, departure } = await fixture(t),
+    other = await departure("2026-10-26"),
+    r = await book([1, 2]);
+  await call(dc(r), { amount: 50000, reason: REASON });
+  const res = await call(rp(r, "move"), { departureId: other.id, seats: [1, 2] });
+  assert.ok(res.status < 300, JSON.stringify(res.json));
+  const moved = res.json.reservation || res.json;
+  assert.equal(moved.total, 150000);
+  assert.equal(moved.manual_discount_amount, 50000);
+});
+
+test("ekstra ekle/sil indirimi korur; toplamı eksiye düşürecek silme reddedilir", async (t) => {
+  const { call, book, store } = await fixture(t),
+    r = await book([1]);
+  const added = await call(rp(r, "extras"), { extra: { type: "accommodation", label: "Otel, 2 gece", amount: 300000 } });
+  assert.equal(added.json.reservation.total, 400000);
+  assert.equal((await call(dc(r), { amount: 350000, reason: REASON })).json.reservation.total, 50000);
+  const id = added.json.reservation.extras[0].id;
+  const gone = await call(rp(r, `extras/${id}/remove`), {});
+  assert.equal(gone.status, 409, JSON.stringify(gone.json));
+  assert.equal((await store.workflow.get(r.reference)).total, 50000);
+});
+
+test("özel iş düzenlemesi indirimi korur", async (t) => {
+  const { call } = await fixture(t),
+    body = {
+      type: "private_transfer",
+      title: "Havalimanı → Ani Ören Yeri",
+      startDate: "2026-10-20",
+      startTime: "10:00",
+      pickup: "Kars Harakani Havalimanı",
+      pax: 3,
+      amount: 500000,
+      paymentMode: "full",
+      name: "Ayşe Yılmaz",
+      phone: "05551112233",
+      email: "ayse@example.com",
+    };
+  const created = await call("/admin/custom-jobs", body);
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const ref = { reference: created.json.reference };
+  assert.equal((await call(dc(ref), { amount: 100000, reason: REASON })).json.reservation.total, 400000);
+  const same = await call("/admin/custom-jobs/" + ref.reference, body);
+  assert.equal(same.status, 200, JSON.stringify(same.json));
+  assert.equal(same.json.reservation.total, 400000);
+  assert.equal(same.json.reservation.subtotal, 500000);
+  const low = await call("/admin/custom-jobs/" + ref.reference, { ...body, amount: 50000 });
+  assert.equal(low.status, 409, JSON.stringify(low.json));
+});
+
+test("tourBase yedek formülü manuel indirimi geri ekler", () => {
+  assert.equal(tourBase({ total: 150000, manual_discount_amount: 50000 }), 200000);
+});
