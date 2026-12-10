@@ -96,6 +96,11 @@ export function ReservationTicket({
             })}
           </p>
         )}
+        {Boolean(r.manual_discount_amount) && (
+          <p className="ticket-discount">
+            {t("İndirim: −{discount}", { discount: currency(r.manual_discount_amount || 0) })}
+          </p>
+        )}
         <div className="ticket-data">
           <div>
             <span>{t("Toplam tur bedeli")}</span>

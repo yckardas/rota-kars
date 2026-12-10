@@ -231,6 +231,15 @@ export type PassengerDetail = {
   idNumber: string;
   gender: "K" | "E";
 };
+// Panelden yapılan manuel indirim (server/discounts.mjs). Tutar kuruş; yüzde girildiyse bilgi amaçlı.
+export type ManualDiscount = {
+  id: string;
+  amount: number;
+  percent: number | null;
+  reason: string;
+  created_at: number;
+  created_by: { id: string | null; name: string } | null;
+};
 export type Reservation = {
   ticket_token: string;
   // Onaylanan yasal belgeler (server/legal.mjs); Türkçe düz metin.
@@ -282,6 +291,12 @@ export type Reservation = {
   subtotal?: number;
   discount_amount?: number;
   discount_percent?: number;
+  // Panelden yapılan manuel indirimlerin toplamı (müşteriye de gelir).
+  manual_discount_amount?: number;
+  // Manuel indirim satırları: açıklama ve yapan yalnız panel yanıtında (müşteriye gelmez).
+  manual_discounts?: ManualDiscount[];
+  // Sözleşmenin kurulduğu an (onayda); geri almada panel uyarısı için.
+  contract_at?: number | null;
   // Oda/çocuk dökümü (konaklamalı turda; ayar kapalıysa null).
   party?: Party | null;
   coupon_id?: string | null;

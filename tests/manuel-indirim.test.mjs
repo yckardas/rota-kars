@@ -439,3 +439,66 @@ test("yeni rezervasyon indirim doğrulaması", async (t) => {
   assert.equal(pct.status, 201, JSON.stringify(pct.json));
   assert.equal(pct.json.total, 180000);
 });
+
+// ---- Task 5: müşteri belgeleri ----
+import { renderMail } from "../server/mail-template.mjs";
+
+test("indirimli kaydın ödeme oturumu ve ön bilgilendirmesi indirimi yazar", async (t) => {
+  const { call, book } = await fixture(t),
+    r = await book([1, 2]);
+  await call(dc(r), { amount: 50000, reason: REASON });
+  const s = await call("/payments/start", { reference: r.reference, email: "ayse@example.com" });
+  const id = s.json.redirectUrl.split("/").pop();
+  const session = await call(`/payments/sessions/${id}`);
+  assert.equal(session.status, 200, JSON.stringify(session.json));
+  assert.equal(session.json.summary.manualDiscount, 50000);
+  assert.match(session.json.documents.preInfo, /İndirim: -500,00 TL/);
+  assert.ok(!session.json.documents.preInfo.includes(REASON));
+});
+
+test("onayda kurulan sözleşme ve onay e-postası indirimi yazar", async (t) => {
+  const { call, book, store, mails } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  await call(dc(r), { amount: 20000, reason: REASON });
+  await store.workflow.confirm(r.reference);
+  const row = await store.db.one("reservations", { _id: r.id });
+  assert.match(row.contract_text, /indirim 200,00 TL/);
+  const [mail] = await mails("reservation_confirmed");
+  assert.equal(mail.ticket.discount, 20000);
+  const out = await renderMail({ ...mail, recipient: mail.recipient });
+  assert.match(out.html, /İndirim/);
+  assert.match(out.text, /İndirim: −200,00 TL/);
+});
+
+test("indirimsiz kayıtta belgeler değişmez", async (t) => {
+  const { book, store, mails } = await fixture(t),
+    r = await book([1, 2], { pay: 60000 });
+  await store.workflow.confirm(r.reference);
+  const row = await store.db.one("reservations", { _id: r.id });
+  assert.ok(!/indirim/i.test(row.contract_text.replace(/kupon indirimi/gi, "")));
+  const [mail] = await mails("reservation_confirmed");
+  assert.ok(!mail.ticket.discount);
+});
+
+test("özel iş ödeme özeti indirimi yazar", async (t) => {
+  const { call } = await fixture(t);
+  const created = await call("/admin/custom-jobs", {
+    type: "private_transfer",
+    title: "Havalimanı → Ani Ören Yeri",
+    startDate: "2026-10-20",
+    startTime: "10:00",
+    pickup: "Kars Harakani Havalimanı",
+    pax: 3,
+    amount: 500000,
+    paymentMode: "full",
+    name: "Ayşe Yılmaz",
+    phone: "05551112233",
+    email: "ayse@example.com",
+  });
+  const ref = created.json.reference;
+  await call(dc({ reference: ref }), { amount: 100000, reason: REASON });
+  const s = await call("/payments/start", { reference: ref, email: "ayse@example.com" });
+  assert.equal(s.status, 200, JSON.stringify(s.json));
+  const session = await call(`/payments/sessions/${s.json.redirectUrl.split("/").pop()}`);
+  assert.ok(session.json.documents.summary.some((l) => /İndirim: -1\.000,00 TL/.test(l)), JSON.stringify(session.json.documents.summary));
+});

@@ -253,6 +253,8 @@ export const booking: Record<string, string> = {
   "Referans numarası": "Reference number",
   "Üyelik indirimi: −{discount} · İndirim sonrası {total}":
     "Member discount: −{discount} · After discount {total}",
+  "İndirim: −{discount}": "Discount: −{discount}",
+  "İndirim": "Discount",
   "Toplam tur bedeli": "Total tour price",
   "Tercih edilen ilk ödeme": "Preferred first payment",
   "Net tahsilat": "Amount paid",

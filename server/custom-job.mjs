@@ -194,6 +194,7 @@ export function customDocuments(r, amount) {
     summary: [
       customJobTitle(r),
       ...customJobDetailLines(r, "tr", { note: false }),
+      ...(manualDiscountOf(r) ? [`İndirim: -${tl(manualDiscountOf(r))}`] : []),
       `Toplam: ${tl(r.total)}`,
       `Bu ödeme: ${tl(amount)}`,
     ],

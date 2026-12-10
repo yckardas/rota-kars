@@ -202,6 +202,8 @@ export async function createWorkflow(
             children: childrenDetail(r.children) || null,
             note: r.customer_note || null,
             total: r.total,
+            // Manuel indirim toplamı (bilet kartında "İndirim" satırı).
+            discount: manualDiscountOf(r) || null,
             paid: r.net_paid || 0,
             balance: r.balance_due ?? r.total,
             status: r.status === "confirmed" ? "confirmed" : "pending",

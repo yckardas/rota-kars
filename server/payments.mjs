@@ -556,6 +556,8 @@ export function createPayments(
           // Ek hizmetler: tutarın sözleşmedekinden neden farklı olduğunu açıklar.
           extras: extrasOf(r).map((e) => extraLine(e)),
           extrasEn: extrasOf(r).map((e) => extraLine(e, "en")),
+          // Panelden yapılan manuel indirimin toplamı (açıklama müşteriye gitmez).
+          manualDiscount: r.manual_discount_amount || 0,
           paymentMode: r.payment_mode,
           total: r.total,
           deposit: r.deposit,
@@ -576,7 +578,7 @@ export function createPayments(
                   // Rezervasyondan sonra ek hizmet eklendiyse (sözleşme henüz kurulmadıysa) güncel toplam gösterilir;
                   // kayıtlı metin kabul edilenin kaydı olarak olduğu gibi kalır.
                   preInfo:
-                    extrasOf(r).length > 0 && !r.contract_text
+                    (extrasOf(r).length > 0 || (r.manual_discount_amount || 0) > 0) && !r.contract_text
                       ? preInfoText(legal)
                       : r.pre_info_text || preInfoText(legal),
                   // Kalan ödemede sözleşme zaten kurulmuştur: kurulan metin gösterilir.
