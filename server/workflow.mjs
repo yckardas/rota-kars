@@ -969,6 +969,13 @@ export async function createWorkflow(
         if (!["pending_agency", "confirmed"].includes(r.status))
           throw new AppError(409, "Bu kayda indirim yapılamaz.");
         if (input.requestId && discountsOf(r).some((e) => e.id === input.requestId)) return r;
+        // Kart satışı bankada işlenirken (ödeme kilidi açık) indirim yapılmaz: ödeme kalan
+        // borcu aşacağı için kayda işlenemez, kart çekilmiş ama işlenmemiş kalırdı.
+        if (await db.one("payment_locks", { _id: r.reference, expires_at: { $gt: clock() } }))
+          throw new AppError(
+            409,
+            "Bu rezervasyonda kartla ödeme şu anda bankada işleniyor. Birkaç dakika sonra yeniden deneyin.",
+          );
         const amount = discountAmount(r.total, input),
           room = Math.max(0, r.total - r.net_paid);
         if (amount < 1) throw new AppError(400, "İndirim tutarı en az 0,01 TL olmalı.");

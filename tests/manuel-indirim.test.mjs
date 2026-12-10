@@ -681,3 +681,22 @@ test("KVKK: anonimleştirmede indirim açıklaması rezervasyondan ve denetim ka
   }
   assert.ok(!JSON.stringify(logs).includes(secret));
 });
+
+// ---- Son inceleme: kart satışı bankadayken indirim yapılmaz ----
+test("kart ödemesi bankada işlenirken indirim reddedilir; kilit dolunca açılır", async (t) => {
+  const { call, book, store, advance } = await fixture(t),
+    r = await book([1, 2]);
+  await store.db.insertIfAbsent("payment_locks", r.reference, {
+    attempt_id: "deneme-1",
+    expires_at: Date.parse("2026-10-17T06:30:00Z"),
+  });
+  const busy = await call(dc(r), { amount: 50000, reason: REASON });
+  assert.equal(busy.status, 409, JSON.stringify(busy.json));
+  assert.match(busy.json.message, /bankada işleniyor/);
+  assert.equal((await store.workflow.get(r.reference)).total, 200000);
+  advance(31 * 60000);
+  assert.equal(
+    (await call(dc(r), { amount: 50000, reason: REASON })).status,
+    201,
+  );
+});
