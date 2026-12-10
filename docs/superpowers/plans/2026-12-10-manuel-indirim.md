@@ -267,7 +267,7 @@ test("yeni rezervasyon indirim doğrulaması", async (t) => {
 - Modify: `server/legal.mjs` — `legalDataFromReservation` (≈420) `manualDiscount`; tur ön bilgilendirme / sözleşme fiyat satırları (≈236, ≈320) ve transfer karşılıkları (≈480–540): `İndirim: -${tl(data.manualDiscount)}`
 - Modify: `server/payments.mjs` — `session().summary.manualDiscount`; ön bilgilendirme yeniden üretme koşuluna `|| manualDiscountOf(r) > 0`; `customDocuments` toplamı yazıyorsa indirim satırı
 - Modify: `server/workflow.mjs` `notify` → `ticket.discount`; `server/mail-template.mjs` (≈99, ≈163, ≈196) "İndirim" satırı
-- Modify: `src/lib/types.ts` (`Reservation`: `manual_discount_amount?: number; manual_discounts?: ManualDiscount[]`, `ManualDiscount` tipi), `src/components/ReservationTicket.tsx`, `src/components/TransferTicket.tsx`, `src/pages/Payment.tsx` (`summary.manualDiscount`), `src/lib/en/booking.ts` (`"İndirim: −{discount}": "Discount: −{discount}"`, `"İndirim": "Discount"`)
+- Modify: `src/lib/types.ts` (`Reservation`: `manual_discount_amount?: number; manual_discounts?: ManualDiscount[]; contract_at?: number`, `ManualDiscount` tipi), `src/components/ReservationTicket.tsx`, `src/components/TransferTicket.tsx`, `src/pages/Payment.tsx` (`summary.manualDiscount`), `src/lib/en/booking.ts` (`"İndirim: −{discount}": "Discount: −{discount}"`, `"İndirim": "Discount"`)
 - Test: `tests/manuel-indirim.test.mjs`
 
 - [ ] **Step 1: Write the failing tests**
