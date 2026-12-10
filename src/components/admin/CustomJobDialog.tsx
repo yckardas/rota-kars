@@ -77,7 +77,8 @@ export function CustomJobDialog({
     [destination, setDestination] = useState(cj?.destination || ""),
     [pax, setPax] = useState(String(job?.pax || 1)),
     [vehicle, setVehicle] = useState(cj?.vehicle || ""),
-    [amount, setAmount] = useState(job ? String(job.total / 100) : ""),
+    // Düzenlemede tutar indirimsiz bedeldir (subtotal); manuel indirim sunucuda düşülür.
+    [amount, setAmount] = useState(job ? String((job.subtotal ?? job.total) / 100) : ""),
     [paymentMode, setPaymentMode] = useState<Mode>(
       job?.payment_mode || "on_tour",
     ),
