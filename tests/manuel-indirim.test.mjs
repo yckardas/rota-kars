@@ -113,6 +113,16 @@ async function fixture(t) {
     audits,
     addUser,
     advance: (ms) => (now += ms),
+    // Saat ileri alınınca yönetici oturumu düşer: sahip yeniden giriş yapar.
+    relogin: async () => {
+      cookie = (
+        await call(
+          "/admin/login",
+          { email: OWNER.email, password: OWNER.password },
+          { as: "" },
+        )
+      ).cookie;
+    },
   };
 }
 const dc = (r) => `/admin/reservations/${r.reference}/discounts`;
@@ -699,4 +709,150 @@ test("kart ödemesi bankada işlenirken indirim reddedilir; kilit dolunca açıl
     (await call(dc(r), { amount: 50000, reason: REASON })).status,
     201,
   );
+});
+
+// ---- Eksikler: ertelenen bulgular ve test boşlukları ----
+import { depositAfter } from "../server/discounts.mjs";
+
+test("yeni rezervasyonda acente indirim bildirimi tahsilattan sonraki kalanı yazar", async (t) => {
+  const { call, d, mails } = await fixture(t);
+  const res = await call(
+    "/admin/reservations",
+    phoneBooking(d, {
+      discount: { amount: 50000, reason: "Telefonda pazarlık" },
+      payment: { amount: 45000, method: "cash" },
+    }),
+  );
+  assert.equal(res.status, 201, JSON.stringify(res.json));
+  assert.equal(res.json.balance_due, 105000);
+  const [alert] = await mails("agency_manual_discount");
+  assert.match(alert.body, /Kalan: 1\.050,00 TL/);
+});
+
+test("aynı requestId farklı tutarla yeniden gelirse reddedilir", async (t) => {
+  const { call, book, store } = await fixture(t),
+    r = await book([1, 2]),
+    requestId = randomUUID();
+  assert.equal(
+    (await call(dc(r), { amount: 10000, reason: REASON, requestId })).status,
+    201,
+  );
+  const again = await call(dc(r), { amount: 20000, reason: REASON, requestId });
+  assert.equal(again.status, 409, JSON.stringify(again.json));
+  assert.match(again.json.message, /farklı bir tutarla/);
+  assert.equal((await store.workflow.get(r.reference)).total, 190000);
+});
+
+test("site rezervasyonu (acente yok) manuel indirim alamaz", async (t) => {
+  const { store, d } = await fixture(t),
+    h = await store.hold(d.id, [1, 2]);
+  const r = await store.reserve({
+    holdToken: h.token,
+    name: "Ayşe Yılmaz",
+    email: "ayse@example.com",
+    phone: "05551112233",
+    passengers: ["Yolcu 1", "Yolcu 2"],
+    paymentMode: "deposit",
+    manualDiscount: { amount: 50000, percent: null, reason: "Kendime indirim" },
+  });
+  assert.equal(r.total, 200000);
+  assert.ok(!r.manual_discount_amount);
+  assert.equal(
+    await store.db.count("reservation_audit", {
+      event: "manual_discount_added",
+    }),
+    0,
+  );
+});
+
+test("%100 indirimden sonra ekstra eklenince kapora modu korunur", async (t) => {
+  const { call, book } = await fixture(t),
+    r = await book([1]);
+  assert.equal(
+    (await call(dc(r), { amount: 100000, reason: REASON })).json.reservation
+      .total,
+    0,
+  );
+  const added = await call(rp(r, "extras"), {
+    extra: { type: "accommodation", label: "Otel, 2 gece", amount: 300000 },
+  });
+  assert.equal(added.status, 201, JSON.stringify(added.json));
+  assert.equal(added.json.reservation.total, 300000);
+  assert.equal(added.json.reservation.deposit, depositFor(300000));
+});
+
+test("kapora kuralı: ödeme türü önce, türü olmayan eski kayıtta eski kural", () => {
+  assert.equal(
+    depositAfter({ payment_mode: "on_tour", deposit: 0, total: 1000 }, 500),
+    0,
+  );
+  assert.equal(
+    depositAfter({ payment_mode: "full", deposit: 1000, total: 1000 }, 500),
+    500,
+  );
+  assert.equal(
+    depositAfter({ payment_mode: "deposit", deposit: 0, total: 0 }, 1000),
+    depositFor(1000),
+  );
+  assert.equal(depositAfter({ deposit: 1000, total: 1000 }, 500), 500);
+  assert.equal(
+    depositAfter({ deposit: 300, total: 1000 }, 500),
+    depositFor(500),
+  );
+});
+
+test("geç yolcu çıkarmada kesinti indirimsiz paydan, indirim kalanlarda kalır", async (t) => {
+  const { call, book, advance, relogin } = await fixture(t),
+    r = await book([1, 2], { pay: 60000, confirm: true });
+  assert.equal(
+    (await call(dc(r), { amount: 20000, reason: REASON })).json.reservation
+      .total,
+    180000,
+  );
+  advance(6 * 86400000); // kesintisiz iptal süresi (3 gün) geçti
+  await relogin();
+  const q = await call(rp(r, "removal-quote") + "?seats=2");
+  assert.equal(q.status, 200, JSON.stringify(q.json));
+  assert.equal(q.json.late, true);
+  assert.equal(q.json.share, 100000);
+  assert.equal(q.json.customer.fee, 30000);
+  assert.equal(q.json.customer.total, 110000);
+  const res = await call(rp(r, "remove-passengers"), { seats: [2] });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.reservation.total, 110000);
+  assert.equal(res.json.reservation.cancellation_fee, 30000);
+  assert.equal(res.json.reservation.manual_discount_amount, 20000);
+});
+
+test("kupon ve manuel indirim birlikte: yolcu çıkarmada kupon yüzdesi yeniden, manuel indirim aynen", async (t) => {
+  const { call, book, store } = await fixture(t),
+    r = await book([1, 2]);
+  // Yüzde 10 kuponlu kayıt (kupon tur bedeline uygulanır).
+  await store.db.update(
+    "reservations",
+    { _id: r.id },
+    {
+      discount_amount: 20000,
+      discount_percent: 10,
+      total: 180000,
+      deposit: depositFor(180000),
+    },
+  );
+  const got = (await call(dc(r), { amount: 30000, reason: REASON })).json
+    .reservation;
+  assert.equal(got.total, 150000);
+  assert.equal(got.discount_amount, 20000);
+  assert.equal(got.manual_discount_amount, 30000);
+  const res = await call(rp(r, "remove-passengers"), { seats: [2] });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  // Kalan tur bedeli 100000 − %10 kupon 10000 − manuel 30000.
+  assert.equal(res.json.reservation.total, 60000);
+  assert.equal(res.json.reservation.discount_amount, 10000);
+  assert.equal(res.json.reservation.manual_discount_amount, 30000);
+  const lookup = await call("/reservations/lookup", {
+    reference: r.reference,
+    email: "ayse@example.com",
+  });
+  assert.equal(lookup.json.discount_amount, 10000);
+  assert.equal(lookup.json.manual_discount_amount, 30000);
 });

@@ -72,12 +72,15 @@ export function DiscountDialog({
     setBusy(true);
     setError("");
     try {
-      await post(`/admin/reservations/${r.reference}/discounts`, {
-        ...body,
-        notify,
-        requestId,
-      });
-      feedback.ok(`İndirim uygulandı: −${currency(amount)}.`);
+      const res = await post<{ reservation: Reservation }>(
+        `/admin/reservations/${r.reference}/discounts`,
+        { ...body, notify, requestId },
+      );
+      // Bildirim sunucunun yazdığı tutarı gösterir (yüzde yuvarlaması ya da yeniden deneme).
+      const saved = res.reservation.manual_discounts?.find(
+        (x) => x.id === requestId,
+      );
+      feedback.ok(`İndirim uygulandı: −${currency(saved?.amount ?? amount)}.`);
       await onDone();
       onClose();
     } catch (err) {

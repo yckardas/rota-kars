@@ -105,7 +105,8 @@ Ortak yardımcılar:
 - `discountReason`: zod şeması. Metin baştan ve sondan kırpılır; **en az 5, en çok 300
   karakter** olmalı ve en az bir harf içermeli. Boş ya da kısa açıklama 400 ile reddedilir:
   "İndirim açıklaması en az 5 karakter olmalı."
-- Kapora (indirim ve geri alma için): önce ödeme türüne bakılır — `on_tour` → 0, `full` →
+- Kapora (indirim ve geri almada; PR incelemesinden sonra yolcu ekle/çıkar, taşıma ve ekstra
+  kalemde de): önce ödeme türüne bakılır — `on_tour` → 0, `full` →
   toplam, `deposit` → `depositFor(total)`; türü olmayan eski kayıtta mevcut kural
   (`r.deposit === r.total ? total : depositFor(total)`) kullanılır. Eski kural, toplam 0'a
   inip indirim geri alınınca kapora modunu yanlışlıkla tam ödemeye çevirirdi. Transfer
@@ -300,7 +301,9 @@ Ardından `npm test` (replset ve standalone), `npm run typecheck` ve `npm run bu
 
 - Açıklama en az 5, en çok 300 karakter olmalı ve en az bir harf içermeli.
 - KVKK anonimleştirmede açıklama her iki yerden silinir (bkz. 7).
-- Kapora indirim/geri almada ödeme türüne göre hesaplanır (eski kural yalnız yedek).
+- Kapora indirim/geri almada ödeme türüne göre hesaplanır (eski kural yalnız yedek). Toplam
+  0'a inmiş kayıtta kapora modu tam ödemeye dönmesin diye yolcu ekle/çıkar, taşıma ve ekstra
+  kalem de aynı kuralı kullanır.
 - Yüzdenin tabanı o anki toplamın tamamıdır (transfer ve ekstra dahil). Yeni rezervasyonda
   taban tur bedelidir.
 - İndirim, toplamı 0'a kadar indirebilir (ücretsiz). Tek sınır kalan bakiyedir.

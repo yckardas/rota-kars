@@ -223,7 +223,7 @@ test("tourBase yedek formülü manuel indirimi geri ekler", () => {
 ```
 
 - [ ] **Step 2: Run** `node --test --test-name-pattern="korunur|reddedilir|tourBase yedek" tests/manuel-indirim.test.mjs` → FAIL.
-- [ ] **Step 3: Implement** spec bölüm 3 tablosu: her yerde `D = manualDiscountOf(r)`; `additionPlan` ve `move` (başka sefer) toplamına `− D` + `assertNonNegative`; `removalPlan`'da `share = r.total + D − oldFee − ex − base`, `total = base + ex + oldFee + fee − D`, `assertNonNegative` (kesinti indirimsiz pay üzerinden); `extraTotals` yalnız `assertNonNegative`; `tourBase` `+ (r.manual_discount_amount || 0)`; özel işte `total = input.amount − D`, `input.amount < D` → 409 `DISCOUNT_TOO_BIG`, `subtotal: input.amount`. Bu işlemlerin kendi kapora kuralı değişmez.
+- [ ] **Step 3: Implement** spec bölüm 3 tablosu: her yerde `D = manualDiscountOf(r)`; `additionPlan` ve `move` (başka sefer) toplamına `− D` + `assertNonNegative`; `removalPlan`'da `share = r.total + D − oldFee − ex − base`, `total = base + ex + oldFee + fee − D`, `assertNonNegative` (kesinti indirimsiz pay üzerinden); `extraTotals` yalnız `assertNonNegative`; `tourBase` `+ (r.manual_discount_amount || 0)`; özel işte `total = input.amount − D`, `input.amount < D` → 409 `DISCOUNT_TOO_BIG`, `subtotal: input.amount`. (PR incelemesinden sonra: bu işlemler de kaporayı `depositAfter` ile hesaplar.)
 - [ ] **Step 4: Run** `node --test tests/manuel-indirim.test.mjs tests/ekstra-kalem.test.mjs tests/ozel-is.test.mjs` → PASS.
 - [ ] **Step 5: Commit** — "Manuel indirim: yolcu ekle/çıkar, taşıma, ekstra ve özel iş indirimi korur"
 

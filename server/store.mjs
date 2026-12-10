@@ -510,12 +510,14 @@ export async function openStore(
           // İsteğe bağlı transfer: tur ayarındaki grup fiyatı, kişi sayısına göre.
           // Kupon yalnız tur bedeline uygulanır; transfer toplamın üstüne eklenir.
           pricedTransfer = priceTransfer((await operations.get(d.tour_id)).transfer, transfer, seats.length),
-          total = discounted.total + (pricedTransfer?.amount || 0) - (manualDiscount?.amount || 0),
-          discountEntry = manualDiscount && {
+          // Manuel indirim yalnız panelden (acente) gelir; site rezervasyonunda yok sayılır.
+          applied = agent ? manualDiscount : null,
+          total = discounted.total + (pricedTransfer?.amount || 0) - (applied?.amount || 0),
+          discountEntry = applied && {
             id: randomUUID(),
-            amount: manualDiscount.amount,
-            percent: manualDiscount.percent ?? null,
-            reason: manualDiscount.reason,
+            amount: applied.amount,
+            percent: applied.percent ?? null,
+            reason: applied.reason,
             created_at: clock(),
             created_by: agent ? { id: agent.id || null, name: agent.name || agent.email || "" } : null,
           },
@@ -648,8 +650,6 @@ export async function openStore(
               ? { amount: discount, percent: input.discount.percent ?? null, reason: input.discount.reason }
               : null,
           });
-          if (discount)
-            await workflow.noteDiscount(r, r.manual_discounts[0], { totalBefore: r.total + discount, totalAfter: r.total });
           if (input.payment)
             await workflow.payment(r.reference, {
               amount: input.payment.amount,
@@ -660,7 +660,14 @@ export async function openStore(
               kind: "payment",
             });
           if (input.confirm) await workflow.confirm(r.reference, { belowDeposit: Boolean(input.belowDeposit) });
-          return workflow.get(r.reference);
+          const created = await workflow.get(r.reference);
+          // İndirim bildirimi tahsilat ve onaydan sonra: "Kalan" satırı güncel bakiyeyi yazar.
+          if (discount)
+            await workflow.noteDiscount(created, created.manual_discounts[0], {
+              totalBefore: created.total + discount,
+              totalAfter: created.total,
+            });
+          return created;
         } catch (error) {
           if (r) {
             await db.remove("payment_ledger", { reservation_id: r.id });

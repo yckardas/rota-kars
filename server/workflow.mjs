@@ -362,7 +362,7 @@ export async function createWorkflow(
       party: after.party,
       transfer,
       total,
-      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+      deposit: depositAfter(r, total),
     };
   };
   // Yolcu çıkarma (kısmi iptal) hesabı. Kişi başı bedel kayıttaki sözleşme fiyatıdır (tur
@@ -437,7 +437,7 @@ export async function createWorkflow(
       fee,
       total,
       // Turda ödenecek kayıt kapora istemez; tam ödeme tam, kapora %30 kalır.
-      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+      deposit: depositAfter(r, total),
       // Yeni bedeli aşan tahsilat iade edilebilir.
       refund: Math.max(0, r.net_paid - total),
     };
@@ -455,7 +455,7 @@ export async function createWorkflow(
     return {
       extras_amount,
       total,
-      deposit: r.payment_mode === "on_tour" ? 0 : r.deposit === r.total ? total : depositFor(total),
+      deposit: depositAfter(r, total),
       refundable: Math.max(0, r.net_paid - total),
     };
   };
@@ -968,7 +968,16 @@ export async function createWorkflow(
         const r = await api.get(reference);
         if (!["pending_agency", "confirmed"].includes(r.status))
           throw new AppError(409, "Bu kayda indirim yapılamaz.");
-        if (input.requestId && discountsOf(r).some((e) => e.id === input.requestId)) return r;
+        // Aynı istek yeniden gelirse (çift tıklama, ağ hatası) ikinci indirim yazılmaz; aynı kimlikle
+        // farklı tutar ya da açıklama gelirse ilk kayıt korunur ve istek reddedilir.
+        const repeat = input.requestId && discountsOf(r).find((e) => e.id === input.requestId);
+        if (repeat) {
+          if (repeat.amount === discountAmount(r.total + repeat.amount, input) && repeat.reason === input.reason) return r;
+          throw new AppError(
+            409,
+            `Bu indirim isteği daha önce farklı bir tutarla kaydedildi (−${tl(repeat.amount)} TL). Listeyi kontrol edin; yeni indirim için pencereyi yeniden açın.`,
+          );
+        }
         // Kart satışı bankada işlenirken (ödeme kilidi açık) indirim yapılmaz: ödeme kalan
         // borcu aşacağı için kayda işlenemez, kart çekilmiş ama işlenmemiş kalırdı.
         if (await db.one("payment_locks", { _id: r.reference, expires_at: { $gt: clock() } }))
@@ -1186,13 +1195,7 @@ export async function createWorkflow(
             discount_amount: subtotal - tourTotal,
             total,
             // Turda ödenecek kayıt kapora istemez; tam ödeme tam, kapora %30 kalır.
-            deposit: sameDeparture
-              ? r.deposit
-              : r.payment_mode === "on_tour"
-                ? 0
-                : r.deposit === r.total
-                  ? total
-                  : depositFor(total),
+            deposit: sameDeparture ? r.deposit : depositAfter(r, total),
             expires_at: expires,
           },
         );
