@@ -16,6 +16,7 @@ import { SeatMap } from "../SeatMap";
 import { groupSizes, vehicleTag } from "./vehicleGroup";
 import { PassengerIdFields, detailFrom, emptyId, idProblem, type IdDraft } from "./PassengerIdFields";
 import { useFeedback } from "./feedback";
+import { DiscountFields, discountBody, discountFromDraft, emptyDiscount, reasonOk, type DiscountDraft } from "./DiscountFields";
 
 const waNumber = (phone: string) => {
   const digits = phone.replace(/\D/g, "");
@@ -62,6 +63,8 @@ export function NewReservation({
     [amount, setAmount] = useState(""),
     [method, setMethod] = useState<"cash" | "bank_transfer" | "pos">("cash"),
     [confirm, setConfirm] = useState(true),
+    // Manuel indirim (isteğe bağlı): tutar girilirse açıklama zorunlu.
+    [discount, setDiscount] = useState<DiscountDraft>(emptyDiscount),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [result, setResult] = useState<Reservation | null>(null);
@@ -91,7 +94,11 @@ export function NewReservation({
   }, [departureId]);
   const sizes = groupSizes(departures);
   const departure = departures.find((d) => d.id === departureId),
-    total = (departure?.price || 0) * selected.length,
+    // Tur bedeli (indirim öncesi) ve indirimli toplam: kapora, tahsilat ve düğme indirimli toplamla.
+    subtotal = (departure?.price || 0) * selected.length,
+    discountCalc = discountFromDraft(discount, subtotal),
+    discountAmount = discountCalc && discountCalc.amount >= 1 && discountCalc.amount <= subtotal ? discountCalc.amount : 0,
+    total = subtotal - discountAmount,
     tourName = (id: string) => catalog.tours.find((t) => t.id === id)?.name || id;
   // Yolcu adı alanları koltuk sayısını izler; ilki iletişim kişisiyle dolar.
   const names = useMemo(
@@ -106,6 +113,12 @@ export function NewReservation({
     const drafts = selected.map((seat) => ids[seat] || emptyId),
       problem = drafts.map((d, i) => idProblem(d, `Koltuk ${selected[i]}`)).find(Boolean);
     if (problem) return setError(problem);
+    const discountPayload = discount.value.trim() ? discountBody(discount, subtotal) : null;
+    if (discount.value.trim()) {
+      if (!discountPayload || !discountAmount)
+        return setError(`Geçerli bir indirim girin (en çok tur bedeli ${currency(subtotal)}).`);
+      if (!reasonOk(discount.reason)) return setError("İndirim açıklaması en az 5 karakter olmalı.");
+    }
     const amountKurus = Math.round(Number(String(amount).replace(",", ".")) * 100),
       paidKurus = paid && amountKurus > 0 ? amountKurus : 0,
       pct = catalog.payment?.depositPercent ?? 30,
@@ -136,6 +149,7 @@ export function NewReservation({
         paymentMode,
         notes: String(f.get("notes") || "").trim(),
         ...(paidKurus ? { payment: { amount: paidKurus, method } } : {}),
+        ...(discountPayload ? { discount: discountPayload } : {}),
         confirm,
         belowDeposit,
       });
@@ -211,7 +225,10 @@ export function NewReservation({
           <div className="new-reservation-seats">
             <SeatMap vehicle={seatData.vehicle} seats={seatData.seats} selected={selected} onSelect={toggleSeat} />
             <p className="muted">
-              {selected.length ? `Seçilen koltuk: ${selected.join(", ")} · Tutar ${currency(total)}` : "Koltuk seçin."}
+              {selected.length
+                ? `Seçilen koltuk: ${selected.join(", ")} · Tutar ${currency(subtotal)}` +
+                  (discountAmount ? ` · İndirimli ${currency(total)}` : "")
+                : "Koltuk seçin."}
               {prefill?.guests ? ` Talepte ${prefill.guests} kişi.` : ""}
             </p>
           </div>
@@ -260,6 +277,12 @@ export function NewReservation({
                 />
               </div>
             ))}
+          </fieldset>
+        )}
+        {selected.length > 0 && (
+          <fieldset className="passenger-fields">
+            <legend>İndirim (isteğe bağlı)</legend>
+            <DiscountFields value={discount} onChange={setDiscount} base={subtotal} max={subtotal} name="new-reservation-discount" />
           </fieldset>
         )}
         <fieldset className="choice-row">
