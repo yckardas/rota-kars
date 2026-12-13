@@ -245,6 +245,24 @@ function invoiceLine(l, n) {
   );
 }
 
+/** Belge düzeyi KDV özeti: yazılan kalemlerden, (oran, muafiyet kodu) çiftine göre. */
+function taxGroups(lines) {
+  const groups = new Map();
+  for (const l of lines) {
+    const key = `${l.rate}:${l.exemption?.code ?? ""}`;
+    const g = groups.get(key) ?? {
+      rate: l.rate,
+      exemption: l.exemption,
+      net: 0,
+      vat: 0,
+    };
+    g.net += l.net;
+    g.vat += l.vat;
+    groups.set(key, g);
+  }
+  return [...groups.values()].sort((a, b) => a.rate - b.rate);
+}
+
 // --- belge -----------------------------------------------------------------------------------
 
 /** e-Arşiv işaretleri: gönderim tipi ve internet satışı bilgileri (NES'te canlı doğrulanmış kodlar). */
@@ -266,16 +284,22 @@ export function buildInvoiceUbl(input) {
   // indirimlerin bilgi amaçlı toplamı; Payable = TaxInclusive.
   const allowanceTotal = lines.reduce((a, l) => a + allowanceOf(l), 0);
   const eArchiveRefs =
-    profile === "EARSIVFATURA" && online
+    profile === "EARSIVFATURA"
       ? eArchiveReference("ELEKTRONIK", issued.date, "EXT_SEND_METHOD") +
-        eArchiveReference(".", issued.date, "EXT_IS_ONLINE_SALE") +
-        eArchiveReference(online.website, issued.date, "EXT_ONLINE_STORE_URL") +
-        eArchiveReference(
-          online.paymentMethod,
-          issued.date,
-          "EXT_PAYMENT_METHOD",
-        ) +
-        eArchiveReference(paid, issued.date, "EXT_PAYMENT_DATE")
+        (online
+          ? eArchiveReference(".", issued.date, "EXT_IS_ONLINE_SALE") +
+            eArchiveReference(
+              online.website,
+              issued.date,
+              "EXT_ONLINE_STORE_URL",
+            ) +
+            eArchiveReference(
+              online.paymentMethod,
+              issued.date,
+              "EXT_PAYMENT_METHOD",
+            ) +
+            eArchiveReference(paid, issued.date, "EXT_PAYMENT_DATE")
+          : "")
       : "";
   const paymentMeans =
     profile === "EARSIVFATURA" && online
@@ -310,13 +334,8 @@ export function buildInvoiceUbl(input) {
     `<cac:AccountingSupplierParty><cac:Party>${sellerParty(input.seller)}</cac:Party></cac:AccountingSupplierParty>` +
     `<cac:AccountingCustomerParty><cac:Party>${buyerParty(input.buyer, profile)}</cac:Party></cac:AccountingCustomerParty>` +
     paymentMeans +
-    `<cac:TaxTotal>${amount("cbc:TaxAmount", amounts.vat)}${amounts.byRate
-      .map((b) => {
-        const ex = lines.find(
-          (l) => l.rate === b.rate && l.exemption,
-        )?.exemption;
-        return taxSubtotal(b.net, b.vat, b.rate, ex);
-      })
+    `<cac:TaxTotal>${amount("cbc:TaxAmount", amounts.vat)}${taxGroups(lines)
+      .map((g) => taxSubtotal(g.net, g.vat, g.rate, g.exemption))
       .join("")}</cac:TaxTotal>` +
     "<cac:LegalMonetaryTotal>" +
     amount("cbc:LineExtensionAmount", amounts.net) +

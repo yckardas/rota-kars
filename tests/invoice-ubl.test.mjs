@@ -110,7 +110,11 @@ test("bireysel e-Arşiv: 11111111111, varsayılan adres, EXT_IS_ONLINE_SALE onli
   assert.doesNotMatch(xml, /Delivery|Despatch|Carrier/);
 
   const none = buildInvoiceUbl(input({ online: null }));
-  assert.doesNotMatch(none, /EXT_/);
+  assert.match(none, /<cbc:DocumentTypeCode>EXT_SEND_METHOD</);
+  assert.doesNotMatch(
+    none,
+    /EXT_IS_ONLINE_SALE|EXT_ONLINE_STORE_URL|EXT_PAYMENT_METHOD|EXT_PAYMENT_DATE/,
+  );
   assert.doesNotMatch(none, /PaymentMeans/);
   assert.match(none, /<cac:OrderReference><cbc:ID>RK-1001<\/cbc:ID>/);
 });
@@ -250,4 +254,52 @@ test("ödenecek tutarı 0 olan kalem XML'e yazılmaz, toplamlar değişmez", () 
     () => buildInvoiceUbl(input({ amounts: { ...base, lines: [free] } })),
     codeOf("empty_invoice"),
   );
+});
+
+const line = (o) => ({
+  name: "K",
+  category: "other",
+  rate: 0,
+  exemption: { code: "301", reason: "A" },
+  gross: 1000,
+  discount: 0,
+  net: 1000,
+  vat: 0,
+  ...o,
+});
+const docTotals = (xml) => {
+  const start = xml.indexOf("</cac:AccountingCustomerParty>");
+  return xml.slice(start, xml.indexOf("<cac:LegalMonetaryTotal>"));
+};
+
+test("aynı oranda farklı muafiyet kodları ayrı TaxSubtotal olur", () => {
+  const lines = [
+    line({ gross: 1000, net: 1000 }),
+    line({ exemption: { code: "351", reason: "B" }, gross: 500, net: 500 }),
+  ];
+  const amounts = {
+    lines,
+    net: 1500,
+    vat: 0,
+    payable: 1500,
+    byRate: [{ rate: 0, net: 1500, vat: 0 }],
+  };
+  const doc = docTotals(buildInvoiceUbl(input({ amounts })));
+  const subs = doc.match(/<cac:TaxSubtotal>.*?<\/cac:TaxSubtotal>/g);
+  assert.equal(subs.length, 2);
+  assert.match(subs[0], /TaxableAmount currencyID="TRY">10\.00<.*>301</);
+  assert.match(subs[1], /TaxableAmount currencyID="TRY">5\.00<.*>351</);
+});
+
+test("tek kalemi atılan oran grubu için TaxSubtotal yazılmaz ve hata atılmaz", () => {
+  const base = amountsOf({ kind: "tour", total: 100000 });
+  const dropped = line({ gross: 5000, discount: 5000, net: 0 });
+  const amounts = {
+    ...base,
+    lines: [...base.lines, dropped],
+    byRate: [{ rate: 0, net: 0, vat: 0 }, ...base.byRate],
+  };
+  const doc = docTotals(buildInvoiceUbl(input({ amounts })));
+  assert.equal(doc.match(/<cac:TaxSubtotal>/g).length, 1);
+  assert.doesNotMatch(doc, /TaxExemption/);
 });
