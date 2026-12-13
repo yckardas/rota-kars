@@ -1764,8 +1764,17 @@ export function createApp(
       const reference = q.params.reference,
         before = await store.workflow.get(reference);
       await checkRefund(q, reference, refund, before.net_paid);
-      const cancelled = await store.workflow.cancel(reference, { refundNote: refundNote(refund) });
-      const refundResult = await settleRefund(q, reference, refund);
+      const cancelled = await store.workflow.cancel(reference, {
+        refundNote: refundNote(refund),
+        // İadeli iptalde fatura kontrolü iade denemesinden sonra yapılır (başarılı ya da değil).
+        invoicing: !refund,
+      });
+      let refundResult;
+      try {
+        refundResult = await settleRefund(q, reference, refund);
+      } finally {
+        if (refund) await store.workflow.touched(reference);
+      }
       r.json({
         reservation: await receipt(refund ? await store.workflow.get(reference) : cancelled, q, env),
         refund: refundResult,

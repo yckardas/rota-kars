@@ -4,7 +4,9 @@
 // kalınca ekibe uyarı gider. Fatura işindeki hata tahsilatı bozmaz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { once } from "node:events";
 import { openStore } from "../server/store.mjs";
+import { createApp } from "../server/app.mjs";
 import { invoiceUuid } from "../server/invoice-ubl.mjs";
 import { VAT_KEYS } from "../server/invoice-amounts.mjs";
 
@@ -290,7 +292,7 @@ test("pre_launch rezervasyona ekstra eklenince düzeltme uyarısı gider, fatura
   );
   assert.equal(
     alert.dedupe_key,
-    `agency:ekip@rotakars.test:invoice-correction:${r.reference}:175000:false`,
+    `agency:ekip@rotakars.test:invoice-correction:test:${r.reference}:175000:false`,
   );
   assert.match(alert.action_url, new RegExp(`ref=${r.reference}$`));
   // Fark ödenince ek fatura kesilmez; kayıt pre_launch kalır, uyarı tekrarlanmaz.
@@ -330,7 +332,7 @@ test("kaporası alıkonarak iptal edilen rezervasyon faturasız tahsilat uyarıs
   assert.match(list[0].body, /Faturasız tahsilat: 450,00 TL/);
   assert.equal(
     list[0].dedupe_key,
-    `agency:ekip@rotakars.test:invoice-unbilled:${r.reference}:45000`,
+    `agency:ekip@rotakars.test:invoice-unbilled:test:${r.reference}:45000`,
   );
   assert.equal((await invoices()).length, 0, "fatura kaydı açılmaz");
   await s.invoicing.consider(r.reference);
@@ -505,4 +507,119 @@ test("consider hatası ödeme kaydını bozmaz", async (t) => {
   assert.equal(logged[0].level, "error");
   assert.equal(logged[0].message, "fatura işi çöktü");
   assert.equal(await s.invoicing.recordFor(r.id), null);
+});
+
+test("panelden iadeyle iptal faturasız tahsilat uyarısı üretmez; kapora alıkonarak iptal üretir", async (t) => {
+  let now = Date.parse("2026-10-17T06:00:00Z");
+  const env = {
+      ADMIN_PASSWORD: "ilk-kurulum-parolasi",
+      SITE_URL: "https://rotakarsturizm.com",
+      PAYMENT_PROVIDER: "test",
+      AGENCY_EMAIL: "ekip@rotakars.test",
+    },
+    store = await openStore(":memory:", { clock: () => now, env }),
+    server = createApp(store, { env }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(async () => {
+    await new Promise((r) => server.close(r));
+    await store.db.close();
+  });
+  const base = `http://127.0.0.1:${server.address().port}/api`;
+  let cookie = "";
+  const call = async (path, body) => {
+    const r = await fetch(base + path, {
+      method: "POST",
+      body: JSON.stringify(body),
+      headers: {
+        "Content-Type": "application/json",
+        "X-Rota-Client": "web",
+        Cookie: cookie,
+      },
+    });
+    return {
+      status: r.status,
+      json: await r.json().catch(() => null),
+      cookie: r.headers.get("set-cookie")?.split(";")[0],
+    };
+  };
+  cookie = (await call("/admin/login", { password: "ilk-kurulum-parolasi" }))
+    .cookie;
+  cookie = (
+    await call("/admin/users", {
+      email: "sahip@rotakars.test",
+      name: "Sahip",
+      password: "sahip-parolasi-2026",
+      role: "owner",
+    })
+  ).cookie;
+  const d = await store.departures.save({
+    tourId: "ani-cildir",
+    date: "2026-10-20",
+    startTime: "09:00",
+    pickup: "Kars Garı",
+    guideName: "Rehber",
+    guidePhone: "05550000000",
+    price: 150000,
+    vehicleModel: "vip-midibus",
+    passengerSeats: 18,
+    active: true,
+  });
+  await store.invoicing.saveSettings({ mode: "draft", vat: VAT }, OWNER);
+  now += MINUTE;
+  const book = (seat) =>
+    store.adminReserve(
+      {
+        departureId: d.id,
+        seats: [seat],
+        name: "Ayşe Yılmaz",
+        phone: "05551112233",
+        email: "ayse@example.com",
+        passengers: ["Yolcu " + seat],
+        paymentMode: "deposit",
+        notes: "",
+        confirm: false,
+        payment: { amount: 45000, method: "cash" },
+      },
+      AGENT,
+    );
+  const unbilled = async () =>
+    (await store.db.find("notification_outbox", {})).filter(
+      (m) => m.kind === "agency_invoice_unbilled",
+    );
+  const refunded = await book(1),
+    kept = await book(2);
+  // Kontrol anında kayıttaki net tahsilat.
+  const calls = [];
+  store.workflow.useInvoicing(async (reference) => {
+    const r = await store.workflow.get(reference, { fresh: false });
+    calls.push([reference, r.net_paid]);
+    await store.invoicing.consider(reference);
+  });
+  // Kapora nakit olarak tümüyle iade edilir: kontrol, kapora kayıttayken hiç çalışmaz.
+  const cancelled = await call(
+    `/admin/reservations/${refunded.reference}/cancel`,
+    { refund: { amount: 45000, method: "cash" } },
+  );
+  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.json));
+  assert.equal(cancelled.json.reservation.status, "cancelled");
+  assert.equal(cancelled.json.reservation.net_paid, 0);
+  assert.equal(cancelled.json.refund.status, "succeeded");
+  assert.ok(calls.length >= 1);
+  assert.deepEqual(
+    calls.filter(([ref, net]) => ref !== refunded.reference || net !== 0),
+    [],
+  );
+  assert.deepEqual(await unbilled(), []);
+  // İadesiz iptal: kapora alıkonur, uyarı gider.
+  calls.length = 0;
+  const retained = await call(
+    `/admin/reservations/${kept.reference}/cancel`,
+    {},
+  );
+  assert.equal(retained.status, 200, JSON.stringify(retained.json));
+  assert.deepEqual(calls, [[kept.reference, 45000]]);
+  const list = await unbilled();
+  assert.equal(list.length, 1);
+  assert.match(list[0].subject, new RegExp(kept.reference));
+  assert.match(list[0].body, /Faturasız tahsilat: 450,00 TL/);
 });

@@ -214,7 +214,7 @@ export async function createInvoicing(
     const billed = rec.correction?.total ?? rec.billed_total;
     return alert(r, {
       kind: "invoice_correction",
-      dedupeKey: `invoice-correction:${r.reference}:${invoiceKey(r)}`,
+      dedupeKey: `invoice-correction:${nesEnv}:${r.reference}:${invoiceKey(r)}`,
       title: "Fatura düzeltmesi gerekli",
       subject: `Fatura düzeltmesi gerekli: ${r.reference}`,
       lines: [
@@ -230,7 +230,7 @@ export async function createInvoicing(
   const unbilledAlert = (r) =>
     alert(r, {
       kind: "invoice_unbilled",
-      dedupeKey: `invoice-unbilled:${r.reference}:${r.net_paid}`,
+      dedupeKey: `invoice-unbilled:${nesEnv}:${r.reference}:${r.net_paid}`,
       title: "Faturasız tahsilat",
       subject: `Faturasız tahsilat: ${r.reference} · ${tl(r.net_paid)}`,
       lines: [

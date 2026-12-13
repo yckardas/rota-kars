@@ -1101,8 +1101,10 @@ export async function createWorkflow(
       });
     },
     // refundNote: panelde iptalle birlikte iade de yapılıyorsa müşteriye giden e-postada
-    // "iade ayrıca yürütülür" yerine yazılır.
-    async cancel(reference, { refundNote = "" } = {}) {
+    // "iade ayrıca yürütülür" yerine yazılır. invoicing: false → fatura kontrolü burada yapılmaz;
+    // iadeli iptalde panel ucu iadeden sonra çağırır (kapora henüz kayıttayken "faturasız
+    // tahsilat" uyarısı yanlış çıkmasın).
+    async cancel(reference, { refundNote = "", invoicing = true } = {}) {
       return tx(async () => {
         await cleanup();
         const r = await api.get(reference);
@@ -1113,7 +1115,7 @@ export async function createWorkflow(
         await db.remove("seat_locks", { owner: r.reference });
         await members.releaseCoupons();
         await audit(r, "cancelled", { refundDue: r.net_paid });
-        await touched(reference);
+        if (invoicing) await touched(reference);
         const updated = await api.get(reference);
         await notify(
           updated,
