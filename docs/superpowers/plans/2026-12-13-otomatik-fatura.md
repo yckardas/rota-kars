@@ -43,7 +43,7 @@
 
 ---
 
-### Görev 1: Fatura bilgisi şeması ve VKN doğrulaması
+### Task 1: Fatura bilgisi şeması ve VKN doğrulaması
 
 **Dosyalar:**
 - Oluştur: `server/invoice-info.mjs`, `src/lib/vkn.ts`
@@ -96,7 +96,7 @@ test("src/lib/vkn.ts sunucuyla aynı sonucu verir", () => { /* import from "../s
 - [ ] **Adım 4:** Aynı komut. Beklenen: PASS.
 - [ ] **Adım 5:** Commit: "Fatura bilgisi şeması ve VKN doğrulaması".
 
-### Görev 2: Kalemler ve KDV hesabı
+### Task 2: Kalemler ve KDV hesabı
 
 **Dosyalar:**
 - Oluştur: `server/invoice-amounts.mjs`. Peynisar'daki `src/e-archive-amounts.ts`'ten uyarlanır; 0f3333c düzeltmesi dahil.
@@ -155,7 +155,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
 - [ ] **Adım 4:** Çalıştırın. Beklenen: PASS.
 - [ ] **Adım 5:** Commit: "Fatura kalemleri ve KDV hesabı".
 
-### Görev 3: UBL-TR XML üretici (e-Arşiv ve e-Fatura)
+### Task 3: UBL-TR XML üretici (e-Arşiv ve e-Fatura)
 
 **Dosyalar:**
 - Oluştur: `server/invoice-ubl.mjs`. Peynisar'daki `src/e-archive-ubl.ts`'ten uyarlanır.
@@ -196,7 +196,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
 - [ ] **Adım 4:** Çalıştırın. Beklenen: PASS.
 - [ ] **Adım 5:** Commit: "UBL-TR fatura XML üretici".
 
-### Görev 4: NES istemcisi
+### Task 4: NES istemcisi
 
 **Dosyalar:**
 - Oluştur: `server/nes.mjs`. Peynisar'daki `src/nes.ts` ve `src/config.ts` (NES kısmı) ile 7021774 ve 154693a düzeltmelerinden uyarlanır.
@@ -238,7 +238,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
 - [ ] **Adım 5:** Çalıştırın. Beklenen: PASS.
 - [ ] **Adım 6:** Commit: "NES istemcisi (e-Arşiv ve e-Fatura)".
 
-### Görev 5: Fatura kaydı, ayarlar ve tetik (NES'siz)
+### Task 5: Fatura kaydı, ayarlar ve tetik (NES'siz)
 
 **Dosyalar:**
 - Oluştur: `server/invoicing.mjs`
@@ -306,7 +306,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
 - [ ] **Adım 4:** Bu dosyayı ve `npm test` ile ilgili mevcut testleri (`workflow`, `admin-booking`, `manuel-indirim`) çalıştırın. Beklenen: PASS.
 - [ ] **Adım 5:** Commit: "Fatura kaydı, ayarlar ve tam ödeme tetiği".
 
-### Görev 6: İşleyici: NES'e gönderim, yeniden deneme, taslak takibi
+### Task 6: İşleyici: NES'e gönderim, yeniden deneme, taslak takibi
 
 **Dosyalar:**
 - Değiştir: `server/invoicing.mjs`, `server/index.mjs`
@@ -362,7 +362,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
 - [ ] **Adım 4:** Çalıştırın. Beklenen: PASS.
 - [ ] **Adım 5:** Commit: "Fatura işleyicisi: NES'e gönderim, yeniden deneme, taslak takibi".
 
-### Görev 7: Rezervasyona fatura bilgisinin girilmesi
+### Task 7: Rezervasyona fatura bilgisinin girilmesi
 
 **Dosyalar:**
 - Değiştir:
@@ -391,7 +391,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
 - [ ] **Adım 4:** Çalıştırın. Beklenen: PASS. Ardından `npm test`.
 - [ ] **Adım 5:** Commit: "Rezervasyonlarda şirket fatura bilgisi".
 
-### Görev 8: Panel ve müşteri API'si
+### Task 8: Panel ve müşteri API'si
 
 **Dosyalar:**
 - Oluştur: `server/invoicing-api.mjs`. `attachInvoicingApi(app, { store, env, route, requireAdmin, requireMember })` imzası, `attachTransferApi` düzeninde.
@@ -433,7 +433,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
 - [ ] **Adım 4:** Çalıştırın. Beklenen: PASS. Ardından `npm test`.
 - [ ] **Adım 5:** Commit: "Fatura panel ve müşteri API'si".
 
-### Görev 9: Müşteri ve panel formlarında fatura alanları
+### Task 9: Müşteri ve panel formlarında fatura alanları
 
 **Dosyalar:**
 - Oluştur: `src/components/InvoiceFields.tsx`
@@ -456,7 +456,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
   - panelde yeni rezervasyon ve özel iş diyaloğunda alanlar var.
 - [ ] **Adım 4:** Commit: "Formlara şirket fatura alanları".
 
-### Görev 10: Panelde fatura kartı, filtre ve ayarlar
+### Task 10: Panelde fatura kartı, filtre ve ayarlar
 
 **Dosyalar:**
 - Oluştur:
@@ -483,7 +483,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
   - "Fatura sorunlu" filtresi çalışıyor.
 - [ ] **Adım 4:** Commit: "Panelde fatura kartı, filtre ve ayarlar".
 
-### Görev 11: Müşteri sayfasında "Faturayı indir"
+### Task 11: Müşteri sayfasında "Faturayı indir"
 
 **Dosyalar:**
 - Değiştir: `src/pages/OtherPages.tsx`.
@@ -497,7 +497,7 @@ test("toplamı 0 olan rezervasyon empty_invoice fırlatır", ...);
 - [ ] **Adım 3:** Tarayıcıda doğrulayın: test ortamında düğme görünmüyor, `available` true dönen bir kayıtta görünüyor ve PDF iniyor. Sahte NES ile dev sunucusunda denenir.
 - [ ] **Adım 4:** Commit: "Müşteri sayfasında fatura indirme".
 
-### Görev 12: Yasal metinler ve belgeler
+### Task 12: Yasal metinler ve belgeler
 
 **Dosyalar:**
 - Değiştir:
