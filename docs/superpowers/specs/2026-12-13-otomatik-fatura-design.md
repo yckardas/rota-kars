@@ -1,6 +1,6 @@
 # Otomatik fatura (NES e-Arşiv / e-Fatura): tasarım
 
-Tarih: 2026-12-13 · Durum: taslak, kullanıcı onayı bekliyor
+Tarih: 2026-12-13 · Durum: onaylandı (2026-12-13)
 
 ## Amaç ve neden
 
