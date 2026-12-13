@@ -429,6 +429,8 @@ export function createCustomJobs(
             : {}),
           by: agent ? { id: agent.id || null, name: agent.name || "" } : null,
         });
+        // Fatura kontrolü (tutar değişince tam ödenmiş olabilir ya da fatura düzeltmesi gerekir).
+        await workflow.touched(reference);
         const updated = await workflow.get(reference),
           lines = customJobChanges(r, updated),
           repriced = updated.total !== r.total;

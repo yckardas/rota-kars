@@ -29,6 +29,7 @@ import { childrenRecord } from "./trip-info.mjs";
 import { priceParty } from "./stay.mjs";
 import { createTransferBookings } from "./transfer-booking.mjs";
 import { createCustomJobs } from "./custom-job.mjs";
+import { createInvoicing, invoicingEnv } from "./invoicing.mjs";
 import {
   applyAniMinibus,
   applyCustomerCorrections,
@@ -54,8 +55,12 @@ export async function openStore(
     pushFetch = fetch,
     webPush,
     uetdsFetch = fetch,
+    // NES API (fatura işleyicisi); testler sahte yönlendirici verir.
+    nesFetch = fetch,
   } = {},
 ) {
+  // Geçersiz NES_ENV veritabanına bağlanmadan durdurur.
+  invoicingEnv(env);
   const db = await connectDatabase({ path, env });
   await Promise.all([
     db.index("departures", { tour_id: 1, date: 1 }),
@@ -279,6 +284,19 @@ export async function openStore(
     workflow,
     pii,
   });
+  // Otomatik fatura: workflow her tahsilat/toplam/durum değişikliğinden sonra kontrol ettirir.
+  // invoicing.consider her çağrıda yeniden okunur (testler yerine sahte koyabilir).
+  const invoicing = await createInvoicing(db, {
+    clock,
+    tx,
+    env,
+    pii,
+    notifications,
+    workflow,
+    content,
+    nesFetch,
+  });
+  workflow.useInvoicing((reference) => invoicing.consider(reference));
   const departure = (id) => departures.get(id);
   const api = {
     operations,
@@ -288,6 +306,7 @@ export async function openStore(
     customJobs,
     companions,
     uetds,
+    invoicing,
     interest,
     guestReviews,
     campaigns,
