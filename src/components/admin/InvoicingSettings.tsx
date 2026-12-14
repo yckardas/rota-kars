@@ -31,6 +31,8 @@ const VAT_ROWS: [string, string][] = [
   ["cancellation_fee", "İptal bedeli"],
 ];
 const RATES = [0, 1, 10, 20];
+const PAUSE_WARNING =
+  "Kapalıyken tam ödenen ve sırada bekleyen faturalar otomatik kesilmez; yeniden açtığınızda 'Açılıştan önce' sayılır. Bu süre içinde faturaları NES Portal'dan elle kesmeniz gerekir.";
 const MODE_LABEL: Record<Mode, string> = {
   off: "Kapalı",
   draft: "Taslak (NES'te onaylanır)",
@@ -102,6 +104,19 @@ export function InvoicingSettings({ owner }: { owner: boolean }) {
   async function save(e: FormEvent) {
     e.preventDefault();
     if (blockers.length) return;
+    // Açık moddan Kapalı'ya geçiş: aradaki faturalar elle kesilecek.
+    if (
+      ov &&
+      ov.mode !== "off" &&
+      mode === "off" &&
+      !(await feedback.confirm({
+        title: "Otomatik fatura kapatılsın mı?",
+        body: PAUSE_WARNING,
+        confirmLabel: "Kapat",
+        danger: true,
+      }))
+    )
+      return;
     setBusy("save");
     try {
       await post("/admin/invoicing", { mode, vat });

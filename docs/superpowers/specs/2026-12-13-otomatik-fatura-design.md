@@ -277,3 +277,4 @@ Seçilen yol A. Kullanıcı nasıl yapılacağını bize bıraktı. B, anti-hede
 - **NES otomatik e-posta ayarı:** açık mı? Konu ve başlık ne olsun?
 - **e-Fatura senaryosu:** temel mi, ticari mi? Öneri: temel.
 - **E-postası olmayan müşteri:** Panelden girilen bazı rezervasyonlarda e-posta yok. Elektronik gönderim tipiyle kesilip PDF'in WhatsApp'tan iletilmesi uygun mu, yoksa kâğıt gönderim mi seçilmeli?
+- **İstisna faturası:** %0 KDV'li (istisna) kalemlerde fatura tipi SATIS mı ISTISNA mı olmalı; hizmet ihracatı için istisna kodu (ör. 302)?

@@ -24,6 +24,8 @@ export type InvoiceCardData = {
   needs_correction: boolean;
   unbilled: boolean;
   draft_stale: boolean;
+  // Duraklamadan dönüşte "Açılıştan önce" sayıldı ("Şimdi kes" ile kesilebilir).
+  paused: boolean;
   lines: { name?: string; total?: number }[] | null;
   correction: { total?: number } | null;
   issued_at: number | null;
@@ -41,12 +43,12 @@ const STATUS: Record<string, string> = {
   manual_issued: "Elle kesildi",
   pre_launch: "Açılıştan önce",
 };
-const DOC = { e_fatura: "e-Fatura", e_arsiv: "e-Arşiv" } as Record<
-  string,
-  string
->;
+// Sunucunun belge türleri (invoices.doc_type).
+const DOC: Record<string, string> = { efatura: "e-Fatura", earsiv: "e-Arşiv" };
 const RETRY_WARNING =
   "Bu işlem NES'e yeni bir fatura gönderebilir. NES Portal'da belgenin durumunu kontrol ettiniz mi?";
+const PAUSED_WARNING =
+  "Bu rezervasyonun faturası duraklama sırasında elle kesilmediyse devam edin.";
 
 // Rezervasyonun otomatik fatura durumu ve aksiyonları (sunucu `actions` ile hangilerinin
 // geçerli olduğunu söyler). Dry-run notu UetdsPanel ile aynı düzendedir.
@@ -100,9 +102,10 @@ export function InvoiceCard({
       setBusy("");
     }
   }
+  // Taslak modda belge NES'te onay bekler; diğer modlarda (ya da mod okunamadıysa) sorulur.
   async function retry() {
     if (
-      mode === "direct" &&
+      mode !== "draft" &&
       !(await feedback.confirm({
         title: "Tekrar denensin mi?",
         body: RETRY_WARNING,
@@ -112,6 +115,20 @@ export function InvoiceCard({
     )
       return;
     await run("retry");
+  }
+  // Duraklama kaydı: faturası elle kesilmiş olabilir; personel teyit eder.
+  async function queue() {
+    if (
+      card?.status === "pre_launch" &&
+      !(await feedback.confirm({
+        title: "Fatura kesilsin mi?",
+        body: PAUSED_WARNING,
+        confirmLabel: "Şimdi kes",
+        danger: true,
+      }))
+    )
+      return;
+    await run("queue");
   }
 
   if (!card) return null;
@@ -161,6 +178,12 @@ export function InvoiceCard({
             " · Tutar faturadan farklı; fatura düzeltilmeli."}
         </p>
       )}
+      {card.paused && (
+        <p className="row-note">
+          Fatura modu kapalıyken tam ödendi ya da sırada bekliyordu; faturasının
+          elle kesildiği varsayıldı. Kesilmediyse "Şimdi kes"i kullanın.
+        </p>
+      )}
       {card.unbilled && !card.status && (
         <p className="row-note">
           Bu rezervasyonda tahsilat var ama fatura kesilmedi.
@@ -198,7 +221,7 @@ export function InvoiceCard({
             className="btn btn-small"
             type="button"
             disabled={Boolean(busy)}
-            onClick={() => run("queue")}
+            onClick={queue}
           >
             {busy === "queue" && <LoaderCircle className="spin" size={14} />}{" "}
             Şimdi kes

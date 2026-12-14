@@ -39,6 +39,13 @@ const NO_SENDER_ALIAS =
   "Rota Kars'ın e-Fatura gönderici etiketi (GB) NES'ten alınamadı; faturayı NES Portal'dan elle kesin";
 const SIGN_TIMEOUT =
   "NES imza durumu 7 gün içinde kesinleşmedi; NES Portal'da kontrol edin";
+// Sorun bildiriminin yönergesi. Elle kesilmeli kayıtta NES'e yükleme yapılmışsa (uploaded_at)
+// belge NES'te olabilir: "elle kesin" denmez, önce belgeye bakılır (ikinci fatura riski).
+const CUT_BY_HAND =
+  'Faturayı NES Portal\'da kesin, ardından panelde "Faturası elle kesildi" olarak işaretleyin.';
+const CHECK_DOCUMENT =
+  'NES Portal\'da belgenin durumunu kontrol edin; belge yoksa "Tekrar dene" ya da "Faturası elle kesildi" kullanın.';
+const RETRY_AFTER_FIX = 'Sorunu giderip panelde "Tekrar dene"ye basın.';
 const UBL_MESSAGES = {
   invalid_buyer_tax_number: "Alıcı vergi numarası geçersiz",
   missing_buyer_tax_office: "Alıcı vergi dairesi eksik",
@@ -414,9 +421,10 @@ export function createInvoicingWorker(
       };
     } catch (e) {
       // Ret, UUID'nin zaten NES'te olduğu anlamına gelebilir (paralel ya da kaybolmuş yükleme).
+      // Arama yanıt vermezse ret kesinleşmemiştir: hata yukarı çıkar, kayıt yeniden denenir.
       if (e instanceof NesError && e.permanent) {
-        const again = await run.nes.find(rec.uuid, docType).catch(() => null);
-        if (again && again.state !== "missing")
+        const again = await run.nes.find(rec.uuid, docType);
+        if (again.state !== "missing")
           return adopt(again, r, docType, snapshot);
         return failed(
           `NES faturayı reddetti: ${nesText(e)}`.slice(0, 300),
@@ -431,9 +439,13 @@ export function createInvoicingWorker(
   const reservationOf = (reference) =>
     workflow.get(reference, { fresh: false }).catch(() => null);
 
-  // Sorunlu kayıt ekibe bildirilir; dedupeKey durum ve deneme sayısına göre (ortam dahil).
+  // Sorunlu kayıt ekibe bildirilir; dedupeKey durum ve deneme sayısına göre (ortam dahil). Yönerge
+  // nedene göre: yükleme izi olan (bu denemede yazılmış olabilir; kayıttan yeniden okunur) elle
+  // kesilmeli kayıtta belge NES'te olabilir.
   const problemAlert = async (rec, status, message) => {
     const r = await reservationOf(rec.reference);
+    const stored = await db.one("invoices", { _id: rec._id }).catch(() => null);
+    const uploaded = Boolean(stored?.uploaded_at ?? rec.uploaded_at);
     const title =
       status === "manual" ? "Fatura elle kesilmeli" : "Fatura kesilemedi";
     await alert(r || { reference: rec.reference, name: "" }, {
@@ -443,15 +455,19 @@ export function createInvoicingWorker(
       subject: `${title}: ${rec.reference}`,
       lines: [
         message,
-        status === "manual"
-          ? 'Faturayı NES Portal\'da kesin, ardından panelde "Faturası elle kesildi" olarak işaretleyin.'
-          : 'Sorunu giderip panelde "Tekrar dene"ye basın.',
+        status !== "manual"
+          ? RETRY_AFTER_FIX
+          : uploaded
+            ? CHECK_DOCUMENT
+            : CUT_BY_HAND,
       ],
     });
   };
 
-  // e-Arşiv imzalanınca müşteriye NES'ten e-posta (rezervasyonda e-posta varsa, bir kez).
+  // e-Arşiv imzalanınca müşteriye NES'ten e-posta (rezervasyonda e-posta varsa, bir kez). Yalnız
+  // canlıda: test ortamının belgesi gerçek müşteriye gitmez.
   const emailInvoice = async (nes, rec, r) => {
+    if (nesEnv !== "production") return;
     const to = String(r?.email || "").trim();
     if (rec.doc_type !== "earsiv" || !to) return;
     const claimed = await db.update(

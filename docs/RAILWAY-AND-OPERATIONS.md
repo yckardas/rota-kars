@@ -116,7 +116,7 @@ BUCKET="${{buffered-basket.BUCKET}}"
 
 - **Sefer planı:** Tur başına gün, saat, fiyat, buluşma, rehber ve araç/kapasite. Kapasite rehber dahil yolcu sayısıdır: 9+1 araçta 1 şoför, 1 rehber ve 8 satılabilir misafir koltuğu vardır. Dolu seferde fiyat/tarih/araç değişikliği engellenir; ayrı sefer oluşturup rezervasyon taşınır. Turun genel satış anahtarı bütün seferlerin üzerinde geçerlidir.
 - **Rezervasyonlar:** Dışarıda gerçekleşmiş havale/nakit tahsilatı dekont referansıyla kaydedilir. Acente onayı için seçilen kapora veya tam ödeme tutarı gerekir. Tarih ve koltuk değişimi çakışmada eski kaydı korur; yeni fiyat arşivlenen indirim oranıyla hesaplanır. Yolcu adları ve işlem geçmişi korunur. İptal tahsilat iadesi yapmaz; dışarıda gerçekleşen iade ayrıca kaydedilir. Aynı dekont referansı tekrar tahsilat yazmaz.
-- **Günlük operasyon:** Seferler, kapasite, onaylı misafirler, net tahsilat ve iadeler. Yolcu listesi CSV yalnız yönetici oturumuyla indirilir. QR doğrulama sayfası kişisel iletişim verisi yayımlamaz; bugünkü onaylı tura katılım yönetici tarafından kaydedilir. Belgeler tarayıcıdan yazdırılabilir/PDF kaydedilebilir; mali e-fatura değildir; mali fatura NES üzerinden otomatik kesilir (aşağıdaki "Otomatik fatura (NES)" bölümü).
+- **Günlük operasyon:** Seferler, kapasite, onaylı misafirler, net tahsilat ve iadeler. Yolcu listesi CSV yalnız yönetici oturumuyla indirilir. QR doğrulama sayfası kişisel iletişim verisi yayımlamaz; bugünkü onaylı tura katılım yönetici tarafından kaydedilir. Belgeler tarayıcıdan yazdırılabilir/PDF kaydedilebilir. Bu belgeler mali fatura değildir; mali fatura ayrıca NES üzerinden kesilir (aşağıdaki "Otomatik fatura (NES)" bölümü).
 - **Kampanyalar:** Altı eşit olasılıklı çark dilimi, kupon süresi, minimum tutar, tur kapsamı ve e-posta doğrulama koşulu. Yeni kuponlar oluşturuldukları tarihteki süre/kapsamı taşır. Varsayılan davet ödülü arkadaşın tam ödemeli turu tamamlanınca verilir; yönetici tam ödeme olayını seçebilir. Aynı arkadaş için bir kez. Gerçekleşmiş ödüller sonraki iptal/iade işleminde otomatik geri alınmaz; gerektiğinde kampanya politikası ayrıca genişletilmelidir.
 
 ## Otomatik fatura (NES)
@@ -126,8 +126,10 @@ BUCKET="${{buffered-basket.BUCKET}}"
 **Açılış adımları**
 1. `NES_API_KEY` olmadan yayına alın; mod Kapalı kalır.
 2. Test anahtarı ve `NES_ENV=test` ile modu Taslak yapın; NES test portalında bireysel, e-Fatura mükellefi olmayan şirket ve e-Fatura mükellefi şirket senaryolarını deneyin. Bu sürede muhasebeci faturaları elle kesmeye devam eder.
-3. Canlı anahtar ve `NES_ENV=production` tanımlayın, ardından panelde ayarları bir kez kaydedin: bu, üretim başlangıcını belirler ve zaten tam ödenmiş her şeyi "Açılıştan önce" olarak işaretler. İlk hafta Taslak'ta kalın; muhasebeci taslakları NES Portal'da onaylar.
+3. Canlı anahtar ve `NES_ENV=production` tanımlayın, ardından panelde modu Taslak'ta bırakarak ayarları bir kez kaydedin: bu, üretim başlangıcını belirler ve zaten tam ödenmiş her şeyi "Açılıştan önce" olarak işaretler (işaretlenenlerin listesi ekibe bildirim olarak gelir). İlk hafta Taslak'ta kalın; muhasebeci taslakları NES Portal'da onaylar.
 4. Sorun görülmezse modu Direkt'e alın.
+
+Modu Kapalı'ya almak otomatik faturayı duraklatır: kapalıyken tam ödenen ve sırada bekleyen faturalar kesilmez, muhasebeci bunları NES Portal'dan elle keser. Mod yeniden açılınca bunlar "Açılıştan önce" sayılır ve ekibe listelenir; elle kesilmemiş olanı rezervasyonun Fatura kartındaki "Şimdi kes" keser.
 
 ## E-posta, hesap güvenliği ve bildirimler
 

@@ -55,6 +55,39 @@ const DOCUMENT_EXISTS =
   "NES'te bu rezervasyonun belgesi var. Belge geçerliyse \"Tekrar dene\" ile eşleştirin; değilse NES Portal'da silip ya da iptal edip yeniden işaretleyin.";
 const CHANGED =
   "Fatura kaydı bu sırada değişti; sayfayı yenileyip yeniden deneyin.";
+const NOT_ELIGIBLE =
+  "Tam ödenmemiş ya da iptal edilmiş rezervasyonun faturası kesilemez.";
+// Açılıştan önce ödemesi olan, o anlardaki toplamı çıkarılamayan rezervasyon: elle kesilmiş fatura
+// olabilir; belirsizlikte kesilmez.
+const PRE_LAUNCH_PAID =
+  "Açılıştan önce ödeme alınmıştı; NES Portal'da elle kesilmiş fatura olup olmadığını kontrol edin.";
+// pre_launch kayıtlarının notları (açılışta ya da tam ödeme anında yazılır).
+const HELD_NOTE =
+  "Açılıştan önce tam ödenmişti; faturasının elle kesildiği varsayıldı";
+const PAUSE_QUEUED_NOTE = "Duraklama sırasında elle faturalandığı varsayıldı";
+const PAUSE_PAID_NOTE =
+  "Fatura modu kapalıyken tam ödendi; elle faturalandığı varsayıldı";
+// Açılış bildiriminde listelenen en çok referans (grup başına).
+const NOTICE_LIST = 50;
+// Toplamı değiştiren denetim olayları. Tutarları (details.totalBefore/totalAfter) yazılmamışsa o
+// andaki toplam değişikliği bilinmez (ör. eski sefer taşıma kayıtları).
+const TOTAL_EVENTS = [
+  "extra_added",
+  "extra_updated",
+  "extra_removed",
+  "manual_discount_added",
+  "manual_discount_removed",
+  "passengers_added",
+  "passengers_removed",
+  "custom_job_updated",
+  "moved",
+];
+const TOTAL_AUDITS = {
+  $or: [
+    { "details.totalAfter": { $exists: true } },
+    { event: { $in: TOTAL_EVENTS } },
+  ],
+};
 const VAT_LABELS = {
   tour_domestic: "Yurt içi tur",
   tour_abroad: "Yurt dışı tur",
@@ -142,6 +175,89 @@ const readSettings = (body) => {
 /** Faturalanan durumun anahtarı: tutar ve iptal. Değişirse düzeltme gerekir. */
 export const invoiceKey = (r) => `${r.total}:${r.status === "cancelled"}`;
 
+// Aynı andaki toplam değişikliklerinin başlangıç ve bitiş toplamı (sıraları bilinmez; zincirden,
+// yani birinin sonucunun ötekinin başlangıcı olmasından bulunur). Tutarı yazılmamış değişiklik
+// varsa ya da zincir kurulamıyorsa bilinmez (null).
+const edges = (list) => {
+  if (list.includes(null)) return { start: null, end: null };
+  const starts = list.filter(
+      (c) => !list.some((o) => o !== c && o.after === c.before),
+    ),
+    ends = list.filter(
+      (c) => !list.some((o) => o !== c && o.before === c.after),
+    );
+  return {
+    start: starts.length === 1 ? starts[0].before : null,
+    end: ends.length === 1 ? ends[0].after : null,
+  };
+};
+
+/**
+ * Açılıştan (startsAt) önce net tahsilat rezervasyonun o anki toplamını karşıladı mı? Açılıştan
+ * önceki tahsilat ve iadeler, denetim kayıtlarındaki tutarlardan (totalBefore/totalAfter) çıkarılan
+ * toplam geçmişine karşı sırayla oynatılır; aynı andaki kayıtlar birlikte uygulanır. Bir andaki
+ * toplam, o andan önceki son değişikliğin sonucu ve sonraki ilk değişikliğin başlangıcıdır (sonra
+ * değişiklik yoksa bugünkü toplam); ikisi çelişirse ya da ikisi de bilinmiyorsa (tutarı yazılmamış
+ * değişiklik) o andaki toplam bilinmez.
+ *   none     açılıştan önce ödeme yok ya da toplam hiç karşılanmadı,
+ *   held     karşılandı (faturası elle kesildi); total en son karşılandığı andaki toplam,
+ *   unknown  karşılanmadı ama tahsilat varken toplamı bilinmeyen bir an var.
+ */
+export function paidBeforeLaunch({ total, ledger, audits }, startsAt) {
+  const money = ledger.filter(
+    (p) =>
+      p.created_at < startsAt && (p.kind === "payment" || p.kind === "refund"),
+  );
+  if (!money.some((p) => p.kind === "payment")) return { state: "none" };
+  const byTime = new Map();
+  for (const a of audits) {
+    const d = a.details || {},
+      known = Number.isFinite(d.totalBefore) && Number.isFinite(d.totalAfter);
+    // Aynı seferde koltuk değişikliği toplamı değiştirmez.
+    if (
+      !known &&
+      (!TOTAL_EVENTS.includes(a.event) ||
+        (a.event === "moved" && d.from === d.to))
+    )
+      continue;
+    const list = byTime.get(a.created_at) || [];
+    list.push(known ? { before: d.totalBefore, after: d.totalAfter } : null);
+    byTime.set(a.created_at, list);
+  }
+  const groups = [...byTime]
+    .sort(([a], [b]) => a - b)
+    .map(([at, list]) => ({ at, ...edges(list) }));
+  // t anındaki kayıtlar uygulandıktan sonraki toplam; bilinmiyorsa null.
+  const totalAt = (t) => {
+    const i = groups.findLastIndex((g) => g.at <= t),
+      after = i + 1 < groups.length ? groups[i + 1].start : total,
+      before = i < 0 ? null : groups[i].end;
+    if (before === null || after === null) return before ?? after;
+    return before === after ? before : null;
+  };
+  const times = [
+    ...new Set([
+      ...money.map((p) => p.created_at),
+      ...groups.filter((g) => g.at < startsAt).map((g) => g.at),
+    ]),
+  ].sort((a, b) => a - b);
+  let held = null,
+    unknown = false;
+  for (const t of times) {
+    const net = money
+        .filter((p) => p.created_at <= t)
+        .reduce(
+          (n, p) => n + (p.kind === "refund" ? -1 : 1) * Number(p.amount),
+          0,
+        ),
+      at = totalAt(t);
+    if (at === null) unknown ||= net > 0;
+    else if (at > 0 && net >= at) held = at;
+  }
+  if (held !== null) return { state: "held", total: held };
+  return { state: unknown ? "unknown" : "none" };
+}
+
 // Kuyruğa girme koşulları (tarih ve mod dışında): iptal ya da düşmüş değil, toplam > 0, tam ödendi.
 const eligible = (r) =>
   !["cancelled", "expired"].includes(r.status) &&
@@ -185,12 +301,18 @@ const retryable = (rec, now) =>
     (rec.status === "queued" && Boolean(rec.last_error)) ||
     (rec.status === "sending" && rec.lease_until <= now));
 
-// "Faturası elle kesildi" engeli: faturalanmış kayıt, gönderilmekte olan kayıt ya da yükleme izli
-// kuyruk kaydı (işleyici NES'teki belgeyi arıyor). Diğer yükleme izli kayıtlar (failed, manual,
-// dry) için ayrıca NES'e bakılır (markManualIssued).
+// Duraklamadan dönüşte "Açılıştan önce" sayılan kayıt (kuyrukta bekliyordu ya da mod kapalıyken
+// tam ödendi): faturası elle kesilmemiş olabilir; NES'te belgesi yoktur. "Şimdi kes" ve "Faturası
+// elle kesildi" bu kayıtlarda açıktır.
+const pausedRecord = (rec) =>
+  rec?.status === "pre_launch" && rec.paused === true;
+
+// "Faturası elle kesildi" engeli: faturalanmış kayıt (duraklama kaydı hariç), gönderilmekte olan
+// kayıt ya da yükleme izli kuyruk kaydı (işleyici NES'teki belgeyi arıyor). Diğer yükleme izli
+// kayıtlar (failed, manual, dry) için ayrıca NES'e bakılır (markManualIssued).
 const manualRefusal = (rec) => {
   if (!rec) return null;
-  if (BILLED.includes(rec.status)) return ALREADY_BILLED;
+  if (BILLED.includes(rec.status) && !pausedRecord(rec)) return ALREADY_BILLED;
   if (rec.status === "sending") return SENDING;
   if (rec.status === "queued" && rec.uploaded_at) return UPLOAD_PENDING;
   return null;
@@ -280,6 +402,8 @@ export async function createInvoicing(
     created_at: now,
     correction: null,
     note: null,
+    // Duraklamadan dönüşte pre_launch olan kayıt (bkz. pausedRecord).
+    paused: false,
     // İşleyicinin alanları (invoicing-worker.mjs): kira sahibi, yükleme öncesi yazılan tür ve
     // alıcı etiketi, üst üste başarısız mükellef sorgusu, imza/yoklama ve müşteri e-postası.
     lease_token: null,
@@ -293,51 +417,117 @@ export async function createInvoicing(
     ...extra,
   });
 
+  // Rezervasyonların toplam değiştiren denetim kayıtları (paidBeforeLaunch için).
+  const totalAudits = async (ids) => {
+    const byReservation = new Map();
+    if (!ids.length) return byReservation;
+    for (const a of await db.find(
+      "reservation_audit",
+      { reservation_id: { $in: ids }, ...TOTAL_AUDITS },
+      {
+        projection: { reservation_id: 1, event: 1, details: 1, created_at: 1 },
+      },
+    ))
+      byReservation.set(a.reservation_id, [
+        ...(byReservation.get(a.reservation_id) || []),
+        a,
+      ]);
+    return byReservation;
+  };
+
   // Açılış işaretlemesi: o an tam ödenmiş, iptal edilmemiş her rezervasyon pre_launch kaydı
-  // alır. Faturaları elle kesildi; sonradan fark ödense de otomatik faturalanmazlar.
-  const markPreLaunch = async (now) => {
-    const net = new Map();
+  // alır. Faturaları elle kesildi; sonradan fark ödense de otomatik faturalanmazlar. O an tam
+  // ödenmemiş ama açılıştan önce bir an tam ödenmiş rezervasyon da (ör. tam ödendikten sonra
+  // ekstra eklendi) o anki toplamla işaretlenir; fark ödenince ikinci fatura kesilmez, düzeltme
+  // uyarısı çıkar. Toplam geçmişi çıkarılamayanlar burada işaretlenmez: tam ödenince consider elle
+  // kontrole bırakır. paused: duraklamadan dönüş (kayıtlar "Şimdi kes"e açıktır). İşaretlenen
+  // rezervasyonların referansları döner.
+  const markPreLaunch = async (now, { paused = false } = {}) => {
+    const ledger = new Map();
     for (const p of await db.find(
       "payment_ledger",
       { kind: { $in: ["payment", "refund"] } },
-      { projection: { reservation_id: 1, kind: 1, amount: 1 } },
+      {
+        projection: { reservation_id: 1, kind: 1, amount: 1, created_at: 1 },
+      },
     ))
-      net.set(
-        p.reservation_id,
-        (net.get(p.reservation_id) || 0) +
-          (p.kind === "refund" ? -1 : 1) * Number(p.amount),
+      ledger.set(p.reservation_id, [
+        ...(ledger.get(p.reservation_id) || []),
+        p,
+      ]);
+    const netOf = (id) =>
+      (ledger.get(id) || []).reduce(
+        (n, p) => n + (p.kind === "refund" ? -1 : 1) * Number(p.amount),
+        0,
       );
-    const ids = [...net].filter(([, n]) => n > 0).map(([id]) => id);
+    const ids = [...ledger.keys()].filter((id) => netOf(id) > 0);
+    if (!ids.length) return [];
     const rows = await db.find(
       "reservations",
       { _id: { $in: ids }, status: { $nin: ["cancelled", "expired"] } },
       { projection: { id: 1, reference: 1, total: 1, status: 1 } },
     );
-    for (const r of rows)
-      if (eligible({ ...r, net_paid: net.get(r.id) }))
-        await db.insertIfAbsent(
+    const recorded = new Set(
+      (
+        await db.find(
           "invoices",
-          idOf(r.id),
-          newRecord(r, "pre_launch", now, {
-            billed_total: r.total,
-            billed_key: invoiceKey(r),
-          }),
+          { env: nesEnv, reservation_id: { $in: rows.map((r) => r.id) } },
+          { projection: { reservation_id: 1 } },
+        )
+      ).map((x) => x.reservation_id),
+    );
+    const fresh = rows.filter((r) => !recorded.has(r.id)),
+      paidNow = (r) => eligible({ ...r, net_paid: netOf(r.id) });
+    const audits = await totalAudits(
+      fresh.filter((r) => !paidNow(r) && r.total > 0).map((r) => r.id),
+    );
+    const marked = [];
+    for (const r of fresh) {
+      let billed = r.total,
+        note = null;
+      if (!paidNow(r)) {
+        if (!(r.total > 0)) continue;
+        const past = paidBeforeLaunch(
+          {
+            total: r.total,
+            ledger: ledger.get(r.id),
+            audits: audits.get(r.id) || [],
+          },
+          now,
         );
+        if (past.state !== "held") continue;
+        billed = past.total;
+        note = HELD_NOTE;
+      }
+      const created = await db.insertIfAbsent(
+        "invoices",
+        idOf(r.id),
+        newRecord(r, "pre_launch", now, {
+          billed_total: billed,
+          billed_key: invoiceKey({ total: billed }),
+          note: paused ? PAUSE_PAID_NOTE : note,
+          paused,
+        }),
+      );
+      if (created) marked.push(r.reference);
+    }
+    return marked;
   };
 
   // Duraklamadan dönüş: kuyrukta bekleyen ve yüklemesi hiç başlamamış (uploaded_at yok) kayıtların
   // duraklama sırasında elle faturalandığı varsayılır; o anki toplamla pre_launch olurlar, ikinci
-  // fatura kesilmez. Yalnız hâlâ tam ödenmiş, iptal edilmemiş rezervasyonlar: duraklamada iptal
-  // edilen ya da toplamı artan kayıt kuyrukta kalır, işleyici siler ve consider uyarısını verir.
-  // Yüklemesi başlamış kaydı işleyici NES'te arayıp sahiplenir; sending, failed, manual ve dry
-  // kayıtlara dokunulmaz.
+  // fatura kesilmez (açılış bildirimi bunları listeler; faturası kesilmemişse "Şimdi kes" açıktır).
+  // Yalnız hâlâ tam ödenmiş, iptal edilmemiş rezervasyonlar: duraklamada iptal edilen ya da toplamı
+  // artan kayıt kuyrukta kalır, işleyici siler ve consider uyarısını verir. Yüklemesi başlamış
+  // kaydı işleyici NES'te arayıp sahiplenir; sending, failed, manual ve dry kayıtlara dokunulmaz.
+  // İşaretlenen rezervasyonların referansları döner.
   const markPaused = async () => {
     const queued = await db.find(
       "invoices",
       { env: nesEnv, status: "queued", uploaded_at: null },
       { projection: { reservation_id: 1 } },
     );
-    if (!queued.length) return;
+    if (!queued.length) return [];
     const ids = queued.map((q) => q.reservation_id),
       net = new Map();
     for (const p of await db.find(
@@ -353,11 +543,13 @@ export async function createInvoicing(
     const rows = await db.find(
       "reservations",
       { _id: { $in: ids } },
-      { projection: { id: 1, total: 1, status: 1 } },
+      { projection: { id: 1, reference: 1, total: 1, status: 1 } },
     );
+    const marked = [];
     for (const r of rows)
-      if (eligible({ ...r, net_paid: net.get(r.id) || 0 }))
-        await db.update(
+      if (
+        eligible({ ...r, net_paid: net.get(r.id) || 0 }) &&
+        (await db.update(
           "invoices",
           { _id: idOf(r.id), status: "queued", uploaded_at: null },
           {
@@ -365,9 +557,64 @@ export async function createInvoicing(
             billed_total: r.total,
             billed_key: invoiceKey(r),
             last_error: null,
-            note: "Duraklama sırasında elle faturalandığı varsayıldı",
+            note: PAUSE_QUEUED_NOTE,
+            paused: true,
           },
-        );
+        ))
+      )
+        marked.push(r.reference);
+    return marked;
+  };
+
+  // Açılışta (ya da duraklamadan dönüşte) "Açılıştan önce" sayılan rezervasyonlar ekibe tek
+  // bildirimle bildirilir: sayı ve referanslar (kişisel veri yok). Tekillik ortam ve açılış anına
+  // göre.
+  const launchNotice = ({ at, paused, dequeued, marked }) => {
+    const list = (refs) =>
+      refs.slice(0, NOTICE_LIST).join(", ") +
+      (refs.length > NOTICE_LIST
+        ? ` … ve ${refs.length - NOTICE_LIST} rezervasyon daha`
+        : "");
+    const title = paused
+      ? "Otomatik fatura yeniden açıldı"
+      : "Otomatik fatura açıldı";
+    const count = dequeued.length + marked.length;
+    return notifications.notifyAgency({
+      subject:
+        (nesEnv === "test" ? "(Test ortamı) " : "") +
+        `${title}: ${count} rezervasyon otomatik faturalanmayacak`,
+      body: [
+        title,
+        dequeued.length &&
+          `Sırada bekleyen ${dequeued.length} fatura kesilmedi; mod kapalıyken elle kesildiği varsayıldı: ${list(dequeued)}`,
+        marked.length &&
+          (paused
+            ? `Mod kapalıyken tam ödenen ${marked.length} rezervasyonun faturasının elle kesildiği varsayıldı: ${list(marked)}`
+            : `Açılıştan önce tam ödenmiş ${marked.length} rezervasyonun faturasının elle kesildiği varsayıldı: ${list(marked)}`),
+        paused
+          ? 'Bunlardan NES Portal\'da elle kesilmeyen fatura varsa rezervasyonun Fatura kartından "Şimdi kes" ile kesin.'
+          : 'Bu rezervasyonlar panelde "Açılıştan önce" olarak görünür ve otomatik faturalanmaz.',
+      ]
+        .filter(Boolean)
+        .join("\n"),
+      actionUrl: (env.PUBLIC_BASE_URL || "") + "/yonetim?sekme=reservations",
+      pushUrl: "/yonetim?sekme=reservations",
+      kind: "invoice_launch",
+      dedupeKey: `invoice-launch:${nesEnv}:${at}`,
+    });
+  };
+
+  // Tam ödeme kuyruğa girmeden önce: açılıştan önceki tahsilat toplamı hiç karşıladıysa faturası
+  // elle kesildi (bkz. paidBeforeLaunch). Ödemeleri açılıştan sonra olan rezervasyonda denetim
+  // kaydı okunmaz.
+  const launchHistory = async (r, startsAt) => {
+    if (!r.ledger.some((p) => p.kind === "payment" && p.created_at < startsAt))
+      return { state: "none" };
+    const audits = await totalAudits([r.id]);
+    return paidBeforeLaunch(
+      { total: r.total, ledger: r.ledger, audits: audits.get(r.id) || [] },
+      startsAt,
+    );
   };
 
   // Tam ödendi anı: net tahsilatın (iadeler düşülerek) bugünkü toplama yetiştiği son ödeme.
@@ -408,7 +655,11 @@ export async function createInvoicing(
       dedupeKey,
     });
 
-  const correctionAlert = (r, rec) => {
+  // Düzeltme ve faturasız tahsilat uyarıları yalnız canlıda: test ortamının kayıtları hiçbir
+  // sayıma ve uyarıya girmez (kart ve "Fatura sorunlu" filtresi yine gösterir). İşleyicinin hata
+  // ve elle kesilmeli bildirimleri test ortamında da gider (açılış adım 2).
+  const correctionAlert = async (r, rec) => {
+    if (nesEnv === "test") return;
     const billed = rec.correction?.total ?? rec.billed_total;
     return alert(r, {
       kind: "invoice_correction",
@@ -425,8 +676,9 @@ export async function createInvoicing(
     });
   };
 
-  const unbilledAlert = (r) =>
-    alert(r, {
+  const unbilledAlert = async (r) => {
+    if (nesEnv === "test") return;
+    await alert(r, {
       kind: "invoice_unbilled",
       dedupeKey: `invoice-unbilled:${nesEnv}:${r.reference}:${r.net_paid}`,
       title: "Faturasız tahsilat",
@@ -437,6 +689,20 @@ export async function createInvoicing(
           : "Müşteri gelmedi.",
         `Faturasız tahsilat: ${tl(r.net_paid)}`,
         `Faturayı NES Portal'da kesin, ardından panelde "Faturası elle kesildi" olarak işaretleyin.`,
+      ],
+    });
+  };
+
+  // Açılıştan önce ödemesi olan, toplam geçmişi çıkarılamayan rezervasyon elle kontrole kaldı.
+  const preLaunchAlert = (r) =>
+    alert(r, {
+      kind: "invoice_problem",
+      dedupeKey: `invoice:${nesEnv}:${r.reference}:manual:0`,
+      title: "Fatura elle kesilmeli",
+      subject: `Fatura elle kesilmeli: ${r.reference}`,
+      lines: [
+        PRE_LAUNCH_PAID,
+        'Elle kesilmiş fatura varsa panelde "Faturası elle kesildi" olarak işaretleyin; yoksa "Tekrar dene" ile otomatik kesin.',
       ],
     });
 
@@ -478,14 +744,19 @@ export async function createInvoicing(
         // yapılan kayıt (taslak ↔ direkt, KDV oranı) startsAt'ı değiştirmez. İşaretleme ayardan
         // önce yapılır; yarıda kalırsa startsAt yazılmaz, sonraki kayıt işaretlemeyi tekrarlar
         // (kayıtlar "yoksa ekle" ile açılır). Duraklamadan dönüşte kuyrukta yüklenmemiş bekleyenler
-        // de pre_launch olur (markPaused).
+        // de pre_launch olur (markPaused). İşaretlenenler ekibe tek bildirimle listelenir; bildirim
+        // işlem tamamlanınca kuyruğa yazılır.
         const now = clock(),
           launch =
             value.mode !== "off" &&
             (current.mode === "off" || current.startsAt[nesEnv] === null);
         if (launch) {
-          await markPaused();
-          await markPreLaunch(now);
+          // Bu ortamda daha önce açılmışsa duraklamadan dönüştür.
+          const paused = current.startsAt[nesEnv] !== null;
+          const dequeued = await markPaused(),
+            marked = await markPreLaunch(now, { paused });
+          if (dequeued.length || marked.length)
+            await launchNotice({ at: now, paused, dequeued, marked });
         }
         await db.upsert("integration_settings", SETTINGS_ID, {
           id: SETTINGS_ID,
@@ -522,7 +793,39 @@ export async function createInvoicing(
       if (s.mode !== "off" && eligible(r)) {
         const paidAt = await paidMoment(r);
         if (paidAt >= startsAt) {
-          const now = clock();
+          const now = clock(),
+            past = await launchHistory(r, startsAt);
+          // Açılıştan önce bir an tam ödenmişti (faturası elle kesildi): o anki toplamla
+          // pre_launch; tutar farklıysa düzeltme uyarısı gider.
+          if (past.state === "held") {
+            const rec = newRecord(r, "pre_launch", now, {
+              billed_total: past.total,
+              billed_key: invoiceKey({ total: past.total }),
+              note: HELD_NOTE,
+            });
+            if (
+              (await db.insertIfAbsent("invoices", idOf(r.id), rec)) &&
+              needsCorrection(r, rec)
+            )
+              await correctionAlert(r, rec);
+            return;
+          }
+          // Açılıştan önce ödemesi var ama tam ödenip ödenmediği çıkarılamıyor: kesilmez.
+          if (past.state === "unknown") {
+            if (
+              await db.insertIfAbsent(
+                "invoices",
+                idOf(r.id),
+                newRecord(r, "manual", now, {
+                  mode: s.mode,
+                  paid_at: paidAt,
+                  last_error: PRE_LAUNCH_PAID,
+                }),
+              )
+            )
+              await preLaunchAlert(r);
+            return;
+          }
           await db.insertIfAbsent(
             "invoices",
             idOf(r.id),
@@ -611,6 +914,7 @@ export async function createInvoicing(
         needs_correction: needsCorrection(r, rec),
         unbilled: !rec && unbilled(r, startsAt),
         draft_stale: draftStale(rec, now),
+        paused: pausedRecord(rec),
         lines: rec?.lines ?? null,
         correction: rec?.correction ?? null,
         issued_at: rec?.issued_at ?? null,
@@ -658,8 +962,10 @@ export async function createInvoicing(
 
     /**
      * "Şimdi kes": kuru kayıt (anahtar yokken hazırlanmış) kuyruğa girer; yükleme izi varsa
-     * korunur. Kaydı olmayan tam ödenmiş rezervasyon için kayıt açılır (aynı deterministik _id,
-     * "yoksa ekle"); personel istediği için tam ödendi anı startsAt'la karşılaştırılmaz.
+     * korunur. Duraklamadan dönüşte "Açılıştan önce" sayılan kayıt (pausedRecord; NES'te belgesi
+     * yok) hâlâ tam ödenmişse kuyruğa girer: personel duraklamada elle kesilmediğini teyit eder.
+     * Kaydı olmayan tam ödenmiş rezervasyon için kayıt açılır (aynı deterministik _id, "yoksa
+     * ekle"); personel istediği için tam ödendi anı startsAt'la karşılaştırılmaz.
      */
     async queueNow(reference, actor = null) {
       await tx(async () => {
@@ -669,18 +975,20 @@ export async function createInvoicing(
         if (s.mode === "off") throw new AppError(409, MODE_OFF);
         if (s.startsAt[nesEnv] === null) throw new AppError(409, NOT_STARTED);
         if (rec) {
-          if (BILLED.includes(rec.status))
+          const paused = pausedRecord(rec);
+          if (BILLED.includes(rec.status) && !paused)
             throw new AppError(409, ALREADY_BILLED);
-          if (rec.status !== "dry")
+          if (rec.status !== "dry" && !paused)
             throw new AppError(
               409,
               ["queued", "sending"].includes(rec.status)
                 ? "Fatura zaten sırada."
                 : 'Bu fatura kaydı için "Tekrar dene"yi kullanın.',
             );
+          if (paused && !eligible(r)) throw new AppError(409, NOT_ELIGIBLE);
           const changed = await db.update(
             "invoices",
-            { _id: rec._id, status: "dry" },
+            { _id: rec._id, status: rec.status },
             {
               status: "queued",
               next_attempt_at: now,
@@ -690,16 +998,21 @@ export async function createInvoicing(
               lease_until: 0,
               lease_token: null,
               last_action: lastAction,
+              // Açılıştan önce sayılan kayıt: faturalanan tutar işleyicinin yüklemesiyle yazılır.
+              ...(paused
+                ? {
+                    mode: s.mode,
+                    billed_total: null,
+                    billed_key: null,
+                    note: null,
+                  }
+                : {}),
             },
           );
           if (!changed) throw new AppError(409, CHANGED);
           return;
         }
-        if (!eligible(r))
-          throw new AppError(
-            409,
-            "Tam ödenmemiş ya da iptal edilmiş rezervasyonun faturası kesilemez.",
-          );
+        if (!eligible(r)) throw new AppError(409, NOT_ELIGIBLE);
         const created = await db.insertIfAbsent(
           "invoices",
           idOf(r.id),
@@ -836,7 +1149,10 @@ export async function createInvoicing(
     async pdf(reference, { customer = false } = {}) {
       const r = await workflow.get(reference, { fresh: false }),
         rec = await recordFor(r.id);
-      if (customer ? !customerReady(rec, nesEnv) : !hasDocument(rec))
+      // Anahtar yokken müşteri yapılandırma hatası görmez: fatura hazır değil sayılır.
+      if (
+        customer ? !(config && customerReady(rec, nesEnv)) : !hasDocument(rec)
+      )
         throw new AppError(
           404,
           customer
@@ -871,13 +1187,14 @@ export async function createInvoicing(
     },
 
     /**
-     * Müşteri belgesindeki fatura özeti: indirilebilir mi ve numarası. Okunamazsa indirilemez
-     * sayılır ve loglanır; rezervasyon belgesi yine döner.
+     * Müşteri belgesindeki fatura özeti: indirilebilir mi (NES anahtarı tanımlı, canlıda kesilmiş
+     * ve imzalanmış) ve numarası. Okunamazsa indirilemez sayılır ve loglanır; rezervasyon belgesi
+     * yine döner.
      */
     async customerSummary(r) {
       try {
         const rec = await recordFor(r.id),
-          available = customerReady(rec, nesEnv);
+          available = Boolean(config) && customerReady(rec, nesEnv);
         return { available, number: available ? (rec.number ?? null) : null };
       } catch (e) {
         console.error(
@@ -920,11 +1237,13 @@ export async function createInvoicing(
 
   // Kartın aksiyonları (panelde yalnız bunların düğmesi görünür):
   //   retry      "Tekrar dene": failed, manual ve takılı kayıt (bkz. retryable); mod açıkken.
-  //   queue      "Şimdi kes": dry ya da kaydı olmayan tam ödenmiş rezervasyon; mod açık ve bu
-  //              ortamda faturalama başlatılmışken.
+  //   queue      "Şimdi kes": dry, duraklama kaydı (pausedRecord; hâlâ tam ödenmişken) ya da
+  //              kaydı olmayan tam ödenmiş rezervasyon; mod açık ve bu ortamda faturalama
+  //              başlatılmışken.
   //   manual     "Faturası elle kesildi": faturalanmış kayıt yokken (kayıt yok, yüklemesi
-  //              başlamamış queued, dry, failed, manual). Kayıt yoksa tahsilatı olan ya da tutarı
-  //              olan etkin rezervasyonda. Yükleme izli kayıtta sunucu önce NES'e bakar.
+  //              başlamamış queued, dry, failed, manual, duraklama kaydı). Kayıt yoksa tahsilatı
+  //              olan ya da tutarı olan etkin rezervasyonda. Yükleme izli kayıtta sunucu önce
+  //              NES'e bakar.
   //   corrected  "Düzeltildi": düzeltme gerekliyken.
   //   pdf        NES'te belge varken (taslak ya da kesilmiş) ve anahtar tanımlıyken.
   //   edit_info  "Fatura bilgisini düzenle": fatura bilgisi kilitli değilken (invoiceInfoLocked).
@@ -932,7 +1251,13 @@ export async function createInvoicing(
     const on = mode !== "off",
       offered = new Set();
     if (on && retryable(rec, now)) offered.add("retry");
-    if (on && startsAt !== null && (rec ? rec.status === "dry" : eligible(r)))
+    if (
+      on &&
+      startsAt !== null &&
+      (rec
+        ? rec.status === "dry" || (pausedRecord(rec) && eligible(r))
+        : eligible(r))
+    )
       offered.add("queue");
     if (
       rec

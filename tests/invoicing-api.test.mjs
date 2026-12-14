@@ -487,6 +487,7 @@ test("fatura kartı durum ve aksiyonları döner; guide erişemez", async (t) =>
     needs_correction: false,
     unbilled: false,
     draft_stale: false,
+    paused: false,
     lines: null,
     correction: null,
     issued_at: null,
@@ -811,6 +812,72 @@ test("Şimdi kes: kuru kayıt ve kaydı olmayan tam ödenmiş rezervasyon kuyru�
   assert.equal((await record(r)).status, "dry");
 });
 
+test("duraklamada açılıştan önce sayılan kayıt Şimdi kes ile kuyruğa girer ya da elle kesildi işaretlenir; ilk açılışın kaydı girmez", async (t) => {
+  const { store, nes, card, act, book, pay, save, record, advance } =
+    await fixture(t);
+  const before = await book([1]);
+  advance(MINUTE);
+  await save("draft");
+  advance(MINUTE);
+  const waiting = await book([2]),
+    later = await book([3], { full: false, pay: 45000 }),
+    gone = await book([4]);
+  advance(MINUTE);
+  await save("off");
+  advance(MINUTE);
+  await pay(later, 105000);
+  await store.workflow.cancel(gone.reference);
+  advance(MINUTE);
+  await save("draft");
+  for (const r of [waiting, later]) {
+    const c = (await card(r)).json;
+    assert.equal(c.status, "pre_launch");
+    assert.equal(c.paused, true);
+    assert.deepEqual(c.actions, ["queue", "manual"]);
+  }
+  // İlk açılışta işaretlenen kayıt: faturası elle kesildi, yeniden kesilmez.
+  const first = (await card(before)).json;
+  assert.equal(first.status, "pre_launch");
+  assert.equal(first.paused, false);
+  assert.deepEqual(first.actions, []);
+  assert.equal((await act(before, "queue")).status, 409);
+  assert.equal((await act(before, "manual", { number: "X-1" })).status, 409);
+  // Şimdi kes: kayıt kuyruğa girer, işleyici NES'e yükler.
+  const res = await act(waiting, "queue");
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(res.json.status, "queued");
+  let rec = await record(waiting);
+  assert.equal(rec.billed_total, null);
+  assert.equal(rec.billed_key, null);
+  assert.equal(rec.note, null);
+  await store.invoicing.processBatch();
+  rec = await record(waiting);
+  assert.equal(rec.status, "draft");
+  assert.equal(rec.billed_total, 150000);
+  assert.equal(nes.uploads().length, 1);
+  // Faturası elle kesildi.
+  const manual = await act(later, "manual", { number: "ELLE-7" });
+  assert.equal(manual.status, 200, JSON.stringify(manual.json));
+  assert.equal(manual.json.status, "manual_issued");
+  assert.equal((await record(later)).number, "ELLE-7");
+  // Duraklamada iptal edilen kayıt pre_launch olmadı; işleyici kuyruktan siler.
+  assert.equal(await record(gone), null);
+  // İptal edilmiş rezervasyonun duraklama kaydı kuyruğa alınmaz.
+  const cancelled = await book([5]);
+  advance(MINUTE);
+  await save("off");
+  advance(MINUTE);
+  await save("draft");
+  assert.equal((await record(cancelled)).paused, true);
+  await store.workflow.cancel(cancelled.reference);
+  assert.deepEqual((await card(cancelled)).json.actions, [
+    "manual",
+    "corrected",
+  ]);
+  assert.equal((await act(cancelled, "queue")).status, 409);
+  assert.equal((await record(cancelled)).status, "pre_launch");
+});
+
 test("düzeltildi uyarıyı kaldırır; tutar yeniden değişince needs_correction döner", async (t) => {
   const { store, card, act, book, save, record } = await fixture(t);
   await save("draft");
@@ -922,6 +989,28 @@ test("flag=invoice yalnız sorunlu rezervasyonları listeler", async (t) => {
   });
   const after = await call("/admin/reservations?flag=invoice");
   assert.ok(!after.json.some((x) => x.reference === unbilled.reference));
+});
+
+test("anahtar yokken müşteriye fatura indirilebilir görünmez, PDF 404", async (t) => {
+  const { call, download, book, save, setRecord } = await fixture(t, {
+    nesEnv: "production",
+    key: false,
+  });
+  await save("draft");
+  const r = await book([1]);
+  // Anahtarla kesilmiş, imzalanmış fatura; anahtar sonradan kaldırıldı.
+  await setRecord(r, {
+    status: "issued",
+    signed: true,
+    number: "RKA2026000000001",
+    doc_type: "earsiv",
+  });
+  const body = { reference: r.reference, email: "ayse@example.com" };
+  const lookup = await call("/reservations/lookup", body, { as: "" });
+  assert.deepEqual(lookup.json.invoice, { available: false, number: null });
+  const pdf = await download("/reservations/invoice.pdf", body, { as: "" });
+  assert.equal(pdf.status, 404);
+  assert.doesNotMatch(pdf.text, /anahtar|NES_API_KEY/i);
 });
 
 test("müşteri PDF'i test ortamında 404, canlıda doğru e-postayla akar, yanlış e-postayla 404", async (t) => {

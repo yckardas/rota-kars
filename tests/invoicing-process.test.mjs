@@ -24,6 +24,10 @@ const VAT = Object.fromEntries(
   ]),
 );
 const LOOKUP_FAILED = "Mükellefiyet doğrulanamadı; NES Portal'dan elle kesin";
+const CUT_BY_HAND =
+  'Faturayı NES Portal\'da kesin, ardından panelde "Faturası elle kesildi" olarak işaretleyin.';
+const CHECK_DOCUMENT =
+  'NES Portal\'da belgenin durumunu kontrol edin; belge yoksa "Tekrar dene" ya da "Faturası elle kesildi" kullanın.';
 const COMPANY = {
   title: "Kuzey Turizm A.Ş.",
   taxNo: "987 654-3209",
@@ -485,10 +489,40 @@ test("yükleme kalıcı hata verirse bir kez daha find: belge NES'teyse sahiplen
   assert.equal(rec.billed_total, 150000);
 });
 
-test("NES'teki belgenin tutarı farklıysa sahiplenilir, uyarı yazılır ve düzeltme bildirimi gider", async (t) => {
-  const { s, nes, book, record } = await setup(t);
+test("kalıcı yükleme hatasından sonraki NES araması hata verirse kayıt failed olmaz, yeniden denenir", async (t) => {
+  const { s, nes, book, record, advance, problems } = await setup(t);
   const r = await book([1]);
-  const uuid = invoiceUuid(r.id, "test");
+  const list = "GET /earchive/v1/invoices";
+  // Yükleme reddedilir; reddin "belge zaten var" olup olmadığını soran arama NES'e ulaşamaz.
+  nes.on("POST /earchive/v1/uploads/document", () =>
+    json(422, { errors: [{ code: "E42", description: "Geçersiz belge" }] }),
+  );
+  nes.on(
+    list,
+    (real) => real(),
+    () => {
+      throw new TypeError("fetch failed");
+    },
+  );
+  await s.invoicing.processBatch();
+  let rec = await record(r);
+  assert.equal(rec.status, "queued");
+  assert.match(rec.last_error, /yeniden denenecek/);
+  assert.doesNotMatch(rec.last_error, /reddetti/);
+  assert.equal((await problems()).length, 0);
+  // Sonraki deneme belgeyi arar; yoksa yeniden yükler.
+  advance(MINUTE);
+  await s.invoicing.processBatch();
+  rec = await record(r);
+  assert.equal(rec.status, "draft");
+  assert.equal(nes.uploads().length, 2);
+});
+
+test("NES'teki belgenin tutarı farklıysa sahiplenilir, uyarı yazılır ve düzeltme bildirimi gider", async (t) => {
+  // Düzeltme ve faturasız tahsilat uyarıları yalnız canlıda gider.
+  const { s, nes, book, record } = await setup(t, { nesEnv: "production" });
+  const r = await book([1]);
+  const uuid = invoiceUuid(r.id, "production");
   nes.docs.set(uuid, {
     uuid,
     docType: "earsiv",
@@ -660,6 +694,9 @@ test("mükellef sorgusu 500 üç kez: manual, hiçbir belge yüklenmez", async (
   );
   assert.match(alert.subject, new RegExp(r.reference));
   assert.ok(alert.body.includes(LOOKUP_FAILED));
+  // Belge hiç yüklenmedi: NES Portal'da elle kesilir.
+  assert.ok(alert.body.includes(CUT_BY_HAND), alert.body);
+  assert.ok(!alert.body.includes(CHECK_DOCUMENT));
   // manual kendiliğinden yeniden alınmaz.
   advance(DAY);
   assert.deepEqual(await s.invoicing.processBatch(), { processed: 0 });
@@ -784,7 +821,7 @@ test("kuyruktayken toplam artınca kayıt silinir, eski tutarla belge gitmez", a
 });
 
 test("kuyruktayken iptal edilen rezervasyonun kaydı silinir, alıkonan tahsilat uyarısı gider", async (t) => {
-  const { s, nes, book, record } = await setup(t);
+  const { s, nes, book, record } = await setup(t, { nesEnv: "production" });
   const r = await book([1]);
   await s.workflow.cancel(r.reference);
   const unbilled = async () =>
@@ -825,10 +862,9 @@ test("taslak NES'te gönderilince issued ve numara okunur; silinince manual", as
   assert.equal(rec.number, "RKA2026000000001");
   assert.equal(rec.signed, true);
   assert.equal(rec.billed_total, 150000);
-  // e-Arşiv imzalanınca müşteriye NES'ten e-posta gider; e-postası olmayana gitmez.
-  assert.deepEqual(nes.emails, [
-    { uuids: [recA.uuid], emailAdresses: ["ayse@example.com"] },
-  ]);
+  // Test ortamındaki belge gerçek müşteriye e-postalanmaz (canlıda bir kez gider; bkz. direkt
+  // mod testi).
+  assert.deepEqual(nes.emails, []);
   assert.equal((await record(b)).status, "issued");
   rec = await record(c);
   assert.equal(rec.status, "manual");
@@ -836,6 +872,9 @@ test("taslak NES'te gönderilince issued ve numara okunur; silinince manual", as
   const alerts = await problems();
   assert.equal(alerts.length, 1);
   assert.ok(alerts[0].subject.includes(c.reference));
+  // NES'e yüklenmiş belge için "elle kesin" denmez (ikinci fatura riski): önce NES'e bakılır.
+  assert.ok(alerts[0].body.includes(CHECK_DOCUMENT), alerts[0].body);
+  assert.ok(!alerts[0].body.includes(CUT_BY_HAND));
   // Hiçbir durumda yeniden yükleme yapılmaz; kapanan kayıtlar bir daha yoklanmaz.
   advance(HOUR);
   const calls = nes.calls.length;
@@ -843,11 +882,11 @@ test("taslak NES'te gönderilince issued ve numara okunur; silinince manual", as
   await s.invoicing.processBatch();
   assert.equal(nes.calls.length, calls);
   assert.equal(nes.uploads().length, 3);
-  assert.equal(nes.emails.length, 1);
+  assert.equal(nes.emails.length, 0);
 });
 
 test("7 gün imzasız kalan fatura manual olur", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t, {
+  const { s, nes, book, record, advance, problems } = await setup(t, {
     nesEnv: "production",
   });
   await s.invoicing.saveSettings({ mode: "direct", vat: VAT }, OWNER);
@@ -867,6 +906,9 @@ test("7 gün imzasız kalan fatura manual olur", async (t) => {
   assert.match(after.last_error, /7 gün/);
   assert.equal(nes.uploads().length, 1);
   assert.equal(nes.emails.length, 0);
+  const [alert] = await problems();
+  assert.ok(alert.body.includes(CHECK_DOCUMENT), alert.body);
+  assert.ok(!alert.body.includes(CUT_BY_HAND));
 });
 
 test("NES hesabı VKN'si farklıysa failed", async (t) => {
@@ -980,7 +1022,9 @@ const outboxOf = async (s, kind) =>
   );
 
 test("yanıtı kaybolan yüklemeden sonra iptal edilirse belge sahiplenilir, düzeltme uyarısı gider", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t);
+  const { s, nes, book, record, advance } = await setup(t, {
+    nesEnv: "production",
+  });
   const r = await book([1]);
   nes.on("POST /earchive/v1/uploads/document", async (real) => {
     await real();
@@ -1013,7 +1057,9 @@ test("yanıtı kaybolan yüklemeden sonra iptal edilirse belge sahiplenilir, dü
 });
 
 test("yanıtı kaybolan yüklemeden sonra toplam artarsa belge sahiplenilir, düzeltme uyarısı gider", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t);
+  const { s, nes, book, record, advance } = await setup(t, {
+    nesEnv: "production",
+  });
   const r = await book([1]);
   nes.on("POST /earchive/v1/uploads/document", async (real) => {
     await real();
@@ -1045,7 +1091,9 @@ test("yanıtı kaybolan yüklemeden sonra toplam artarsa belge sahiplenilir, dü
 });
 
 test("yüklemesi başlamış ama NES'te olmayan kayıt iptalde silinir, faturasız tahsilat uyarısı gider", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t);
+  const { s, nes, book, record, advance } = await setup(t, {
+    nesEnv: "production",
+  });
   const r = await book([1]);
   // İstek NES'e hiç ulaşmadı.
   nes.on("POST /earchive/v1/uploads/document", () => {
@@ -1063,7 +1111,9 @@ test("yüklemesi başlamış ama NES'te olmayan kayıt iptalde silinir, faturas�
 });
 
 test("duraklamada iptal edilen kuyruk kaydı pre_launch olmaz; işleyici siler, faturasız tahsilat uyarısı gider", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t);
+  const { s, nes, book, record, advance } = await setup(t, {
+    nesEnv: "production",
+  });
   const r = await book([1]);
   advance(MINUTE);
   await s.invoicing.saveSettings({ mode: "off", vat: VAT }, OWNER);

@@ -1236,7 +1236,14 @@ export async function createWorkflow(
           },
         );
         const id = randomUUID();
-        await audit(r, "moved", { from: r.departure_id, to: d.id, seats });
+        // Toplam tutarları fatura kontrolü içindir (açılıştan önceki toplam geçmişi; invoicing.mjs).
+        await audit(r, "moved", {
+          from: r.departure_id,
+          to: d.id,
+          seats,
+          totalBefore: r.total,
+          totalAfter: total,
+        });
         await touched(reference);
         const updated = await api.get(reference);
         await notifications.enqueue({
