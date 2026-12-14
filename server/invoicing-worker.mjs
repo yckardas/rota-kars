@@ -231,7 +231,9 @@ export function createInvoicingWorker(
         "Bu rezervasyonun faturası NES'te iptal edilmiş; NES Portal'da kontrol edin",
       );
     if (found.state === "rejected") return manual(rejectedReason(found));
-    // Faturalanan tutar NES'teki belgeninkidir; rezervasyondan farklıysa düzeltme uyarısı çıkar.
+    // Faturalanan tutar NES'teki belgeninkidir; belge iptal edilmemiş bir satışı faturalar
+    // (anahtar ":false"). Rezervasyon bu arada değiştiyse ya da iptal edildiyse consider
+    // düzeltme uyarısı verir.
     const billed = found.payable ?? r.total;
     return {
       kind: found.state === "draft" ? "draft" : "issued",
@@ -239,7 +241,7 @@ export function createInvoicingWorker(
       number: found.number,
       docType,
       billedTotal: billed,
-      billedKey: invoiceKey({ total: billed, status: r.status }),
+      billedKey: invoiceKey({ total: billed }),
       warning:
         billed !== r.total
           ? "NES'teki fatura tutarı rezervasyon tutarından farklı; NES Portal'da kontrol edin"
@@ -253,11 +255,26 @@ export function createInvoicingWorker(
     try {
       r = await workflow.get(rec.reference, { fresh: false });
     } catch (e) {
-      if (e?.status === 404) return { kind: "gone" };
+      // Rezervasyon silinmiş (ör. test kaydı temizliği): değerlendirilecek bir şey kalmadı.
+      if (e?.status === 404) return { kind: "gone", reconsider: false };
       throw e;
     }
-    // (1) Kuyruğa girdikten sonra iptal edildi ya da toplam artıp tam ödenmiş sayılmıyor.
-    if (!eligible(r)) return { kind: "gone" };
+    // (1) Kuyruğa girdikten sonra iptal edildi ya da toplam artıp tam ödenmiş sayılmıyor. Yüklemesi
+    // başlamış kaydın belgesi NES'te olabilir: önce aranır, bulunursa sahiplenilir (consider iptal
+    // ya da tutar farkı için düzeltme uyarısı verir); yalnız NES'te yoksa kayıt silinir. Arama
+    // geçici hata verirse kayıt kalır ve yeniden denenir.
+    if (!eligible(r)) {
+      if (!rec.uploaded_at) return { kind: "gone" };
+      if (!run.nes)
+        return manual(
+          "Yüklemesi başlamış faturanın NES'teki durumu anahtar olmadan kontrol edilemedi; NES Portal'da kontrol edin",
+        );
+      const docType = rec.doc_type || "earsiv",
+        found = await run.nes.find(rec.uuid, docType);
+      return found.state === "missing"
+        ? { kind: "gone" }
+        : adopt(found, r, docType, {});
+    }
     let amounts;
     try {
       amounts = invoiceLines(r, {
@@ -455,9 +472,9 @@ export function createInvoicingWorker(
     }
   };
 
-  const reconsider = async (reference) => {
+  const reconsider = async (reference, options) => {
     try {
-      await consider(reference);
+      await consider(reference, options);
     } catch (e) {
       log({ reference, step: "consider", ...errorFields(e) });
     }
@@ -467,8 +484,11 @@ export function createInvoicingWorker(
     if (outcome.kind === "lost") return;
     if (outcome.kind === "gone") {
       // Uygun olmayan kayıt beklemeye döner; consider faturasız tahsilat uyarısını değerlendirir.
+      // Kuyrukta olmuş kayıt rezervasyonun otomatik fatura kapsamında olduğunu gösterir
+      // (dequeued: startsAt yeniden açılışta ileri alınmış olsa da uyarı verilir).
       const removed = await db.col("invoices").deleteOne(owner(rec));
-      if (removed.deletedCount) await reconsider(rec.reference);
+      if (removed.deletedCount && outcome.reconsider !== false)
+        await reconsider(rec.reference, { dequeued: true });
       return;
     }
     const now = clock();

@@ -974,6 +974,114 @@ test("duraklamadan dönüşte kuyruktaki yüklenmemiş kayıt pre_launch olur; y
   assert.equal(uploadsOf(started).length, 1);
 });
 
+const outboxOf = async (s, kind) =>
+  (await s.db.find("notification_outbox", {})).filter(
+    (m) => m.kind === "agency_" + kind,
+  );
+
+test("yanıtı kaybolan yüklemeden sonra iptal edilirse belge sahiplenilir, düzeltme uyarısı gider", async (t) => {
+  const { s, nes, book, record, advance } = await setup(t);
+  const r = await book([1]);
+  nes.on("POST /earchive/v1/uploads/document", async (real) => {
+    await real();
+    throw new TypeError("fetch failed");
+  });
+  await s.invoicing.processBatch();
+  assert.ok((await record(r)).uploaded_at);
+  await s.workflow.cancel(r.reference);
+  // NES'e o an ulaşılamazsa kayıt silinmez, yeniden denenir.
+  nes.on("GET /earchive/v1/invoices", () => json(503, {}));
+  advance(MINUTE);
+  await s.invoicing.processBatch();
+  let rec = await record(r);
+  assert.equal(rec.status, "queued");
+  assert.match(rec.last_error, /yeniden denenecek \(HTTP 503\)/);
+  advance(5 * MINUTE);
+  await s.invoicing.processBatch();
+  rec = await record(r);
+  assert.equal(rec.status, "draft");
+  assert.equal(rec.billed_total, 150000);
+  assert.equal(rec.billed_key, "150000:false");
+  assert.equal(nes.uploads().length, 1);
+  const [correction] = await outboxOf(s, "invoice_correction");
+  assert.ok(
+    correction.body.includes(
+      "Rezervasyon iptal edildi. Faturayı NES Portal'da iptal edin ya da iade faturası kesin.",
+    ),
+  );
+  assert.equal((await outboxOf(s, "invoice_unbilled")).length, 0);
+});
+
+test("yanıtı kaybolan yüklemeden sonra toplam artarsa belge sahiplenilir, düzeltme uyarısı gider", async (t) => {
+  const { s, nes, book, record, advance } = await setup(t);
+  const r = await book([1]);
+  nes.on("POST /earchive/v1/uploads/document", async (real) => {
+    await real();
+    throw new TypeError("fetch failed");
+  });
+  await s.invoicing.processBatch();
+  await s.workflow.addExtra(
+    r.reference,
+    { type: "other", label: "Müze girişi", amount: 20000 },
+    { by: AGENT },
+  );
+  advance(MINUTE);
+  await s.invoicing.processBatch();
+  const rec = await record(r);
+  assert.equal(rec.status, "draft");
+  assert.equal(rec.billed_total, 150000);
+  assert.equal(rec.billed_key, "150000:false");
+  assert.match(
+    rec.last_error,
+    /NES'teki fatura tutarı rezervasyon tutarından farklı/,
+  );
+  assert.equal(nes.uploads().length, 1);
+  const [correction] = await outboxOf(s, "invoice_correction");
+  assert.ok(
+    correction.body.includes(
+      "Faturada 1.500,00 TL var, rezervasyon şimdi 1.700,00 TL.",
+    ),
+  );
+});
+
+test("yüklemesi başlamış ama NES'te olmayan kayıt iptalde silinir, faturasız tahsilat uyarısı gider", async (t) => {
+  const { s, nes, book, record, advance } = await setup(t);
+  const r = await book([1]);
+  // İstek NES'e hiç ulaşmadı.
+  nes.on("POST /earchive/v1/uploads/document", () => {
+    throw new TypeError("fetch failed");
+  });
+  await s.invoicing.processBatch();
+  assert.ok((await record(r)).uploaded_at);
+  await s.workflow.cancel(r.reference);
+  advance(MINUTE);
+  await s.invoicing.processBatch();
+  assert.equal(await record(r), null);
+  assert.equal(nes.uploads().length, 1);
+  assert.equal((await outboxOf(s, "invoice_unbilled")).length, 1);
+  assert.equal((await outboxOf(s, "invoice_correction")).length, 0);
+});
+
+test("duraklamada iptal edilen kuyruk kaydı pre_launch olmaz; işleyici siler, faturasız tahsilat uyarısı gider", async (t) => {
+  const { s, nes, book, record, advance } = await setup(t);
+  const r = await book([1]);
+  advance(MINUTE);
+  await s.invoicing.saveSettings({ mode: "off", vat: VAT }, OWNER);
+  advance(MINUTE);
+  await s.workflow.cancel(r.reference);
+  advance(HOUR);
+  await s.invoicing.saveSettings({ mode: "draft", vat: VAT }, OWNER);
+  const rec = await record(r);
+  assert.equal(rec.status, "queued");
+  assert.equal(rec.billed_total, null);
+  advance(MINUTE);
+  await s.invoicing.processBatch();
+  assert.equal(await record(r), null);
+  assert.equal(nes.calls.length, 0);
+  const [alert] = await outboxOf(s, "invoice_unbilled");
+  assert.ok(alert.body.includes("Faturasız tahsilat: 1.500,00 TL"));
+});
+
 test("tarama kaydı kaçan tam ödenmiş rezervasyonu kuyruğa alır", async (t) => {
   const { s, book, record, advance } = await setup(t);
   const r = await book([1]);

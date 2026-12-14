@@ -217,8 +217,10 @@ export async function createInvoicing(
 
   // Duraklamadan dönüş: kuyrukta bekleyen ve yüklemesi hiç başlamamış (uploaded_at yok) kayıtların
   // duraklama sırasında elle faturalandığı varsayılır; o anki toplamla pre_launch olurlar, ikinci
-  // fatura kesilmez. Yüklemesi başlamış kaydı işleyici NES'te arayıp sahiplenir; sending, failed,
-  // manual ve dry kayıtlara dokunulmaz.
+  // fatura kesilmez. Yalnız hâlâ tam ödenmiş, iptal edilmemiş rezervasyonlar: duraklamada iptal
+  // edilen ya da toplamı artan kayıt kuyrukta kalır, işleyici siler ve consider uyarısını verir.
+  // Yüklemesi başlamış kaydı işleyici NES'te arayıp sahiplenir; sending, failed, manual ve dry
+  // kayıtlara dokunulmaz.
   const markPaused = async () => {
     const queued = await db.find(
       "invoices",
@@ -226,23 +228,36 @@ export async function createInvoicing(
       { projection: { reservation_id: 1 } },
     );
     if (!queued.length) return;
+    const ids = queued.map((q) => q.reservation_id),
+      net = new Map();
+    for (const p of await db.find(
+      "payment_ledger",
+      { reservation_id: { $in: ids }, kind: { $in: ["payment", "refund"] } },
+      { projection: { reservation_id: 1, kind: 1, amount: 1 } },
+    ))
+      net.set(
+        p.reservation_id,
+        (net.get(p.reservation_id) || 0) +
+          (p.kind === "refund" ? -1 : 1) * Number(p.amount),
+      );
     const rows = await db.find(
       "reservations",
-      { _id: { $in: queued.map((q) => q.reservation_id) } },
+      { _id: { $in: ids } },
       { projection: { id: 1, total: 1, status: 1 } },
     );
     for (const r of rows)
-      await db.update(
-        "invoices",
-        { _id: idOf(r.id), status: "queued", uploaded_at: null },
-        {
-          status: "pre_launch",
-          billed_total: r.total,
-          billed_key: invoiceKey(r),
-          last_error: null,
-          note: "Duraklama sırasında elle faturalandığı varsayıldı",
-        },
-      );
+      if (eligible({ ...r, net_paid: net.get(r.id) || 0 }))
+        await db.update(
+          "invoices",
+          { _id: idOf(r.id), status: "queued", uploaded_at: null },
+          {
+            status: "pre_launch",
+            billed_total: r.total,
+            billed_key: invoiceKey(r),
+            last_error: null,
+            note: "Duraklama sırasında elle faturalandığı varsayıldı",
+          },
+        );
   };
 
   // Tam ödendi anı: net tahsilatın (iadeler düşülerek) bugünkü toplama yetiştiği son ödeme.
@@ -380,7 +395,10 @@ export async function createInvoicing(
       });
     },
     // Tahsilat, toplam ya da durum değiştikten sonra (işlem tamamlanınca) çağrılır.
-    async consider(reference) {
+    // dequeued: işleyici uygun olmayan kuyruk kaydını sildikten sonra çağırır. Kuyrukta olmuş
+    // kayıt rezervasyonun otomatik fatura kapsamında olduğunu gösterir; yeniden açılışta startsAt
+    // ileri alınmış olsa da kalan tahsilat faturasız sayılır.
+    async consider(reference, { dequeued = false } = {}) {
       const s = await settings(),
         startsAt = s.startsAt[nesEnv];
       if (startsAt === null) return;
@@ -411,7 +429,7 @@ export async function createInvoicing(
         ["cancelled", "no_show"].includes(r.status) &&
         r.net_paid > 0 &&
         (r.status === "cancelled" || r.net_paid < r.total) &&
-        last >= startsAt
+        (dequeued || last >= startsAt)
       )
         await unbilledAlert(r);
     },
@@ -427,7 +445,7 @@ export async function createInvoicing(
       nesFetch,
       nesEnv,
       settings,
-      consider: (reference) => api.consider(reference),
+      consider: (reference, options) => api.consider(reference, options),
       alert,
       eligible,
       invoiceKey,
