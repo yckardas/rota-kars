@@ -3,13 +3,15 @@
 // ve ortam (NES_ENV) başına tek kayıt: `_id` = `${env}:${reservationId}`.
 // workflow her tahsilat, toplam ve durum değişikliğinden sonra (işlem tamamlanınca) consider()
 // çağırır. Tam ödenen rezervasyon kuyruğa girer; faturalanmış rezervasyonun tutarı değişirse ya
-// da fatura kesilmeden kapanan rezervasyonda tahsilat kalırsa ekibe uyarı gider.
+// da fatura kesilmeden kapanan rezervasyonda tahsilat kalırsa ekibe uyarı gider. Kuyruğu NES'e
+// gönderen işleyici (processBatch, pollOpenDocuments, sweep) invoicing-worker.mjs'tedir.
 import { z } from "zod";
 import { AppError } from "./store.mjs";
 import { VAT_KEYS } from "./invoice-amounts.mjs";
 import { invoiceUuid } from "./invoice-ubl.mjs";
 import { nesConfig } from "./nes.mjs";
 import { tl } from "./legal.mjs";
+import { createInvoicingWorker } from "./invoicing-worker.mjs";
 
 const SETTINGS_ID = "invoicing";
 const MODES = ["off", "draft", "direct"];
@@ -109,10 +111,9 @@ const eligible = (r) =>
   r.total > 0 &&
   r.net_paid >= r.total;
 
-// Store ayrıca pii, content ve nesFetch verir; bunlar NES'e gönderen işleyici içindir.
 export async function createInvoicing(
   db,
-  { clock, tx, env = {}, notifications, workflow },
+  { clock, tx, env = {}, pii, notifications, workflow, nesFetch },
 ) {
   const nesEnv = invoicingEnv(env);
   const idOf = (reservationId) => `${nesEnv}:${reservationId}`;
@@ -169,6 +170,16 @@ export async function createInvoicing(
     created_at: now,
     correction: null,
     note: null,
+    // İşleyicinin alanları (invoicing-worker.mjs): kira sahibi, yükleme öncesi yazılan tür ve
+    // alıcı etiketi, üst üste başarısız mükellef sorgusu, imza/yoklama ve müşteri e-postası.
+    lease_token: null,
+    receiver_alias: null,
+    uploaded_at: null,
+    lookup_failures: 0,
+    sent_at: null,
+    checked_at: null,
+    emailed_at: null,
+    email_error: null,
     ...extra,
   });
 
@@ -274,7 +285,7 @@ export async function createInvoicing(
       ],
     });
 
-  return {
+  const api = {
     invoiceKey,
     recordFor,
     settings,
@@ -371,4 +382,22 @@ export async function createInvoicing(
         await unbilledAlert(r);
     },
   };
+  // consider her çağrıda api'den okunur (testler yerine sahte koyabilir).
+  return Object.assign(
+    api,
+    createInvoicingWorker(db, {
+      clock,
+      env,
+      pii,
+      workflow,
+      nesFetch,
+      nesEnv,
+      settings,
+      consider: (reference) => api.consider(reference),
+      alert,
+      eligible,
+      invoiceKey,
+      vatLabels: VAT_LABELS,
+    }),
+  );
 }

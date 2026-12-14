@@ -370,6 +370,20 @@ test("eInvoiceAlias 404'te null, 200'de etiket", async () => {
   assert.equal(bad.code, "bad_response");
 });
 
+test("eInvoiceAlias Gb ile gönderici etiketini sorar", async () => {
+  const n = client(() =>
+    json(200, {
+      identifier: "7351872966",
+      aliases: [{ alias: "urn:mail:defaultgb@rotakars.example", type: "Gb" }],
+    }),
+  );
+  assert.equal(
+    await n.nes.eInvoiceAlias("7351872966", "Gb"),
+    "urn:mail:defaultgb@rotakars.example",
+  );
+  assert.match(n.calls[0].url, /\/einvoice\/v1\/users\/7351872966\/Gb$/);
+});
+
 test("sendEmail uuids ve emailAdresses gövdesiyle POST eder", async () => {
   const { nes, calls } = client(() => new Response("", { status: 200 }));
   assert.equal(await nes.sendEmail("u-1", ["a@b.com"]), undefined);

@@ -5,7 +5,9 @@
 
 // Yollar NES OpenAPI belirtimlerinden alındı: https://api.nes.com.tr/earchive/v1.swagger.taged.json
 // ve https://api.nes.com.tr/einvoice/v1.swagger.taged.json (sunucu öneki /earchive ve /einvoice).
-// `alias`: mükellef sorgusu (GET /einvoice/v1/users/{vkn|tckn}/Pk), 200 gövdesinde `aliases[].alias`.
+// `alias`: mükellef sorgusu (GET /einvoice/v1/users/{vkn|tckn}/{Pk|Gb}), 200 gövdesinde
+// `aliases[].alias`. Pk alıcının posta kutusu, Gb gönderici kutusudur (e-Fatura yüklemesinde
+// kendi Gb etiketimiz SenderAlias olur).
 // e-Fatura giden liste öğesinde `isCanceled`/`archiveDocumentStatus` yoktur; durum `outgoingStatus`tur.
 export const PATHS = {
   earsiv: {
@@ -23,7 +25,8 @@ export const PATHS = {
     detail: null,
     pdf: (uuid) => `/einvoice/v1/outgoing/invoices/${uuid}/pdf`,
     email: "/einvoice/v1/outgoing/invoices/email/send",
-    alias: (taxNo) => `/einvoice/v1/users/${taxNo}/Pk`,
+    alias: (taxNo, aliasType = "Pk") =>
+      `/einvoice/v1/users/${taxNo}/${aliasType}`,
   },
 };
 
@@ -289,11 +292,14 @@ export function createNesClient(config, send = globalThis.fetch) {
       return Buffer.from(await res.arrayBuffer());
     },
 
-    /** Mükellefin ilk posta kutusu etiketi; e-Fatura mükellefi değilse (404) null. */
-    async eInvoiceAlias(taxNo) {
+    /**
+     * Mükellefin ilk etiketi: varsayılan Pk (posta kutusu), "Gb" ile gönderici kutusu. e-Fatura
+     * mükellefi değilse (404) null.
+     */
+    async eInvoiceAlias(taxNo, aliasType = "Pk") {
       const res = await request(
         "GET",
-        PATHS.efatura.alias(encodeURIComponent(taxNo)),
+        PATHS.efatura.alias(encodeURIComponent(taxNo), aliasType),
       );
       if (res.status === 404) return null;
       if (!res.ok) return fail(res);
