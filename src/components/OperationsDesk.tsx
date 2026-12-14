@@ -56,6 +56,7 @@ import { AddPassengersDialog } from "./admin/AddPassengersDialog";
 import { CustomJobDialog } from "./admin/CustomJobDialog";
 import { ExtrasDialog } from "./admin/ExtrasDialog";
 import { DiscountDialog, DiscountList } from "./admin/DiscountDialog";
+import { InvoiceCard } from "./admin/InvoiceCard";
 import { roomsLabel } from "../lib/stay";
 import { PaymentLink } from "./admin/PaymentLink";
 import { DepartureCalendar } from "./admin/DepartureCalendar";
@@ -787,6 +788,7 @@ const STATUS_FILTERS = [
   ["flag:balance", "Bakiyesi kalan"],
   ["flag:transfer", "Online transfer"],
   ["flag:custom", "Özel iş"],
+  ["flag:invoice", "Fatura sorunlu"],
   ["confirmed", "Onaylı"],
   ["completed", "Tamamlandı"],
   ["no_show", "Gelmedi"],
@@ -1689,6 +1691,7 @@ function BookingControls({
         </div>
         <PriceBreakdown r={r} />
         <DiscountList booking={r} busy={busy} onChange={reload} />
+        <InvoiceCard reference={r.reference} info={r.invoice_info} onChange={reload} />
         <div className="desk-action-buttons">
           {r.status === "pending_agency" && (
             <button

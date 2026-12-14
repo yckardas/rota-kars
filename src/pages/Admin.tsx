@@ -41,6 +41,7 @@ import {
 } from "lucide-react";
 import { MonthReport } from "../components/admin/MonthReport";
 import { FinancePanel } from "../components/admin/FinancePanel";
+import { InvoicingSettings } from "../components/admin/InvoicingSettings";
 import { ContentManager, ServiceVehiclesManager } from "../components/admin/ContentManager";
 import { Overview } from "../components/admin/Overview";
 import { RequestManager } from "../components/admin/RequestManager";
@@ -782,6 +783,7 @@ function BackupCard({ owner }: { owner: boolean }) {
 type IntegrationStatus = {
   payment: { enabled: boolean; provider: string | null; test: boolean; simulator: boolean };
   email: { delivery: "resend" | "smtp" | null };
+  invoicing?: { configured: boolean; env: string; mode: string };
 };
 // Bağlantılar: durumlar sunucudaki gerçek ayardan okunur (/admin/integrations).
 function Integrations({ catalog, owner }: { catalog: Catalog; owner: boolean }) {
@@ -831,6 +833,7 @@ function Integrations({ catalog, owner }: { catalog: Catalog; owner: boolean }) 
           SMS bağlantısı yok.
         </p>
       </article>
+      <InvoicingSettings owner={owner} />
       <article>
         <h3>Google yorumları</h3>
         <p>
