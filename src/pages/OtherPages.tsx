@@ -188,6 +188,7 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
       .then((r) => {
         if (!alive) return;
         setResult(r);
+        setViaMember(true);
         setCredentials({ reference: r.reference, email: r.email });
       })
       .catch(() => {})
@@ -205,6 +206,7 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
     setResult(null);
     setInterest(null);
     setConfirm(false);
+    setViaMember(false);
     try {
       // Ücretsiz ön kayıt ve bekleme listesi numarası BK- ile başlar; durumu ayrı gösterilir.
       if (isInterestRef(credentials.reference))
@@ -331,6 +333,7 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
           />
           <ReservationTicket reservation={result} catalog={catalog} />
           <ReservationDocuments
+            key={result.reference}
             reservation={result}
             onDownloadInvoice={downloadInvoice}
           />
