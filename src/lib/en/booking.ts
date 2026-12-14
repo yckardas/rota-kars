@@ -400,6 +400,12 @@ export const booking: Record<string, string> = {
     "Tour service contract",
   "Belgeleriniz":
     "Your documents",
+  "Faturayı indir":
+    "Download invoice",
+  "Fatura no":
+    "Invoice no",
+  "Fatura indirilemedi. Lütfen yeniden deneyin.":
+    "The invoice could not be downloaded. Please try again.",
   // Ödeme durumuna göre metinler
   "Ödeme havale veya nakitle; rezervasyonunuzu acentemiz onaylar.":
     "Pay by bank transfer or cash; our agency confirms your booking.",
