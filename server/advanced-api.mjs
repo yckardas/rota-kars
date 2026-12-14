@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { invoiceInfoSchema } from "./invoice-info.mjs";
 import { tourIdSchema } from "./tour-id.mjs";
 import QRCode from "qrcode";
 import { AppError } from "./store.mjs";
@@ -40,6 +41,12 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   if (customer && reservation.kind === "custom") delete safe.notes;
   // Manuel indirimin açıklaması ve yapan yönetici iç bilgidir; müşteriye yalnız toplam tutar gider.
   if (customer) delete safe.manual_discounts;
+  // Fatura bilgisinden müşteriye yalnız tür ve unvan gider (vergi no, adres gitmez).
+  if (customer && safe.invoice_info)
+    safe.invoice_info =
+      safe.invoice_info.type === "company"
+        ? { type: "company", title: safe.invoice_info.title }
+        : { type: "individual" };
   // Ek hizmetler: müşteriye kimin eklediği gitmez; satır metni sunucudan (iade edilmez ibaresi tek yerde).
   const extras = extrasOf(reservation);
   if (customer && extras.length) safe.extras = extras.map(customerExtra);
@@ -370,6 +377,8 @@ export function attachAdvancedApi(
           party: partyChoiceSchema.optional(),
           // Manuel indirim: açıklama zorunlu (bkz. server/discounts.mjs).
           discount: discountInputSchema().optional(),
+          // Şirket faturası bilgisi (yoksa bireysel).
+          invoiceInfo: invoiceInfoSchema().optional(),
         })
         .parse(q.body);
       if (q.adminCtx?.bootstrap)

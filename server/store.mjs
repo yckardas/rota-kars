@@ -13,6 +13,7 @@ import { createAccountSecurity } from "./account-security.mjs";
 import { createAdminAuth } from "./admin-auth.mjs";
 import { createPrivacy } from "./privacy.mjs";
 import { piiCipher } from "./pii.mjs";
+import { sealInvoiceInfo } from "./invoice-info.mjs";
 import { createCompanions } from "./companions.mjs";
 import { createUetds } from "./uetds.mjs";
 import { depositFor } from "./payments.mjs";
@@ -266,6 +267,7 @@ export async function openStore(
     cleanup,
     workflow,
     env,
+    pii,
   });
   // Panelden serbest fiyatlı özel iş; talepten açılırsa talebe not düşer (api.updateRequest).
   const customJobs = createCustomJobs(db, {
@@ -485,6 +487,8 @@ export async function openStore(
       // Panelden yeni rezervasyonda manuel indirim ({ amount, percent, reason }); adminReserve
       // doğrular. Toplamdan düşülür, kapora indirimli toplamdan hesaplanır.
       manualDiscount = null,
+      // Fatura bilgisi (bireysel ya da şirket); şirketse vergi no içerdiği için şifreli saklanır.
+      invoiceInfo = null,
     }) {
       return tx(async () => {
         await cleanup();
@@ -603,6 +607,7 @@ export async function openStore(
           pickup_address: pii.seal(pickupAddress || ""),
           children: childrenRecord(children),
           customer_note: pii.seal(note || ""),
+          invoice_info: sealInvoiceInfo(invoiceInfo, pii),
           ...(discountEntry
             ? { manual_discounts: [discountEntry], manual_discount_amount: discountEntry.amount }
             : {}),
@@ -620,6 +625,35 @@ export async function openStore(
           // Acente hemen onaylıyorsa müşteriye "onay bekliyor" maili gitmez; tek mail onaydır.
           notifyCustomer: !(agent && confirmNow),
         });
+      });
+    },
+    // Panelden fatura bilgisi düzeltmesi. Fatura NES'e yüklenmeye başlamışsa (taslak, kesilmiş,
+    // elle kesilmiş, canlı öncesi, gönderiliyor ya da yükleme izi var) bilgi değişmez: yanıtı
+    // kaybolmuş bir yükleme eski alıcıyla NES'te durabilir; düzeltme NES Portal'dan yapılır.
+    setInvoiceInfo(reference, info, agent = null) {
+      return tx(async () => {
+        const r = await workflow.get(reference, { fresh: false }),
+          rec = await invoicing.recordFor(r.id);
+        if (
+          rec &&
+          (["draft", "issued", "manual_issued", "pre_launch", "sending"].includes(rec.status) ||
+            rec.uploaded_at)
+        )
+          throw new AppError(409, "Fatura kesildi; bilgi değişikliği NES Portal'dan elle yapılır.");
+        await db.update("reservations", { _id: r.id }, { invoice_info: sealInvoiceInfo(info, pii) });
+        const id = randomUUID();
+        await db.insert("reservation_audit", id, {
+          id,
+          reservation_id: r.id,
+          event: "invoice_info_changed",
+          details: {
+            by: agent ? { id: agent.id, name: agent.name } : null,
+            from: r.invoice_info.type,
+            to: info.type,
+          },
+          created_at: clock(),
+        });
+        return workflow.get(reference);
       });
     },
     // Telefon/WhatsApp ile gelen müşteriyi acente panelden kaydeder: koltuk, kayıt,
@@ -665,6 +699,7 @@ export async function openStore(
             notes: input.notes,
             confirmNow: Boolean(input.confirm),
             party: input.party || null,
+            invoiceInfo: input.invoiceInfo || null,
             manualDiscount: input.discount
               ? { amount: discount, percent: input.discount.percent ?? null, reason: input.discount.reason }
               : null,

@@ -17,6 +17,7 @@ import {
 import { pickupOf, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
 import { customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
 import { countryName } from "./passenger-id.mjs";
+import { openInvoiceInfo } from "./invoice-info.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
 import { choiceOf, priceParty } from "./stay.mjs";
@@ -108,6 +109,8 @@ export async function createWorkflow(
       pickup_address: pii ? pii.open(r.pickup_address) : r.pickup_address || "",
       customer_note: pii ? pii.open(r.customer_note) : r.customer_note || "",
       children: r.children || null,
+      // Fatura bilgisi şifreli saklanır; yoksa bireysel.
+      invoice_info: openInvoiceInfo(r.invoice_info, pii),
       ...(d
         ? {
             vehicle: fromJson(r.vehicle_json, null) || d.vehicle,

@@ -8,6 +8,7 @@
 // onaylanmamış ve ödenmemiş iş, hizmetin başlangıç anında düşer (expires_at = başlangıç).
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { invoiceInfoSchema, sealInvoiceInfo } from "./invoice-info.mjs";
 import { AppError } from "./store.mjs";
 import { depositFor } from "./payments.mjs";
 import { assertNonNegative, manualDiscountOf } from "./discounts.mjs";
@@ -79,6 +80,8 @@ const fields = lazy(() =>
     notes: z.string().trim().max(500).optional(),
     customerNote: z.string().trim().max(500).optional(),
     lang: z.enum(["tr", "en"]).optional(),
+    // Şirket faturası bilgisi; düzenlemede gönderilmezse kayıttaki korunur.
+    invoiceInfo: invoiceInfoSchema().optional(),
   }),
 );
 const endAfterStart = (x, ctx) => {
@@ -242,6 +245,9 @@ const recordFields = (input, pii, previous = null) => ({
   customer_note: pii
     ? pii.seal(input.customerNote || "")
     : input.customerNote || "",
+  ...(input.invoiceInfo || !previous
+    ? { invoice_info: sealInvoiceInfo(input.invoiceInfo, pii) }
+    : {}),
 });
 
 export function createCustomJobs(

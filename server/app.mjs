@@ -19,6 +19,7 @@ const androidRelease = (() => {
 })();
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { invoiceInfoSchema } from "./invoice-info.mjs";
 import {
   business,
   tours,
@@ -189,6 +190,8 @@ const bookingSchema = z.object({
   party: partyChoiceSchema.optional(),
   // İsteğe bağlı yolculuk bilgileri: alınış yeri, çocuklar ve not (fiyatı değiştirmez).
   ...tripInfoSchema,
+  // Şirket faturası istenirse unvan, vergi no ve adres; yoksa bireysel.
+  invoiceInfo: invoiceInfoSchema().optional(),
 });
 // Sitedeki görseller: paketlenmiş /images dosyaları veya bucket'a yüklenen /media dosyaları.
 const localImage = /^(\/images\/(?:[\w-]+\/)*[\w-][\w.-]*|\/media\/[a-f0-9-]{36}\.(jpg|png|webp|avif))$/;
@@ -248,9 +251,27 @@ const FIELD_LABELS = {
   paymentMode: "ödeme şekli",
   customerNote: "müşteriye görünen not",
 };
+// Fatura bilgisi alanları: "address" ve "title" başka formlarda başka anlam taşıdığı için
+// yola (invoiceInfo) bakılarak ayrı etiketlenir.
+const INVOICE_LABELS = {
+  invoiceInfo: "fatura bilgisi",
+  type: "fatura türü",
+  title: "fatura unvanı",
+  taxNo: "vergi kimlik numarası",
+  taxOffice: "vergi dairesi",
+  address: "fatura adresi",
+  district: "fatura ilçesi",
+  city: "fatura ili",
+};
 const validationMessage = (err) => {
   const issue = err.issues[0];
   if (!issue) return "Bilgileri kontrol edin.";
+  if (issue.path[0] === "invoiceInfo") {
+    const label = INVOICE_LABELS[issue.path[issue.path.length - 1]] || INVOICE_LABELS.invoiceInfo;
+    return issue.code === "custom"
+      ? issue.message
+      : "Bilgileri kontrol edin: " + label + " eksik veya hatalı.";
+  }
   const path = issue.path,
     passenger =
       path[0] === "passengers" || path[0] === "passengerDetails" ? Number(path[1]) + 1 : 0,
@@ -1813,6 +1834,17 @@ export function createApp(
           notify: z.boolean().parse(notify),
         });
       r.status(201).json({ reservation: await receipt(updated, q, env) });
+    }),
+  );
+  // Fatura bilgisi (bireysel / şirket) düzeltmesi. Toplamı değiştirmez, faturayı tetiklemez;
+  // fatura NES'e yüklenmişse reddedilir (bkz. store.setInvoiceInfo).
+  app.post(
+    "/api/admin/reservations/:reference/invoice-info",
+    requireAdmin,
+    route(async (q, r) => {
+      const info = invoiceInfoSchema().parse(q.body),
+        updated = await store.setInvoiceInfo(q.params.reference, info, q.admin);
+      r.json({ reservation: await receipt(updated, q, env) });
     }),
   );
   app.post(
