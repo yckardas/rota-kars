@@ -215,6 +215,36 @@ export async function createInvoicing(
         );
   };
 
+  // Duraklamadan dönüş: kuyrukta bekleyen ve yüklemesi hiç başlamamış (uploaded_at yok) kayıtların
+  // duraklama sırasında elle faturalandığı varsayılır; o anki toplamla pre_launch olurlar, ikinci
+  // fatura kesilmez. Yüklemesi başlamış kaydı işleyici NES'te arayıp sahiplenir; sending, failed,
+  // manual ve dry kayıtlara dokunulmaz.
+  const markPaused = async () => {
+    const queued = await db.find(
+      "invoices",
+      { env: nesEnv, status: "queued", uploaded_at: null },
+      { projection: { reservation_id: 1 } },
+    );
+    if (!queued.length) return;
+    const rows = await db.find(
+      "reservations",
+      { _id: { $in: queued.map((q) => q.reservation_id) } },
+      { projection: { id: 1, total: 1, status: 1 } },
+    );
+    for (const r of rows)
+      await db.update(
+        "invoices",
+        { _id: idOf(r.id), status: "queued", uploaded_at: null },
+        {
+          status: "pre_launch",
+          billed_total: r.total,
+          billed_key: invoiceKey(r),
+          last_error: null,
+          note: "Duraklama sırasında elle faturalandığı varsayıldı",
+        },
+      );
+  };
+
   // Tam ödendi anı: net tahsilatın (iadeler düşülerek) bugünkü toplama yetiştiği son ödeme.
   // O ödemeden sonra toplam değiştiyse (indirim, yolcu, ekstra, sefer, özel iş tutarı)
   // rezervasyon toplam düşerek tam ödenmiş olabilir: kontrol anı alınır.
@@ -322,12 +352,16 @@ export async function createInvoicing(
         // yeniden açılışta aradaki tam ödenmişler de işaretlenir, ikinci fatura kesilmez. Açıkken
         // yapılan kayıt (taslak ↔ direkt, KDV oranı) startsAt'ı değiştirmez. İşaretleme ayardan
         // önce yapılır; yarıda kalırsa startsAt yazılmaz, sonraki kayıt işaretlemeyi tekrarlar
-        // (kayıtlar "yoksa ekle" ile açılır).
+        // (kayıtlar "yoksa ekle" ile açılır). Duraklamadan dönüşte kuyrukta yüklenmemiş bekleyenler
+        // de pre_launch olur (markPaused).
         const now = clock(),
           launch =
             value.mode !== "off" &&
             (current.mode === "off" || current.startsAt[nesEnv] === null);
-        if (launch) await markPreLaunch(now);
+        if (launch) {
+          await markPaused();
+          await markPreLaunch(now);
+        }
         await db.upsert("integration_settings", SETTINGS_ID, {
           id: SETTINGS_ID,
           body: {

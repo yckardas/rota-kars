@@ -933,6 +933,47 @@ test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAK
   assert.doesNotMatch(agency, /PaymentMeans/);
 });
 
+test("duraklamadan dönüşte kuyruktaki yüklenmemiş kayıt pre_launch olur; yüklemesi başlamış olan sahiplenilir", async (t) => {
+  const { s, nes, book, record, advance } = await setup(t);
+  const route = "POST /earchive/v1/uploads/document";
+  // started: yükleme yapıldı, yanıt kayboldu (uploaded_at yazılı, kayıt kuyrukta).
+  const started = await book([2]);
+  nes.on(route, async (real) => {
+    await real();
+    throw new TypeError("fetch failed");
+  });
+  await s.invoicing.processBatch();
+  assert.ok((await record(started)).uploaded_at);
+  // waiting: kuyruğa girdi, henüz işlenmedi.
+  const waiting = await book([1]);
+  const queued = await record(waiting);
+  assert.equal(queued.status, "queued");
+  // Duraklama: kapalıyken faturalar elle kesilir; sonra yeniden açılır.
+  advance(MINUTE);
+  await s.invoicing.saveSettings({ mode: "off", vat: VAT }, OWNER);
+  advance(HOUR);
+  await s.invoicing.saveSettings({ mode: "draft", vat: VAT }, OWNER);
+  const paused = await record(waiting);
+  assert.equal(paused.status, "pre_launch");
+  assert.equal(paused.billed_total, 150000);
+  assert.equal(paused.billed_key, "150000:false");
+  assert.equal(paused.created_at, queued.created_at);
+  assert.equal(
+    paused.note,
+    "Duraklama sırasında elle faturalandığı varsayıldı",
+  );
+  assert.equal((await record(started)).status, "queued");
+  // İşleyici pre_launch kayda dokunmaz; yüklemesi başlamış olanı find ile sahiplenir.
+  advance(MINUTE);
+  await s.invoicing.processBatch();
+  assert.equal((await record(waiting)).status, "pre_launch");
+  assert.equal((await record(started)).status, "draft");
+  const uploadsOf = (r) =>
+    nes.uploads().filter((c) => uuidOf(c.xml) === invoiceUuid(r.id, "test"));
+  assert.equal(uploadsOf(waiting).length, 0);
+  assert.equal(uploadsOf(started).length, 1);
+});
+
 test("tarama kaydı kaçan tam ödenmiş rezervasyonu kuyruğa alır", async (t) => {
   const { s, book, record, advance } = await setup(t);
   const r = await book([1]);
