@@ -6,6 +6,7 @@ import QRCode from "qrcode";
 import compression from "compression";
 import { attachAdvancedApi, receipt, siteBase } from "./advanced-api.mjs";
 import { attachTransferApi } from "./transfer-api.mjs";
+import { attachInvoicingApi } from "./invoicing-api.mjs";
 import { readFileSync } from "node:fs";
 const photoCredits = JSON.parse(
   readFileSync(new URL("./photo-credits.json", import.meta.url), "utf8"),
@@ -621,13 +622,13 @@ export function createApp(
       next(e);
     }
   };
-  // Değişiklik yapan her yönetici isteği ve kişisel veri içeren dışa aktarımlar
-  // denetim kaydına yazılır (kim, ne zaman, hangi işlem).
+  // Değişiklik yapan her yönetici isteği ve kişisel veri içeren dışa aktarımlar (yolcu
+  // listesi, CSV, alıcı bilgili fatura PDF'i) denetim kaydına yazılır (kim, ne zaman, hangi işlem).
   app.use("/api/admin", (q, r, next) => {
     r.on("finish", () => {
       if (!q.admin || r.statusCode >= 400) return;
       const path = q.baseUrl + q.path;
-      const exported = /manifest|export|\.csv/.test(path);
+      const exported = /manifest|export|\.csv|\.pdf$/.test(path);
       if (q.method === "GET" && !exported) return;
       if (/\/api\/admin\/(login|logout)$/.test(path)) return;
       store.adminAuth
@@ -1072,6 +1073,15 @@ export function createApp(
     human,
     schemas: { clean, email, phone },
   });
+  // Otomatik fatura: ayarlar, fatura kartı ve aksiyonları, PDF (panel ve müşteri).
+  attachInvoicingApi(app, {
+    store,
+    env,
+    route,
+    requireAdmin,
+    requireMember,
+    schemas: { email, reference: referenceInput },
+  });
   // Railway/Docker sağlık kontrolü: veritabanına gerçekten ulaşılabiliyor mu?
   app.get("/api/health", async (_q, r) => {
     let database = "ok";
@@ -1113,6 +1123,7 @@ export function createApp(
           simulator: Boolean(paymentStatus.simulator),
         },
         email: { delivery: store.notifications.delivery || null },
+        invoicing: await store.invoicing.status(),
       }),
     ),
   );
@@ -1341,8 +1352,12 @@ export function createApp(
   // Müşteriye dönen rezervasyon belgesi. Etkin kayıtta "Rezervasyonum"daki iptal penceresi
   // için iade hesabı eklenir: iptal ve iade koşullarıyla aynı kural (server/legal.mjs);
   // iptal talebi varsa talebin ulaştığı ana göre.
+  // Fatura özeti (invoice): canlıda kesilip imzalanmış fatura "Faturayı indir" ile indirilir.
   const customerReceipt = async (res, q) => {
-    const out = await receipt(res, q, env, { customer: true });
+    const out = {
+      ...(await receipt(res, q, env, { customer: true })),
+      invoice: await store.invoicing.customerSummary(res),
+    };
     if (!["pending_agency", "confirmed"].includes(res.status)) return out;
     // Özel işin iptal ve iadesini acente belirler: kural hesabı yapılmaz, öneri tam iadedir.
     if (res.kind === "custom")
@@ -1459,16 +1474,11 @@ export function createApp(
     requireMember,
     route(async (q, r) => {
       const input = z.object({ reference: referenceInput }).parse(q.body);
-      r.json(
-        await receipt(
-          await store.lookupForMember(input.reference, q.member.id),
-          q,
-          env,
-          {
-            customer: true,
-          },
-        ),
-      );
+      const res = await store.lookupForMember(input.reference, q.member.id);
+      r.json({
+        ...(await receipt(res, q, env, { customer: true })),
+        invoice: await store.invoicing.customerSummary(res),
+      });
     }),
   );
   app.post(

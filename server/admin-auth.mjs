@@ -46,6 +46,8 @@ const OWNER_ONLY = [
   // Karta iade (gerçek para) ve askıdaki iadenin sonuçlandırılması.
   [/^(POST)$/, /^\/api\/admin\/reservations\/[^/]+\/card-refunds$/],
   [/^(POST)$/, /^\/api\/admin\/card-refunds(\/|$)/],
+  // Fatura ayarları (mod, KDV oranları): yanlış oran ya da direkt mod gerçek fatura keser.
+  [/^(POST)$/, /^\/api\/admin\/invoicing$/],
 ];
 // Kendi hesap güvenliği uçları: 2FA zorunluyken de açık kalır.
 const SELF_SERVICE = /^\/api\/admin\/(session|me|me\/.*|logout)$/;

@@ -30,7 +30,11 @@ import { childrenRecord } from "./trip-info.mjs";
 import { priceParty } from "./stay.mjs";
 import { createTransferBookings } from "./transfer-booking.mjs";
 import { createCustomJobs } from "./custom-job.mjs";
-import { createInvoicing, invoicingEnv } from "./invoicing.mjs";
+import {
+  createInvoicing,
+  invoiceInfoLocked,
+  invoicingEnv,
+} from "./invoicing.mjs";
 import {
   applyAniMinibus,
   applyCustomerCorrections,
@@ -271,14 +275,10 @@ export async function openStore(
   });
   // Panelden serbest fiyatlı özel iş; talepten açılırsa talebe not düşer (api.updateRequest).
   // Fatura NES'e yüklenmeye başlamışsa (taslak, kesilmiş, elle kesilmiş, canlı öncesi,
-  // gönderiliyor ya da yükleme izi var) fatura bilgisi panelden değişmez.
+  // gönderiliyor ya da yükleme izi var) fatura bilgisi panelden değişmez (invoiceInfoLocked;
+  // panelin fatura kartı da "Fatura bilgisini düzenle"yi aynı kurala göre sunar).
   const assertInvoiceInfoEditable = async (r) => {
-    const rec = await invoicing.recordFor(r.id);
-    if (
-      rec &&
-      (["draft", "issued", "manual_issued", "pre_launch", "sending"].includes(rec.status) ||
-        rec.uploaded_at)
-    )
+    if (invoiceInfoLocked(await invoicing.recordFor(r.id)))
       throw new AppError(409, "Fatura kesildi; bilgi değişikliği NES Portal'dan elle yapılır.");
   };
   const customJobs = createCustomJobs(db, {

@@ -331,11 +331,27 @@ export function attachAdvancedApi(
           to: ymd.optional(),
           status: z.enum(["pending_agency", "confirmed", "cancelled", "expired", "completed", "no_show"]).optional(),
           q: z.string().max(80).optional(),
-          flag: z.enum(["cancel_request", "balance", "transfer", "custom"]).optional(),
+          flag: z
+            .enum([
+              "cancel_request",
+              "balance",
+              "transfer",
+              "custom",
+              "invoice",
+            ])
+            .optional(),
         })
         .refine((x) => !x.from || !x.to || x.from <= x.to, { message: "Başlangıç tarihi bitişten sonra olamaz." })
         .parse(q.query);
       await store.cleanup();
+      // "Fatura sorunlu": diğer filtrelere uyan bütün kayıtlar (liste sınırı olmadan) taranır,
+      // geçerli NES ortamında faturası sorunlu olanlar kalır (bkz. invoicing.problemIds).
+      if (input.flag === "invoice") {
+        const all = { ...input, flag: undefined, all: true },
+          list = await store.workflow.list(all),
+          ids = await store.invoicing.problemIds(list);
+        return r.json(list.filter((x) => ids.has(x.id)));
+      }
       r.json(await store.workflow.list(input));
     }),
   );
