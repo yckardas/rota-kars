@@ -1028,7 +1028,9 @@ export function Information({ catalog }: { catalog: Catalog }) {
           </li>
           <li>
             <strong>Hukuki yükümlülük (md. 5/2-ç) ve kanunlarda açıkça
-            öngörülme (md. 5/2-a):</strong> fatura ve muhasebe kayıtları;
+            öngörülme (md. 5/2-a):</strong> fatura ve muhasebe kayıtları (şirket
+            adına fatura istenmişse unvan, vergi numarası, vergi dairesi ve
+            fatura adresi dahil);
             turizm taşımacılığında yolcu listesinin (ad soyad, uyruk, T.C.
             kimlik / pasaport no, cinsiyet) Ulaştırma Elektronik Takip ve
             Denetim Sistemi’ne (U-ETDS) bildirilmesi; yetkili kurumların
@@ -1152,8 +1154,9 @@ export function Information({ catalog }: { catalog: Catalog }) {
           </li>
           <li>Ödemesiz ön rezervasyonlar: 1 yıl.</li>
           <li>
-            Ödemeli rezervasyon, tahsilat, fatura kayıtları ve onaylanan
-            sözleşmeler: 10 yıl (Vergi Usul Kanunu, Türk Ticaret Kanunu).
+            Ödemeli rezervasyon, tahsilat, fatura kayıtları (şirket adına
+            fatura istenmişse unvan, vergi numarası, vergi dairesi ve fatura
+            adresi dahil) ve onaylanan sözleşmeler: 10 yıl (Vergi Usul Kanunu, Türk Ticaret Kanunu).
           </li>
           <li>Konaklama ve özel tur talepleri: 2 yıl.</li>
           <li>Gönderilmiş bildirimler: 90 gün.</li>

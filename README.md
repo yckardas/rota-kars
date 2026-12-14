@@ -61,6 +61,8 @@ Railway MongoDB (replica set) kurulumu, dağıtım hazırlığı, hesap güvenli
 
 **Google yorumları:** API anahtarı veya işletme OAuth yetkisi yokken `server/reviews-snapshot.json` kullanılır: Google Haritalar'daki herkese açık işletme sayfasından 16 Ekim 2026'da alınan gerçek puan (4,9 / 456) ve Google'ın öne çıkardığı 5 yorum. Yorumlar Google'ın sınırlı görünümünden alındığı için tam liste değildir; puan ve yorum sayısı zamanla eskir. `.env` içinde Business Profile veya Places API bilgileri tanımlanınca canlı veri otomatik olarak devreye girer, hata olursa yine bu kayda düşer. Kurulum için `docs/INTEGRATIONS.md`.
 
+**NES e-Arşiv/e-Fatura:** Otomatik fatura kodu hazırdır; `NES_API_KEY` tanımlanana kadar kuru çalışır (fatura hazırlanır, gönderilmez). Geçiş adımları `docs/RAILWAY-AND-OPERATIONS.md`.
+
 **Anlaşmalı oteller:** Otel adları ve ortaklık teyitleri henüz verilmedi. Liste boş bırakıldı. Konaklama talebi çalışır; gerçek oteller panelden eklenebilir. Konaklama fotoğrafı temsilidir.
 
 **Sosyal girişler:** Google/Meta uygulama anahtarları tanımlı değildir. E-postayla üyelik çalışır; e-posta doğrulama ve parola sıfırlama gönderimi bağlı değildir. Kurulum ve kampanya kuralları: [MEMBERSHIP-AND-OPERATIONS.md](docs/MEMBERSHIP-AND-OPERATIONS.md).
