@@ -113,7 +113,7 @@ test("mod kapalıyken tam ödeme kayıt açmaz", async (t) => {
   );
 });
 
-test("ilk açılış startsAt yazar ve o an tam ödenmişleri pre_launch işaretler; ikinci açılış startsAt'ı değiştirmez", async (t) => {
+test("açılış startsAt yazar ve o an tam ödenmişleri pre_launch işaretler; açıkken yapılan kayıt startsAt'ı değiştirmez", async (t) => {
   const { s, book, pay, save, invoices, advance, now } = await setup(t);
   const a = await book([1], { pay: 150000, mode: "full", confirm: true }),
     b = await book([2], { pay: 45000 }),
@@ -153,18 +153,101 @@ test("ilk açılış startsAt yazar ve o an tam ödenmişleri pre_launch işaret
     s.invoicing.invoiceKey({ total: 150000, status: "cancelled" }),
     "150000:true",
   );
-  // Mod kapatılıp yeniden açılır: startsAt aynı kalır, işaretleme yeniden yapılmaz.
+  // Mod açıkken yalnız KDV oranı değişir: startsAt ve kayıtlar aynı kalır.
+  advance(HOUR);
+  const vatOnly = await save("draft", {
+    ...VAT,
+    other: { rate: 10, exemption_code: "", exemption_reason: "" },
+  });
+  assert.equal(vatOnly.vat.other.rate, 10);
+  assert.deepEqual(vatOnly.startsAt, { test: startedAt, production: null });
+  assert.equal((await invoices()).length, 1);
+});
+
+test("kapalıdan yeniden açılış startsAt'ı ileri alır, aradaki tam ödenmişleri pre_launch işaretler", async (t) => {
+  const { s, book, pay, save, invoices, advance, now } = await setup(t);
+  const a = await book([1], { pay: 150000, mode: "full", confirm: true });
+  advance(HOUR);
+  const startedAt = now();
+  await save("draft");
+  const b = await book([2], { pay: 45000, confirm: true });
+  // Ara: mod kapalı; bu sürede faturalar elle kesilir.
   advance(HOUR);
   await save("off");
-  await pay(b, 105000);
   advance(HOUR);
-  const again = await save("draft");
-  assert.deepEqual(again.startsAt, { test: startedAt, production: null });
-  assert.equal((await invoices()).length, 1);
-  // Kapalıyken tam ödenen kayıt pre_launch değildir; sonraki kontrolde kuyruğa girer.
-  await s.invoicing.consider(b.reference);
-  const queued = await s.invoicing.recordFor(b.id);
-  assert.equal(queued.status, "queued");
+  await pay(b, 105000);
+  assert.equal(
+    await s.invoicing.recordFor(b.id),
+    null,
+    "kapalıyken kuyruk yok",
+  );
+  advance(HOUR);
+  const resumedAt = now();
+  const resumed = await save("draft");
+  assert.deepEqual(resumed.startsAt, { test: resumedAt, production: null });
+  assert.ok(resumedAt > startedAt);
+  const rec = await s.invoicing.recordFor(b.id);
+  assert.equal(rec.status, "pre_launch");
+  assert.equal(rec.billed_total, 150000);
+  assert.equal(rec.billed_key, "150000:false");
+  assert.equal(rec.created_at, resumedAt);
+  // Önceki açılışın kaydı yinelenmez.
+  assert.deepEqual(
+    (await invoices()).map((x) => [x.reservation_id, x.status]),
+    [
+      [a.id, "pre_launch"],
+      [b.id, "pre_launch"],
+    ],
+  );
+  // Sonradan fark ödense de ikinci (otomatik) fatura kuyruğa girmez.
+  advance();
+  await s.workflow.addExtra(
+    b.reference,
+    { type: "other", label: "Öğle yemeği", amount: 25000 },
+    { by: AGENT, notify: false },
+  );
+  await pay(b, 25000);
+  assert.equal((await s.invoicing.recordFor(b.id)).status, "pre_launch");
+  assert.equal((await invoices()).length, 2);
+});
+
+test("okunamayan ayar alanı varsayılanla tamamlanır; mod ve startsAt korunur", async (t) => {
+  const { s, book, pay, save, advance, now } = await setup(t);
+  const startedAt = now();
+  await save("draft");
+  // Sonradan eklenen bir KDV anahtarı kayıtta yok (ya da belge elle düzenlenmiş).
+  await s.db
+    .col("integration_settings")
+    .updateOne(
+      { _id: "invoicing" },
+      { $unset: { "body.vat.cancellation_fee": "" } },
+    );
+  const errors = t.mock.method(console, "error", () => {});
+  const read = await s.invoicing.settings();
+  assert.equal(read.mode, "draft");
+  assert.deepEqual(read.startsAt, { test: startedAt, production: null });
+  assert.deepEqual(read.vat.cancellation_fee, {
+    rate: null,
+    exemption_code: "",
+    exemption_reason: "",
+  });
+  assert.equal(read.vat.transfer.rate, 20);
+  const logged = errors.mock.calls
+    .map((c) => {
+      try {
+        return JSON.parse(c.arguments[0]);
+      } catch {
+        return null;
+      }
+    })
+    .filter((x) => x?.job === "invoicing");
+  assert.equal(logged.length, 1);
+  assert.equal(logged[0].level, "error");
+  // Fatura işi durmaz: tam ödenen rezervasyon kuyruğa girer.
+  advance();
+  const r = await book([1], { pay: 45000 });
+  await pay(r, 105000);
+  assert.equal((await s.invoicing.recordFor(r.id)).status, "queued");
 });
 
 test("kapora sonra kalan ödeme: son ödemede tek queued kayıt", async (t) => {
@@ -435,6 +518,21 @@ test("direct modu test ortamında 409, boş KDV oranıyla açma 409", async (t) 
   assert.equal(live.mode, "direct");
   assert.equal(live.startsAt.production, prod.now());
   assert.equal(live.startsAt.test, null);
+  // Açıkken direkt ↔ taslak geçişi startsAt'ı değiştirmez.
+  const liveStart = prod.now();
+  prod.advance(HOUR);
+  const toDraft = await prod.s.invoicing.saveSettings(
+    { mode: "draft", vat: VAT },
+    OWNER,
+  );
+  assert.equal(toDraft.mode, "draft");
+  assert.equal(toDraft.startsAt.production, liveStart);
+  prod.advance(HOUR);
+  const toDirect = await prod.s.invoicing.saveSettings(
+    { mode: "direct", vat: VAT },
+    OWNER,
+  );
+  assert.equal(toDirect.startsAt.production, liveStart);
   // Geçersiz NES_ENV açılışta durdurur.
   await assert.rejects(
     openStore(":memory:", { env: { NES_ENV: "prod" } }),

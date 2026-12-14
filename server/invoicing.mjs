@@ -49,16 +49,8 @@ const vatEntry = lazy(() =>
     exemption_reason: z.string().trim().max(250).default(""),
   }),
 );
-const settingsSchema = lazy(() =>
-  z.object({
-    mode: z.enum(MODES),
-    startsAt: z.object({
-      test: z.number().int().nullable(),
-      production: z.number().int().nullable(),
-    }),
-    vat: z.object(Object.fromEntries(VAT_KEYS.map((k) => [k, vatEntry()]))),
-  }),
-);
+const modeSchema = lazy(() => z.enum(MODES));
+const stampSchema = lazy(() => z.number().int().nullable());
 // Panelden gelen ayar: startsAt sunucuda yazılır (gövdede gelirse yok sayılır); verilmeyen
 // KDV kalemleri olduğu gibi kalır.
 const inputSchema = lazy(() =>
@@ -81,6 +73,32 @@ const defaultSettings = () => ({
     ]),
   ),
 });
+// Kayıtlı ayar alan alan okunur: okunamayan alan (sonradan eklenen KDV anahtarı, elle
+// düzenlenmiş belge) varsayılanına döner, geçerli alanlar (özellikle mod ve startsAt) korunur.
+const readSettings = (body) => {
+  const fallback = defaultSettings();
+  let repaired = false;
+  const field = (schema, value, otherwise) => {
+    const parsed = schema.safeParse(value);
+    if (parsed.success) return parsed.data;
+    repaired = true;
+    return otherwise;
+  };
+  const value = {
+    mode: field(modeSchema(), body?.mode, fallback.mode),
+    startsAt: {
+      test: field(stampSchema(), body?.startsAt?.test, null),
+      production: field(stampSchema(), body?.startsAt?.production, null),
+    },
+    vat: Object.fromEntries(
+      VAT_KEYS.map((k) => [
+        k,
+        field(vatEntry(), body?.vat?.[k], fallback.vat[k]),
+      ]),
+    ),
+  };
+  return { value, repaired };
+};
 
 /** Faturalanan durumun anahtarı: tutar ve iptal. Değişirse düzeltme gerekir. */
 export const invoiceKey = (r) => `${r.total}:${r.status === "cancelled"}`;
@@ -103,11 +121,25 @@ export async function createInvoicing(
     db.index("invoices", { status: 1, next_attempt_at: 1 }),
   ]);
 
+  // Onarılan ayar kayıt sürümü başına bir kez loglanır (her kontrolde değil).
+  let reportedRepair = null;
   const settings = async () => {
-    const body = (await db.one("integration_settings", { _id: SETTINGS_ID }))
-      ?.body;
-    const parsed = body && settingsSchema().safeParse(body);
-    return parsed?.success ? parsed.data : defaultSettings();
+    const doc = await db.one("integration_settings", { _id: SETTINGS_ID });
+    if (!doc) return defaultSettings();
+    const { value, repaired } = readSettings(doc.body);
+    if (repaired && reportedRepair !== doc.updated_at) {
+      reportedRepair = doc.updated_at;
+      console.error(
+        JSON.stringify({
+          level: "error",
+          job: "invoicing",
+          error: "settings_repaired",
+          message:
+            "Fatura ayarında okunamayan alanlar varsayılana döndü; ayarı panelden kontrol edip yeniden kaydedin.",
+        }),
+      );
+    }
+    return value;
   };
 
   const recordFor = async (reservationId) =>
@@ -274,11 +306,16 @@ export async function createInvoicing(
               `Bütün KDV oranları girilmeden fatura modu açılamaz. Eksik: ${VAT_LABELS[key]}.`,
             );
         }
-        // Bu ortamda ilk açılış: başlangıç anı yazılır, o an tam ödenmişler işaretlenir.
-        // İşaretleme ayardan önce yapılır; yarıda kalırsa startsAt yazılmaz, sonraki kayıt
-        // işaretlemeyi tekrarlar (kayıtlar "yoksa ekle" ile açılır).
+        // Açılış: mod kapalıdan açığa geçerken (ya da bu ortamda hiç açılmamışsa) başlangıç anı
+        // yazılır, o an tam ödenmişler pre_launch işaretlenir. Kapalıyken faturalar elle kesilir;
+        // yeniden açılışta aradaki tam ödenmişler de işaretlenir, ikinci fatura kesilmez. Açıkken
+        // yapılan kayıt (taslak ↔ direkt, KDV oranı) startsAt'ı değiştirmez. İşaretleme ayardan
+        // önce yapılır; yarıda kalırsa startsAt yazılmaz, sonraki kayıt işaretlemeyi tekrarlar
+        // (kayıtlar "yoksa ekle" ile açılır).
         const now = clock(),
-          launch = value.mode !== "off" && current.startsAt[nesEnv] === null;
+          launch =
+            value.mode !== "off" &&
+            (current.mode === "off" || current.startsAt[nesEnv] === null);
         if (launch) await markPreLaunch(now);
         await db.upsert("integration_settings", SETTINGS_ID, {
           id: SETTINGS_ID,
