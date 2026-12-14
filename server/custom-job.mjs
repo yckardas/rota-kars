@@ -245,14 +245,20 @@ const recordFields = (input, pii, previous = null) => ({
   customer_note: pii
     ? pii.seal(input.customerNote || "")
     : input.customerNote || "",
-  ...(input.invoiceInfo || !previous
-    ? { invoice_info: sealInvoiceInfo(input.invoiceInfo, pii) }
-    : {}),
+  ...(!previous ? { invoice_info: sealInvoiceInfo(input.invoiceInfo, pii) } : {}),
 });
 
 export function createCustomJobs(
   db,
-  { clock, tx, cleanup, workflow, pii = null, updateRequest = null },
+  {
+    clock,
+    tx,
+    cleanup,
+    workflow,
+    pii = null,
+    updateRequest = null,
+    assertInvoiceInfoEditable = async () => {},
+  },
 ) {
   const audit = async (r, event, details) => {
     const id = randomUUID();
@@ -411,11 +417,20 @@ export function createCustomJobs(
         await cleanup();
         const r = await workflow.get(reference),
           p = editPlan(r, input);
+        // Fatura bilgisi yalnız gönderilmiş ve kayıttakinden farklıysa değişir; değişiklik
+        // fatura kilidine tabidir, aynı değer ya da hiç göndermemek kilitli kayıtta serbesttir.
+        const invoiceChanged =
+          input.invoiceInfo &&
+          JSON.stringify(input.invoiceInfo) !== JSON.stringify(r.invoice_info);
+        if (invoiceChanged) await assertInvoiceInfoEditable(r);
         await db.update(
           "reservations",
           { _id: r.id },
           {
             ...recordFields(input, pii, r),
+            ...(invoiceChanged
+              ? { invoice_info: sealInvoiceInfo(input.invoiceInfo, pii) }
+              : {}),
             total: p.total,
             subtotal: input.amount,
             deposit: p.deposit,

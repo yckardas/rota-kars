@@ -270,7 +270,19 @@ export async function openStore(
     pii,
   });
   // Panelden serbest fiyatlı özel iş; talepten açılırsa talebe not düşer (api.updateRequest).
+  // Fatura NES'e yüklenmeye başlamışsa (taslak, kesilmiş, elle kesilmiş, canlı öncesi,
+  // gönderiliyor ya da yükleme izi var) fatura bilgisi panelden değişmez.
+  const assertInvoiceInfoEditable = async (r) => {
+    const rec = await invoicing.recordFor(r.id);
+    if (
+      rec &&
+      (["draft", "issued", "manual_issued", "pre_launch", "sending"].includes(rec.status) ||
+        rec.uploaded_at)
+    )
+      throw new AppError(409, "Fatura kesildi; bilgi değişikliği NES Portal'dan elle yapılır.");
+  };
   const customJobs = createCustomJobs(db, {
+    assertInvoiceInfoEditable: (r) => assertInvoiceInfoEditable(r),
     clock,
     tx,
     cleanup,
@@ -632,14 +644,8 @@ export async function openStore(
     // kaybolmuş bir yükleme eski alıcıyla NES'te durabilir; düzeltme NES Portal'dan yapılır.
     setInvoiceInfo(reference, info, agent = null) {
       return tx(async () => {
-        const r = await workflow.get(reference, { fresh: false }),
-          rec = await invoicing.recordFor(r.id);
-        if (
-          rec &&
-          (["draft", "issued", "manual_issued", "pre_launch", "sending"].includes(rec.status) ||
-            rec.uploaded_at)
-        )
-          throw new AppError(409, "Fatura kesildi; bilgi değişikliği NES Portal'dan elle yapılır.");
+        const r = await workflow.get(reference, { fresh: false });
+        await assertInvoiceInfoEditable(r);
         await db.update("reservations", { _id: r.id }, { invoice_info: sealInvoiceInfo(info, pii) });
         const id = randomUUID();
         await db.insert("reservation_audit", id, {

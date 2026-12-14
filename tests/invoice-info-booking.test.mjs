@@ -354,3 +354,71 @@ test("fatura kesildikten sonra invoice-info 409", async (t) => {
   await store.db.remove("invoices", { _id: key });
   assert.equal((await call(url, COMPANY)).status, 200);
 });
+
+test("özel iş düzenlemesi fatura kilidine tabidir: değişiklik 409, aynı değer ya da hiç göndermemek 200", async (t) => {
+  const { store, call } = await fixture(t);
+  const at = NOW + 48 * HOUR,
+    date = new Date(at + 3 * HOUR).toISOString().slice(0, 10),
+    time = new Date(at + 3 * HOUR).toISOString().slice(11, 16);
+  const job = {
+    type: "private_transfer",
+    title: "Havalimanı → Ani Ören Yeri",
+    startDate: date,
+    startTime: time,
+    pickup: "Kars Harakani Havalimanı",
+    pax: 3,
+    amount: 350000,
+    paymentMode: "full",
+    name: "Ayşe Yılmaz",
+    phone: "05551112233",
+    invoiceInfo: COMPANY,
+  };
+  const created = await call("/admin/custom-jobs", job);
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const { id, reference } = created.json,
+    url = `/admin/custom-jobs/${reference}`,
+    key = `${store.invoicing.env ?? "test"}:${id}`;
+  await store.db.insert("invoices", key, {
+    reservation_id: id,
+    reference,
+    env: store.invoicing.env ?? "test",
+    status: "issued",
+  });
+  const before = await store.db.one("reservations", { _id: id });
+  // Kilitli + farklı bilgi: 409, başka hiçbir alan değişmez.
+  const changed = await call(url, {
+    ...job,
+    pax: 5,
+    invoiceInfo: { ...COMPANY, title: "Başka Ticaret A.Ş." },
+  });
+  assert.equal(changed.status, 409);
+  assert.equal(changed.json.message, LOCK);
+  const after = await store.db.one("reservations", { _id: id });
+  assert.equal(after.pax, 3);
+  assert.equal(after.invoice_info, before.invoice_info);
+  assert.equal(
+    (await store.workflow.get(reference)).invoice_info.title,
+    COMPANY.title,
+  );
+  // Kilitli + bireysele çevirmek de değişikliktir.
+  assert.equal(
+    (await call(url, { ...job, invoiceInfo: { type: "individual" } })).status,
+    409,
+  );
+  // Kilitli + aynı değer (taxNo biçimi farklı yazılsa da temizlenmiş hâli aynı): 200.
+  const same = await call(url, { ...job, pax: 4 });
+  assert.equal(same.status, 200, JSON.stringify(same.json));
+  assert.equal((await store.db.one("reservations", { _id: id })).pax, 4);
+  assert.equal(
+    (await store.workflow.get(reference)).invoice_info.taxNo,
+    "1234567808",
+  );
+  // Kilitli + hiç göndermemek: 200.
+  const { invoiceInfo: _drop, ...omitted } = job;
+  const kept = await call(url, { ...omitted, pax: 2 });
+  assert.equal(kept.status, 200, JSON.stringify(kept.json));
+  assert.equal(
+    (await store.workflow.get(reference)).invoice_info.title,
+    COMPANY.title,
+  );
+});
