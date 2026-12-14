@@ -62,6 +62,8 @@ export function InvoiceCard({
   const feedback = useFeedback();
   const [card, setCard] = useState<InvoiceCardData | null>(null),
     [mode, setMode] = useState<string | null>(null),
+    // Bilinmiyorsa (bağlantı okunamadı) null: anahtar yok varsayılmaz.
+    [configured, setConfigured] = useState<boolean | null>(null),
     [busy, setBusy] = useState<Action | "">(""),
     [dialog, setDialog] = useState<"manual" | "corrected" | "info" | null>(
       null,
@@ -76,8 +78,13 @@ export function InvoiceCard({
   );
   useEffect(() => {
     load();
-    api<{ invoicing?: { mode: string } }>("/admin/integrations")
-      .then((i) => setMode(i.invoicing?.mode ?? null))
+    api<{ invoicing?: { mode: string; configured: boolean } }>(
+      "/admin/integrations",
+    )
+      .then((i) => {
+        setMode(i.invoicing?.mode ?? null);
+        setConfigured(i.invoicing?.configured ?? null);
+      })
       .catch(() => {});
   }, [load]);
 
@@ -109,7 +116,7 @@ export function InvoiceCard({
 
   if (!card) return null;
   const has = (a: Action) => card.actions.includes(a);
-  const dry = card.status === "dry";
+  const dry = card.status === "dry" && configured === false;
   const label = card.needs_correction
     ? "Düzeltme gerekli"
     : card.status
