@@ -245,7 +245,9 @@ const recordFields = (input, pii, previous = null) => ({
   customer_note: pii
     ? pii.seal(input.customerNote || "")
     : input.customerNote || "",
-  ...(!previous ? { invoice_info: sealInvoiceInfo(input.invoiceInfo, pii) } : {}),
+  ...(!previous
+    ? { invoice_info: sealInvoiceInfo(input.invoiceInfo, pii) }
+    : {}),
 });
 
 export function createCustomJobs(
