@@ -9,6 +9,14 @@ import {
 } from "../../lib/types";
 import { toKurus, parseTl, tlText } from "../../lib/money";
 import { Modal } from "../Modal";
+import { InvoiceFields } from "../InvoiceFields";
+import {
+  individualInvoice,
+  invoiceBody,
+  invoiceFromRecord,
+  invoiceValid,
+} from "../../lib/invoice-info";
+import type { InvoiceInfo } from "../../lib/types";
 import { useFeedback } from "./feedback";
 
 // Özel iş: turdan bağımsız, serbest alanlı ve serbest fiyatlı kayıt (özel transfer, kiralık
@@ -87,6 +95,10 @@ export function CustomJobDialog({
     [name, setName] = useState(job?.name || prefill?.name || ""),
     [phone, setPhone] = useState(job?.phone || prefill?.phone || ""),
     [email, setEmail] = useState(job?.email || prefill?.email || ""),
+    [initialInvoice] = useState<InvoiceInfo>(() =>
+      invoiceFromRecord(job?.invoice_info),
+    ),
+    [invoice, setInvoice] = useState<InvoiceInfo>(initialInvoice),
     [notes, setNotes] = useState(
       job?.notes || (prefill?.notes || "").slice(0, 500),
     ),
@@ -167,7 +179,20 @@ export function CustomJobDialog({
       return setError(
         "İade tutarı en çok " + currency(refundable) + " olabilir.",
       );
+    if (!invoiceValid(invoice))
+      return setError("Fatura bilgilerini kontrol edin.");
+    // Düzenlemede yalnız değiştiyse gönderilir (kilitli faturada aynı değer sorun çıkarmaz);
+    // şirketten bireysele dönüş açıkça bireysel olarak gönderilir.
+    const asBody = (v: InvoiceInfo) =>
+      invoiceBody(v).invoiceInfo ?? individualInvoice;
+    const invoicePart = job
+      ? JSON.stringify(asBody(invoice)) !==
+        JSON.stringify(asBody(initialInvoice))
+        ? { invoiceInfo: asBody(invoice) }
+        : {}
+      : invoiceBody(invoice);
     const fields = {
+      ...invoicePart,
       type,
       title: title.trim(),
       startDate,
@@ -501,6 +526,12 @@ export function CustomJobDialog({
             </select>
           </label>
         </div>
+        <InvoiceFields
+          value={invoice}
+          onChange={setInvoice}
+          idPrefix="custom-job"
+          panel
+        />
         <label className="field">
           Acente notu (müşteriye gösterilmez)
           <textarea

@@ -12,6 +12,9 @@ import {
   type Vehicle,
 } from "../../lib/types";
 import { Modal } from "../Modal";
+import { InvoiceFields } from "../InvoiceFields";
+import { individualInvoice, invoiceBody, invoiceValid } from "../../lib/invoice-info";
+import type { InvoiceInfo } from "../../lib/types";
 import { SeatMap } from "../SeatMap";
 import { groupSizes, vehicleTag } from "./vehicleGroup";
 import { PassengerIdFields, detailFrom, emptyId, idProblem, type IdDraft } from "./PassengerIdFields";
@@ -57,6 +60,7 @@ export function NewReservation({
     [seatData, setSeatData] = useState<{ seats: Seat[]; vehicle: Vehicle } | null>(null),
     [selected, setSelected] = useState<number[]>([]),
     [name, setName] = useState(prefill?.name || ""),
+    [invoice, setInvoice] = useState<InvoiceInfo>(individualInvoice),
     [passengers, setPassengers] = useState<string[]>([]),
     [paymentMode, setPaymentMode] = useState<"on_tour" | "deposit" | "full">("on_tour"),
     [paid, setPaid] = useState(false),
@@ -135,6 +139,7 @@ export function NewReservation({
       });
       if (!belowDeposit) return;
     }
+    if (!invoiceValid(invoice)) return setError("Fatura bilgilerini kontrol edin.");
     setBusy(true);
     setError("");
     try {
@@ -144,6 +149,7 @@ export function NewReservation({
         name: name.trim(),
         phone: String(f.get("phone") || "").trim(),
         email: String(f.get("email") || "").trim(),
+        ...invoiceBody(invoice),
         passengers: names.map((n) => n.trim()),
         passengerDetails: drafts.map(detailFrom),
         paymentMode,
@@ -247,6 +253,7 @@ export function NewReservation({
             <input name="email" type="email" maxLength={254} autoComplete="off" defaultValue={prefill?.email} />
           </label>
         </div>
+        <InvoiceFields value={invoice} onChange={setInvoice} idPrefix="new-reservation" panel />
         {selected.length > 0 && (
           <fieldset className="passenger-fields">
             <legend>Yolcular</legend>

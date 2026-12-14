@@ -48,6 +48,7 @@ import {
   type Catalog,
   type Departure,
   type Hold,
+  type InvoiceInfo,
   type Seat,
   type Reservation,
   type Vehicle,
@@ -73,6 +74,12 @@ type PreInfo = {
 const BOOKING_CONSENT_MISSING =
   "Ön rezervasyon için dört onay kutusunun hepsini işaretleyin.";
 import { tcknValid, maskId } from "../lib/tckn";
+import { InvoiceFields } from "../components/InvoiceFields";
+import {
+  individualInvoice,
+  invoiceBody,
+  invoiceValid,
+} from "../lib/invoice-info";
 import { countryName, countryOptions } from "../lib/countries";
 import type { Companion } from "../components/Companions";
 // Tek rezervasyonda en fazla bu kadar koltuk (sunucudaki GUEST_MAX_SEATS ile aynı).
@@ -166,6 +173,7 @@ export function Booking({ catalog }: { catalog: Catalog }) {
     [passengers, setPassengers] = useState<string[]>([]),
     [ids, setIds] = useState<IdForm[]>([]),
     [contact, setContact] = useState({ name: "", email: "", phone: "" }),
+    [invoice, setInvoice] = useState<InvoiceInfo>(individualInvoice),
     [trip, setTrip] = useState<TripInfo>(emptyTrip),
     // 5 kişi ve üzeri: tur ve tarih dolu grup talebi formu.
     [groupRequest, setGroupRequest] = useState(false),
@@ -679,6 +687,13 @@ export function Booking({ catalog }: { catalog: Catalog }) {
         ?.focus();
       return;
     }
+    if (!invoiceValid(invoice)) {
+      setError(t("Fatura bilgilerini kontrol edin."));
+      document
+        .querySelector<HTMLInputElement>(".invoice-fields [aria-invalid]")
+        ?.focus();
+      return;
+    }
     setConsentError("");
     setBusy(true);
     setError("");
@@ -686,6 +701,7 @@ export function Booking({ catalog }: { catalog: Catalog }) {
       const r = await post<Reservation>("/reservations", {
         holdToken: hold.token,
         ...contact,
+        ...invoiceBody(invoice),
         passengers: passengers.slice(0, count),
         passengerDetails: selected.map((_, i) => {
           const p = ids[i] || emptyId;
@@ -1583,6 +1599,11 @@ export function Booking({ catalog }: { catalog: Catalog }) {
                   />
                 </label>
               </div>
+              <InvoiceFields
+                value={invoice}
+                onChange={setInvoice}
+                idPrefix="booking"
+              />
               {offersStay(tour) && (
                 <StayPicker
                   rooms={tour?.rooms}
