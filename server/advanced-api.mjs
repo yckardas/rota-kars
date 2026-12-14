@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { invoiceInfoSchema } from "./invoice-info.mjs";
 import { tourIdSchema } from "./tour-id.mjs";
 import QRCode from "qrcode";
 import { AppError } from "./store.mjs";
@@ -40,6 +41,12 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   if (customer && reservation.kind === "custom") delete safe.notes;
   // Manuel indirimin açıklaması ve yapan yönetici iç bilgidir; müşteriye yalnız toplam tutar gider.
   if (customer) delete safe.manual_discounts;
+  // Fatura bilgisinden müşteriye yalnız tür ve unvan gider (vergi no, adres gitmez).
+  if (customer && safe.invoice_info)
+    safe.invoice_info =
+      safe.invoice_info.type === "company"
+        ? { type: "company", title: safe.invoice_info.title }
+        : { type: "individual" };
   // Ek hizmetler: müşteriye kimin eklediği gitmez; satır metni sunucudan (iade edilmez ibaresi tek yerde).
   const extras = extrasOf(reservation);
   if (customer && extras.length) safe.extras = extras.map(customerExtra);
@@ -324,11 +331,27 @@ export function attachAdvancedApi(
           to: ymd.optional(),
           status: z.enum(["pending_agency", "confirmed", "cancelled", "expired", "completed", "no_show"]).optional(),
           q: z.string().max(80).optional(),
-          flag: z.enum(["cancel_request", "balance", "transfer", "custom"]).optional(),
+          flag: z
+            .enum([
+              "cancel_request",
+              "balance",
+              "transfer",
+              "custom",
+              "invoice",
+            ])
+            .optional(),
         })
         .refine((x) => !x.from || !x.to || x.from <= x.to, { message: "Başlangıç tarihi bitişten sonra olamaz." })
         .parse(q.query);
       await store.cleanup();
+      // "Fatura sorunlu": diğer filtrelere uyan bütün kayıtlar (liste sınırı olmadan) taranır,
+      // geçerli NES ortamında faturası sorunlu olanlar kalır (bkz. invoicing.problemIds).
+      if (input.flag === "invoice") {
+        const all = { ...input, flag: undefined, all: true },
+          list = await store.workflow.list(all),
+          ids = await store.invoicing.problemIds(list);
+        return r.json(list.filter((x) => ids.has(x.id)));
+      }
       r.json(await store.workflow.list(input));
     }),
   );
@@ -370,6 +393,8 @@ export function attachAdvancedApi(
           party: partyChoiceSchema.optional(),
           // Manuel indirim: açıklama zorunlu (bkz. server/discounts.mjs).
           discount: discountInputSchema().optional(),
+          // Şirket faturası bilgisi (yoksa bireysel).
+          invoiceInfo: invoiceInfoSchema().optional(),
         })
         .parse(q.body);
       if (q.adminCtx?.bootstrap)

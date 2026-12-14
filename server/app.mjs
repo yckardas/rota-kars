@@ -6,6 +6,7 @@ import QRCode from "qrcode";
 import compression from "compression";
 import { attachAdvancedApi, receipt, siteBase } from "./advanced-api.mjs";
 import { attachTransferApi } from "./transfer-api.mjs";
+import { attachInvoicingApi } from "./invoicing-api.mjs";
 import { readFileSync } from "node:fs";
 const photoCredits = JSON.parse(
   readFileSync(new URL("./photo-credits.json", import.meta.url), "utf8"),
@@ -19,6 +20,7 @@ const androidRelease = (() => {
 })();
 import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
 import { z } from "zod";
+import { invoiceInfoSchema } from "./invoice-info.mjs";
 import {
   business,
   tours,
@@ -189,6 +191,8 @@ const bookingSchema = z.object({
   party: partyChoiceSchema.optional(),
   // İsteğe bağlı yolculuk bilgileri: alınış yeri, çocuklar ve not (fiyatı değiştirmez).
   ...tripInfoSchema,
+  // Şirket faturası istenirse unvan, vergi no ve adres; yoksa bireysel.
+  invoiceInfo: invoiceInfoSchema().optional(),
 });
 // Sitedeki görseller: paketlenmiş /images dosyaları veya bucket'a yüklenen /media dosyaları.
 const localImage = /^(\/images\/(?:[\w-]+\/)*[\w-][\w.-]*|\/media\/[a-f0-9-]{36}\.(jpg|png|webp|avif))$/;
@@ -248,9 +252,27 @@ const FIELD_LABELS = {
   paymentMode: "ödeme şekli",
   customerNote: "müşteriye görünen not",
 };
+// Fatura bilgisi alanları: "address" ve "title" başka formlarda başka anlam taşıdığı için
+// yola (invoiceInfo) bakılarak ayrı etiketlenir.
+const INVOICE_LABELS = {
+  invoiceInfo: "fatura bilgisi",
+  type: "fatura türü",
+  title: "fatura unvanı",
+  taxNo: "vergi kimlik numarası",
+  taxOffice: "vergi dairesi",
+  address: "fatura adresi",
+  district: "fatura ilçesi",
+  city: "fatura ili",
+};
 const validationMessage = (err) => {
   const issue = err.issues[0];
   if (!issue) return "Bilgileri kontrol edin.";
+  if (issue.path[0] === "invoiceInfo") {
+    const label = INVOICE_LABELS[issue.path[issue.path.length - 1]] || INVOICE_LABELS.invoiceInfo;
+    return issue.code === "custom"
+      ? issue.message
+      : "Bilgileri kontrol edin: " + label + " eksik veya hatalı.";
+  }
   const path = issue.path,
     passenger =
       path[0] === "passengers" || path[0] === "passengerDetails" ? Number(path[1]) + 1 : 0,
@@ -600,13 +622,13 @@ export function createApp(
       next(e);
     }
   };
-  // Değişiklik yapan her yönetici isteği ve kişisel veri içeren dışa aktarımlar
-  // denetim kaydına yazılır (kim, ne zaman, hangi işlem).
+  // Değişiklik yapan her yönetici isteği ve kişisel veri içeren dışa aktarımlar (yolcu
+  // listesi, CSV, alıcı bilgili fatura PDF'i) denetim kaydına yazılır (kim, ne zaman, hangi işlem).
   app.use("/api/admin", (q, r, next) => {
     r.on("finish", () => {
       if (!q.admin || r.statusCode >= 400) return;
       const path = q.baseUrl + q.path;
-      const exported = /manifest|export|\.csv/.test(path);
+      const exported = /manifest|export|\.csv|\.pdf$/.test(path);
       if (q.method === "GET" && !exported) return;
       if (/\/api\/admin\/(login|logout)$/.test(path)) return;
       store.adminAuth
@@ -1051,6 +1073,15 @@ export function createApp(
     human,
     schemas: { clean, email, phone },
   });
+  // Otomatik fatura: ayarlar, fatura kartı ve aksiyonları, PDF (panel ve müşteri).
+  attachInvoicingApi(app, {
+    store,
+    env,
+    route,
+    requireAdmin,
+    requireMember,
+    schemas: { email, reference: referenceInput },
+  });
   // Railway/Docker sağlık kontrolü: veritabanına gerçekten ulaşılabiliyor mu?
   app.get("/api/health", async (_q, r) => {
     let database = "ok";
@@ -1092,6 +1123,7 @@ export function createApp(
           simulator: Boolean(paymentStatus.simulator),
         },
         email: { delivery: store.notifications.delivery || null },
+        invoicing: await store.invoicing.status(),
       }),
     ),
   );
@@ -1320,8 +1352,12 @@ export function createApp(
   // Müşteriye dönen rezervasyon belgesi. Etkin kayıtta "Rezervasyonum"daki iptal penceresi
   // için iade hesabı eklenir: iptal ve iade koşullarıyla aynı kural (server/legal.mjs);
   // iptal talebi varsa talebin ulaştığı ana göre.
+  // Fatura özeti (invoice): canlıda kesilip imzalanmış fatura "Faturayı indir" ile indirilir.
   const customerReceipt = async (res, q) => {
-    const out = await receipt(res, q, env, { customer: true });
+    const out = {
+      ...(await receipt(res, q, env, { customer: true })),
+      invoice: await store.invoicing.customerSummary(res),
+    };
     if (!["pending_agency", "confirmed"].includes(res.status)) return out;
     // Özel işin iptal ve iadesini acente belirler: kural hesabı yapılmaz, öneri tam iadedir.
     if (res.kind === "custom")
@@ -1438,16 +1474,11 @@ export function createApp(
     requireMember,
     route(async (q, r) => {
       const input = z.object({ reference: referenceInput }).parse(q.body);
-      r.json(
-        await receipt(
-          await store.lookupForMember(input.reference, q.member.id),
-          q,
-          env,
-          {
-            customer: true,
-          },
-        ),
-      );
+      const res = await store.lookupForMember(input.reference, q.member.id);
+      r.json({
+        ...(await receipt(res, q, env, { customer: true })),
+        invoice: await store.invoicing.customerSummary(res),
+      });
     }),
   );
   app.post(
@@ -1764,8 +1795,17 @@ export function createApp(
       const reference = q.params.reference,
         before = await store.workflow.get(reference);
       await checkRefund(q, reference, refund, before.net_paid);
-      const cancelled = await store.workflow.cancel(reference, { refundNote: refundNote(refund) });
-      const refundResult = await settleRefund(q, reference, refund);
+      const cancelled = await store.workflow.cancel(reference, {
+        refundNote: refundNote(refund),
+        // İadeli iptalde fatura kontrolü iade denemesinden sonra yapılır (başarılı ya da değil).
+        invoicing: !refund,
+      });
+      let refundResult;
+      try {
+        refundResult = await settleRefund(q, reference, refund);
+      } finally {
+        if (refund) await store.workflow.touched(reference);
+      }
       r.json({
         reservation: await receipt(refund ? await store.workflow.get(reference) : cancelled, q, env),
         refund: refundResult,
@@ -1804,6 +1844,17 @@ export function createApp(
           notify: z.boolean().parse(notify),
         });
       r.status(201).json({ reservation: await receipt(updated, q, env) });
+    }),
+  );
+  // Fatura bilgisi (bireysel / şirket) düzeltmesi. Toplamı değiştirmez, faturayı tetiklemez;
+  // fatura NES'e yüklenmişse reddedilir (bkz. store.setInvoiceInfo).
+  app.post(
+    "/api/admin/reservations/:reference/invoice-info",
+    requireAdmin,
+    route(async (q, r) => {
+      const info = invoiceInfoSchema().parse(q.body),
+        updated = await store.setInvoiceInfo(q.params.reference, info, q.admin);
+      r.json({ reservation: await receipt(updated, q, env) });
     }),
   );
   app.post(

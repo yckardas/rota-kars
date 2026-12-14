@@ -15,6 +15,7 @@ import {
   LoaderCircle,
   Clock3,
   MessageSquareText,
+  Download,
 } from "lucide-react";
 import { RequestForm } from "../components/RequestForm";
 import { ReservationTicket } from "../components/ReservationTicket";
@@ -165,7 +166,8 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
       reference: (params.get("ref") || "").slice(0, 30),
       email: member?.email || "",
     }),
-    [confirm, setConfirm] = useState(false);
+    [confirm, setConfirm] = useState(false),
+    [viaMember, setViaMember] = useState(false);
   useEffect(() => {
     if (member)
       setCredentials((current) => ({
@@ -186,6 +188,7 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
       .then((r) => {
         if (!alive) return;
         setResult(r);
+        setViaMember(true);
         setCredentials({ reference: r.reference, email: r.email });
       })
       .catch(() => {})
@@ -203,6 +206,7 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
     setResult(null);
     setInterest(null);
     setConfirm(false);
+    setViaMember(false);
     try {
       // Ücretsiz ön kayıt ve bekleme listesi numarası BK- ile başlar; durumu ayrı gösterilir.
       if (isInterestRef(credentials.reference))
@@ -216,6 +220,39 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
     } finally {
       setBusy(false);
     }
+  }
+  // Fatura PDF'i: üye oturumundan açılan kayıtta e-posta sorulmaz.
+  async function downloadInvoice() {
+    if (!result) return;
+    setError("");
+    const res = await fetch(
+      viaMember
+        ? "/api/member/reservations/invoice.pdf"
+        : "/api/reservations/invoice.pdf",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Rota-Client": "web" },
+        body: JSON.stringify(
+          viaMember
+            ? { reference: result.reference }
+            : { reference: result.reference, email: credentials.email },
+        ),
+      },
+    ).catch(() => null);
+    if (!res || !res.ok) {
+      const data = res ? await res.json().catch(() => null) : null;
+      throw new Error(
+        data?.message || t("Fatura indirilemedi. Lütfen yeniden deneyin."),
+      );
+    }
+    const url = URL.createObjectURL(await res.blob());
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `Fatura-${result.reference}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
   async function cancel() {
     setBusy(true);
@@ -295,7 +332,11 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
             email={credentials.email}
           />
           <ReservationTicket reservation={result} catalog={catalog} />
-          <ReservationDocuments reservation={result} />
+          <ReservationDocuments
+            key={result.reference}
+            reservation={result}
+            onDownloadInvoice={downloadInvoice}
+          />
           {["pending_agency", "confirmed"].includes(result.status) &&
             !result.cancellation_requested_at &&
             (confirm ? (
@@ -758,8 +799,17 @@ function InterestStatus({ record: x }: { record: InterestRecord }) {
     </article>
   );
 }
-function ReservationDocuments({ reservation }: { reservation: Reservation }) {
+function ReservationDocuments({
+  reservation,
+  onDownloadInvoice,
+}: {
+  reservation: Reservation;
+  onDownloadInvoice: () => Promise<void>;
+}) {
   const { t } = useLang();
+  const [downloading, setDownloading] = useState(false),
+    [invoiceError, setInvoiceError] = useState("");
+  const invoice = reservation.invoice?.available ? reservation.invoice : null;
   const docs = [
     [
       reservation.kind === "transfer"
@@ -769,7 +819,7 @@ function ReservationDocuments({ reservation }: { reservation: Reservation }) {
     ],
     [t("Ön Bilgilendirme Formu"), reservation.pre_info_text],
   ].filter((d): d is [string, string] => Boolean(d[1]));
-  if (!docs.length) return null;
+  if (!docs.length && !invoice) return null;
   return (
     <section className="reservation-documents" aria-label={t("Belgeleriniz")}>
       <h2>{t("Belgeleriniz")}</h2>
@@ -781,6 +831,43 @@ function ReservationDocuments({ reservation }: { reservation: Reservation }) {
           </div>
         </details>
       ))}
+      {invoice && (
+        <div className="invoice-download">
+          <button
+            type="button"
+            className="btn btn-outline"
+            disabled={downloading}
+            onClick={async () => {
+              setDownloading(true);
+              setInvoiceError("");
+              try {
+                await onDownloadInvoice();
+              } catch (e) {
+                setInvoiceError((e as Error).message);
+              } finally {
+                setDownloading(false);
+              }
+            }}
+          >
+            {downloading ? (
+              <LoaderCircle className="spin" size={17} />
+            ) : (
+              <Download size={17} />
+            )}
+            {t("Faturayı indir")}
+          </button>
+          {invoice.number && (
+            <span className="muted">
+              {t("Fatura no")}: {invoice.number}
+            </span>
+          )}
+          {invoiceError && (
+            <p className="error" role="alert">
+              {invoiceError}
+            </p>
+          )}
+        </div>
+      )}
     </section>
   );
 }
@@ -940,12 +1027,15 @@ export function Information({ catalog }: { catalog: Catalog }) {
             arkadaşı kayıtlarının yönetimi.
           </li>
           <li>
-            <strong>Hukuki yükümlülük (md. 5/2-ç) ve kanunlarda açıkça
-            öngörülme (md. 5/2-a):</strong> fatura ve muhasebe kayıtları;
-            turizm taşımacılığında yolcu listesinin (ad soyad, uyruk, T.C.
-            kimlik / pasaport no, cinsiyet) Ulaştırma Elektronik Takip ve
-            Denetim Sistemi’ne (U-ETDS) bildirilmesi; yetkili kurumların
-            talepleri.
+            <strong>
+              Hukuki yükümlülük (md. 5/2-ç) ve kanunlarda açıkça öngörülme (md.
+              5/2-a):
+            </strong>{" "}
+            fatura ve muhasebe kayıtları (şirket adına fatura istenmişse unvan,
+            vergi numarası, vergi dairesi ve fatura adresi dahil); turizm
+            taşımacılığında yolcu listesinin (ad soyad, uyruk, T.C. kimlik /
+            pasaport no, cinsiyet) Ulaştırma Elektronik Takip ve Denetim
+            Sistemi’ne (U-ETDS) bildirilmesi; yetkili kurumların talepleri.
           </li>
           <li>
             <strong>Bir hakkın tesisi, kullanılması veya korunması (md.
@@ -1065,8 +1155,10 @@ export function Information({ catalog }: { catalog: Catalog }) {
           </li>
           <li>Ödemesiz ön rezervasyonlar: 1 yıl.</li>
           <li>
-            Ödemeli rezervasyon, tahsilat, fatura kayıtları ve onaylanan
-            sözleşmeler: 10 yıl (Vergi Usul Kanunu, Türk Ticaret Kanunu).
+            Ödemeli rezervasyon, tahsilat, fatura kayıtları (şirket adına fatura
+            istenmişse unvan, vergi numarası, vergi dairesi ve fatura adresi
+            dahil) ve onaylanan sözleşmeler: 10 yıl (Vergi Usul Kanunu, Türk
+            Ticaret Kanunu).
           </li>
           <li>Konaklama ve özel tur talepleri: 2 yıl.</li>
           <li>Gönderilmiş bildirimler: 90 gün.</li>

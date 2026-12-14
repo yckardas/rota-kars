@@ -1,5 +1,17 @@
 // Rezervasyon adımları, koltuk planı ve ödeme metinleri.
 export const booking: Record<string, string> = {
+  // Fatura alanları
+  "Şirket adına fatura istiyorum": "I want an invoice in a company's name",
+  "Şirket unvanı": "Company name",
+  "Vergi no / T.C. kimlik no": "Tax no. / national ID no.",
+  "Vergi dairesi": "Tax office",
+  İlçe: "District",
+  İl: "City",
+  "Fatura bilgilerini kontrol edin.": "Please check the invoice details.",
+  "Bu alan zorunlu.": "This field is required.",
+  "{min}-{max} karakter olmalı.": "Must be {min}-{max} characters.",
+  "Geçerli bir 10 haneli vergi no ya da 11 haneli T.C. kimlik no girin.":
+    "Enter a valid 10-digit tax number or 11-digit national ID number.",
   // Rezervasyon sayfası
   "Kuponlarınız şu an yüklenemedi. Rezervasyona kuponsuz devam edebilir veya sayfayı yenileyebilirsiniz.":
     "We couldn't load your coupons right now. You can continue without a coupon or refresh the page.",
@@ -388,6 +400,12 @@ export const booking: Record<string, string> = {
     "Tour service contract",
   "Belgeleriniz":
     "Your documents",
+  "Faturayı indir":
+    "Download invoice",
+  "Fatura no":
+    "Invoice no",
+  "Fatura indirilemedi. Lütfen yeniden deneyin.":
+    "The invoice could not be downloaded. Please try again.",
   // Ödeme durumuna göre metinler
   "Ödeme havale veya nakitle; rezervasyonunuzu acentemiz onaylar.":
     "Pay by bank transfer or cash; our agency confirms your booking.",

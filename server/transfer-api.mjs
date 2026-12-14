@@ -1,6 +1,7 @@
 // Turdan bağımsız online transfer uçları (bkz. transfer-booking.mjs).
 // Fiyat her istekte sunucuda yeniden hesaplanır; ödeme mevcut /api/payments/start ile başlar.
 import { z } from "zod";
+import { invoiceInfoSchema } from "./invoice-info.mjs";
 import { receipt } from "./advanced-api.mjs";
 import { AppError } from "./store.mjs";
 import { DEPOSIT_PERCENT } from "./payments.mjs";
@@ -53,6 +54,7 @@ export function attachTransferApi(
     consents,
     marketingConsent: z.boolean().optional(),
     lang: z.enum(["tr", "en"]).optional(),
+    invoiceInfo: invoiceInfoSchema().optional(),
   });
   // Sitedeki form: satış açık mı, en az kaç saat önce, fiyat tablosu.
   app.get(

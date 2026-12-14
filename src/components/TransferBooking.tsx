@@ -15,7 +15,18 @@ import {
 } from "lucide-react";
 import { api, post } from "../lib/api";
 import { Link, localPath, useLang } from "../lib/i18n";
-import { currency, today, type Reservation } from "../lib/types";
+import {
+  currency,
+  today,
+  type InvoiceInfo,
+  type Reservation,
+} from "../lib/types";
+import { InvoiceFields } from "./InvoiceFields";
+import {
+  individualInvoice,
+  invoiceBody,
+  invoiceValid,
+} from "../lib/invoice-info";
 import {
   TRANSFER_DESTINATIONS,
   TRANSFER_DIRECTIONS,
@@ -72,6 +83,7 @@ export function TransferBooking() {
     [address, setAddress] = useState(""),
     [contact, setContact] = useState({ name: "", email: "", phone: "" }),
     [notes, setNotes] = useState(""),
+    [invoice, setInvoice] = useState<InvoiceInfo>(individualInvoice),
     [quote, setQuote] = useState<Quote | null>(null),
     [consents, setConsents] = useState<Consents>(noConsents),
     [consentError, setConsentError] = useState(""),
@@ -169,6 +181,12 @@ export function TransferBooking() {
       );
     if (direction === "both" && atOf(departure) <= atOf(arrival))
       return setError(t("Dönüş transferi gelişten sonra olmalı."));
+    if (!invoiceValid(invoice)) {
+      document
+        .querySelector<HTMLInputElement>(".invoice-fields [aria-invalid]")
+        ?.focus();
+      return setError(t("Fatura bilgilerini kontrol edin."));
+    }
     setBusy(true);
     try {
       const q = await post<Quote>("/transfers/quote", {
@@ -207,6 +225,7 @@ export function TransferBooking() {
       created = await post<Reservation>("/transfers/reservations", {
         ...trip(),
         ...contact,
+        ...invoiceBody(invoice),
         notes,
         consents,
         marketingConsent,
@@ -544,6 +563,11 @@ export function TransferBooking() {
                   onChange={(e) => setNotes(e.target.value)}
                 />
               </label>
+              <InvoiceFields
+                value={invoice}
+                onChange={setInvoice}
+                idPrefix="transfer"
+              />
             </fieldset>
             {error && !quote && (
               <p className="error" role="alert">

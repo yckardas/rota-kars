@@ -10,6 +10,7 @@
 // Ödeme TAM ödemedir; kartla ödeme tamamlanınca kayıt otomatik onaylanır.
 import { randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { sealInvoiceInfo } from "./invoice-info.mjs";
 import { AppError } from "./store.mjs";
 import {
   TRANSFER_DESTINATIONS,
@@ -229,7 +230,7 @@ export function transferEnglish(r, headline) {
 
 export async function createTransferBookings(
   db,
-  { clock, tx, cleanup, workflow, env = process.env },
+  { clock, tx, cleanup, workflow, env = process.env, pii },
 ) {
   const settings = async () => {
     const body = (await db.one("integration_settings", { _id: SETTINGS_ID }))
@@ -379,6 +380,7 @@ export async function createTransferBookings(
           transfer_booking: q.booking,
           service_date: first.date,
           service_time: first.time,
+          invoice_info: sealInvoiceInfo(input.invoiceInfo, pii),
         });
         return workflow.created(reference, { legal, notifyCustomer: false });
       });

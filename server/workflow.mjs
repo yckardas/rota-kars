@@ -17,6 +17,7 @@ import {
 import { pickupOf, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
 import { customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
 import { countryName } from "./passenger-id.mjs";
+import { openInvoiceInfo } from "./invoice-info.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
 import { choiceOf, priceParty } from "./stay.mjs";
@@ -108,6 +109,8 @@ export async function createWorkflow(
       pickup_address: pii ? pii.open(r.pickup_address) : r.pickup_address || "",
       customer_note: pii ? pii.open(r.customer_note) : r.customer_note || "",
       children: r.children || null,
+      // Fatura bilgisi şifreli saklanır; yoksa bireysel.
+      invoice_info: openInvoiceInfo(r.invoice_info, pii),
       ...(d
         ? {
             vehicle: fromJson(r.vehicle_json, null) || d.vehicle,
@@ -156,6 +159,25 @@ export async function createWorkflow(
   // Kalan bakiye için kartla ödeme bağlantısı üreten işlev (online ödeme açıksa
   // uygulama kurulurken bağlanır; ödenecek tutar yoksa null döner).
   let balanceLink = null;
+  // Fatura kancası (server/invoicing.mjs, store bağlar): tahsilat, toplam ya da durum değişince
+  // işlem tamamlandıktan sonra çağrılır. Fatura işindeki hata tahsilatı bozmaz; loglanır.
+  let invoicingHook = null;
+  const touched = (reference) =>
+    db.afterCommit(async () => {
+      try {
+        await invoicingHook?.(reference);
+      } catch (e) {
+        console.error(
+          JSON.stringify({
+            level: "error",
+            job: "invoicing",
+            reference,
+            error: e?.name,
+            message: String(e?.message || "").slice(0, 300),
+          }),
+        );
+      }
+    });
   const extrasText = (r) =>
     extrasOf(r).length ? "\nEk hizmetler:\n" + extrasOf(r).map((e) => "- " + extraLine(e)).join("\n") : "";
   const notify = async (
@@ -518,6 +540,7 @@ export async function createWorkflow(
         totalBefore: r.total,
         totalAfter: totals.total,
       });
+      await touched(reference);
       const updated = await api.get(reference);
       if (send) await sendUpdated(updated, { lines: [`${heading}: ${extraLine(entry)}`], totalBefore: r.total, refundNote });
       return updated;
@@ -593,6 +616,12 @@ export async function createWorkflow(
     useBalanceLink(fn) {
       balanceLink = fn;
     },
+    // Fatura kontrolü (server/store.mjs: invoicing.consider) ve kancanın kendisi (özel iş
+    // düzenlemesi de çağırır).
+    useInvoicing(fn) {
+      invoicingHook = fn;
+    },
+    touched,
     // Özel iş düzenlemesi (server/custom-job.mjs): "Rezervasyonunuz güncellendi." e-postası.
     async notifyUpdated(reference, { lines = [], totalBefore = null, refundNote = "" } = {}) {
       await sendUpdated(await api.get(reference, { fresh: false }), { lines, totalBefore, refundNote });
@@ -873,6 +902,7 @@ export async function createWorkflow(
           );
         }
         await audit(r, kind, { amount, method, externalReference, note });
+        await touched(reference);
         const updated = await api.get(reference);
         if (kind === "payment" && updated.net_paid >= updated.total)
           await members.rewardReferral(r.member_id, "paid");
@@ -918,6 +948,7 @@ export async function createWorkflow(
           await db.update("reservations", { _id: r.id }, { status: "cancelled" });
           await db.remove("seat_locks", { owner: r.reference });
           await members.releaseCoupons();
+          await touched(reference);
         } else
           await db.update(
             "reservations",
@@ -1012,6 +1043,7 @@ export async function createWorkflow(
             deposit: depositAfter(r, total),
           },
         );
+        await touched(reference);
         const updated = await api.get(reference);
         await api.noteDiscount(updated, entry, { totalBefore: r.total, totalAfter: total });
         if (send)
@@ -1060,6 +1092,7 @@ export async function createWorkflow(
           totalBefore: r.total,
           totalAfter: total,
         });
+        await touched(reference);
         const updated = await api.get(reference);
         await discountAlert(updated, entry, { removed: true, totalBefore: r.total, totalAfter: total, by: byOf(by) });
         if (send)
@@ -1071,8 +1104,10 @@ export async function createWorkflow(
       });
     },
     // refundNote: panelde iptalle birlikte iade de yapılıyorsa müşteriye giden e-postada
-    // "iade ayrıca yürütülür" yerine yazılır.
-    async cancel(reference, { refundNote = "" } = {}) {
+    // "iade ayrıca yürütülür" yerine yazılır. invoicing: false → fatura kontrolü burada yapılmaz;
+    // iadeli iptalde panel ucu iadeden sonra çağırır (kapora henüz kayıttayken "faturasız
+    // tahsilat" uyarısı yanlış çıkmasın).
+    async cancel(reference, { refundNote = "", invoicing = true } = {}) {
       return tx(async () => {
         await cleanup();
         const r = await api.get(reference);
@@ -1083,6 +1118,7 @@ export async function createWorkflow(
         await db.remove("seat_locks", { owner: r.reference });
         await members.releaseCoupons();
         await audit(r, "cancelled", { refundDue: r.net_paid });
+        if (invoicing) await touched(reference);
         const updated = await api.get(reference);
         await notify(
           updated,
@@ -1200,7 +1236,15 @@ export async function createWorkflow(
           },
         );
         const id = randomUUID();
-        await audit(r, "moved", { from: r.departure_id, to: d.id, seats });
+        // Toplam tutarları fatura kontrolü içindir (açılıştan önceki toplam geçmişi; invoicing.mjs).
+        await audit(r, "moved", {
+          from: r.departure_id,
+          to: d.id,
+          seats,
+          totalBefore: r.total,
+          totalAfter: total,
+        });
+        await touched(reference);
         const updated = await api.get(reference);
         await notifications.enqueue({
           email: r.email,
@@ -1355,6 +1399,7 @@ export async function createWorkflow(
           fee: plan.fee,
           waived: Boolean(waive),
         });
+        await touched(reference);
         const updated = await api.get(reference);
         await notify(
           updated,
@@ -1425,6 +1470,7 @@ export async function createWorkflow(
           totalBefore: r.total,
           totalAfter: plan.total,
         });
+        await touched(reference);
         const updated = await api.get(reference);
         await notify(
           updated,
@@ -1507,6 +1553,7 @@ export async function createWorkflow(
           throw new AppError(409, "Yalnız tarihi gelmiş, katılımı okutulmamış onaylı kayıt 'gelmedi' olarak işaretlenebilir.");
         await db.update("reservations", { _id: r.id }, { status: "no_show" });
         await audit(r, "no_show", {});
+        await touched(reference);
         return api.get(reference);
       });
     },

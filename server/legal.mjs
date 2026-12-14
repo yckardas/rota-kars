@@ -245,7 +245,7 @@ export function preInfoText(data, b = business) {
         ? "Online ödeme: kart bilgileriniz sitemizdeki güvenli ödeme formunda girilir, şifreli bağlantıyla Vakıfbank sanal POS'una iletilir ve 3D Secure ile kartınızı veren bankada doğrulanır. Kart bilgileri veritabanımıza yazılmaz ve saklanmaz. Ödeme başarıyla tamamlandığında rezervasyonunuz otomatik onaylanır."
         : "",
       "Havale/EFT veya nakit: ödeme acente ofisinde nakit ya da acentenin bildireceği banka hesabına havale/EFT ile de yapılabilir. Bu durumda ödeme acente tarafından kaydedilip rezervasyon onaylanana kadar kaydınız bir ön rezervasyondur, kesin bilet değildir.",
-      "Fiyatlar Türk lirasıdır. Sözleşme kurulduktan sonra toplam bedel artırılmaz. Fatura, ödeme kaydedildikten sonra rezervasyon sahibi adına düzenlenir.",
+      "Fiyatlar Türk lirasıdır. Sözleşme kurulduktan sonra toplam bedel artırılmaz. Fatura, ödeme tamamlandığında rezervasyon sahibi adına ya da talep edilmişse belirtilen şirket adına elektronik olarak düzenlenir.",
       "Acente telefonla, e-postayla veya mesajla kart bilgisi, parola ya da doğrulama kodu istemez.",
     ]),
     section("6. Sözleşmenin kurulması", [
@@ -494,7 +494,7 @@ export function transferPreInfoText(data, b = business) {
       `Toplam (KDV dahil): ${tl(data.total)}`,
       `Ödeme tercihi: tam ödeme (${tl(data.total)})`,
       "Online ödeme: kart bilgileriniz sitemizdeki güvenli ödeme formunda girilir, şifreli bağlantıyla Vakıfbank sanal POS'una iletilir ve 3D Secure ile kartınızı veren bankada doğrulanır. Kart bilgileri veritabanımıza yazılmaz ve saklanmaz. Ödeme başarıyla tamamlandığında rezervasyonunuz otomatik onaylanır.",
-      "Fiyatlar Türk lirasıdır. Sözleşme kurulduktan sonra toplam bedel artırılmaz. Fatura, ödeme kaydedildikten sonra rezervasyon sahibi adına düzenlenir.",
+      "Fiyatlar Türk lirasıdır. Sözleşme kurulduktan sonra toplam bedel artırılmaz. Fatura, ödeme tamamlandığında rezervasyon sahibi adına ya da talep edilmişse belirtilen şirket adına elektronik olarak düzenlenir.",
       "Acente telefonla, e-postayla veya mesajla kart bilgisi, parola ya da doğrulama kodu istemez.",
     ]),
     section("5. Sözleşmenin kurulması", [

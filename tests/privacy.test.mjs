@@ -150,3 +150,105 @@ test("public departure data hides the guide's name and phone", async (t) => {
   assert.ok(!list.text.includes("05559998877") && !list.text.includes("Rehber Kişi"));
   assert.ok(!seats.text.includes("05559998877"));
 });
+
+test("KVKK: dışa aktarımda şirket fatura bilgisi var; anonimleştirmede fatura bilgisi silinir, kesilmiş fatura kaydı kalır, diğer kayıtlarda alıcı ve kalem adı silinir", async (t) => {
+  const { call, book, store, advance } = await fixture(t);
+  const boot = (
+    await call("/admin/login", { body: { password: "ilk-kurulum-parolasi" } })
+  ).cookie;
+  const company = {
+    type: "company",
+    title: "Kuzey Turizm A.Ş.",
+    taxNo: "9876543209",
+    taxOffice: "Kars",
+    address: "Faik Bey Cad. No: 5",
+    district: "Merkez",
+    city: "Kars",
+  };
+  const paid = await book("sirket@example.com");
+  await store.setInvoiceInfo(paid.reference, company);
+  await store.workflow.payment(paid.reference, {
+    amount: paid.deposit,
+    method: "bank",
+    externalReference: "DEKONT-9",
+  });
+  // Yaklaşan tur silmeyi engeller; kapora alıkonarak iptal edildi (tahsilatı olan kayıt saklanır).
+  await store.workflow.cancel(paid.reference);
+  const unpaid = await book("sirket@example.com", { seat: 2 });
+  await store.setInvoiceInfo(unpaid.reference, company);
+  await store.workflow.cancel(unpaid.reference);
+  // Dışa aktarım: şirket fatura bilgisi açılmış olarak; bireysel kayıtta alan yok.
+  const exported = await call("/admin/kvkk/export", {
+    body: { email: "sirket@example.com" },
+    cookie: boot,
+  });
+  assert.equal(exported.status, 200);
+  const byRef = new Map(
+    exported.json.reservations.map((r) => [r.reference, r]),
+  );
+  assert.deepEqual(byRef.get(paid.reference).invoiceInfo, company);
+  const individual = await book("bireysel@example.com", { seat: 3 });
+  const solo = await call("/admin/kvkk/export", {
+    body: { email: "bireysel@example.com" },
+    cookie: boot,
+  });
+  assert.equal(solo.json.reservations[0].reference, individual.reference);
+  assert.equal(solo.json.reservations[0].invoiceInfo, undefined);
+  // Fatura kayıtları: kesilmiş (yasal saklama) ve diğerleri.
+  const record = (id, reservation, status, extra = {}) =>
+    store.db.insert("invoices", id, {
+      reservation_id: reservation.id,
+      reference: reservation.reference,
+      env: id.split(":")[0],
+      status,
+      buyer: { type: "company", name: "Kuzey Turizm A.Ş." },
+      lines: [{ name: "Otel Kars Palas", gross: 1000 }],
+      ...extra,
+    });
+  await record(`test:${paid.id}`, paid, "issued", {
+    number: "RKA2026000000001",
+  });
+  await record(`production:${paid.id}`, paid, "failed");
+  await record(`test:${unpaid.id}`, unpaid, "dry");
+  // Silme: ödemesiz kayıt anonimleşir; fatura bilgisi ve fatura kaydındaki alıcı silinir.
+  const erased = await call("/admin/kvkk/erase", {
+    body: { email: "sirket@example.com", confirm: "SİL" },
+    cookie: boot,
+  });
+  assert.equal(erased.status, 200, JSON.stringify(erased.json));
+  assert.equal(erased.json.anonymized, 1);
+  assert.equal(erased.json.retainedForLegalObligation, 1);
+  assert.equal(
+    (await store.db.one("reservations", { reference: unpaid.reference }))
+      .invoice_info,
+    null,
+  );
+  const dry = await store.db.one("invoices", { _id: `test:${unpaid.id}` });
+  assert.deepEqual(dry.buyer, { type: "company", name: "Anonim" });
+  assert.deepEqual(dry.lines, [{ name: "Anonim", gross: 1000 }]);
+  // Ödemeli kayıt yasal süre sonunda anonimleşir; kesilmiş fatura kaydı olduğu gibi kalır.
+  assert.notEqual(
+    (await store.db.one("reservations", { reference: paid.reference }))
+      .invoice_info,
+    null,
+  );
+  advance(3654 * 86400000);
+  const result = await store.privacy.runRetention();
+  assert.equal(result.anonymizedPaid, 1);
+  const anon = await store.db.one("reservations", {
+    reference: paid.reference,
+  });
+  assert.equal(anon.invoice_info, null);
+  assert.ok(!JSON.stringify(anon).includes("Kuzey"));
+  const issued = await store.db.one("invoices", { _id: `test:${paid.id}` });
+  assert.deepEqual(issued.buyer, {
+    type: "company",
+    name: "Kuzey Turizm A.Ş.",
+  });
+  assert.equal(issued.lines[0].name, "Otel Kars Palas");
+  const failed = await store.db.one("invoices", {
+    _id: `production:${paid.id}`,
+  });
+  assert.deepEqual(failed.buyer, { type: "company", name: "Anonim" });
+  assert.deepEqual(failed.lines, [{ name: "Anonim", gross: 1000 }]);
+});

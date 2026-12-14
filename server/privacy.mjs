@@ -8,11 +8,15 @@
 // - Talepler 2 yıl, gönderilmiş bildirimler 90 gün, yönetici denetim kaydı 2 yıl.
 // - Yolcu kimlik numaraları ile müşterinin yazdığı alınış yeri, çocuk bilgisi ve
 //   rezervasyon notu tur tarihinden 1 yıl sonra silinir (RETENTION_PASSENGER_ID_DAYS).
+// - Şirket fatura bilgisi (unvan, vergi no, adres) rezervasyonla birlikte anonimleşir. Kesilmiş
+//   (issued) ve elle kesilmiş (manual_issued) fatura kayıtları yasal fatura kaydıdır, olduğu gibi
+//   kalır; diğer fatura kayıtlarında alıcı ve kalem adları silinir.
 // Süreler ortam değişkenleriyle değiştirilebilir. Metinler hukuki danışmanla
 // teyit edilmelidir.
 import { randomUUID, createHash } from "node:crypto";
 import { AppError } from "./store.mjs";
 import { localDate } from "./departures.mjs";
+import { openInvoiceInfo } from "./invoice-info.mjs";
 
 export const KVKK_NOTICE_VERSION = "2026-11-16";
 export const CONSENT_TYPES = [
@@ -74,8 +78,30 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
     }))
       await db.update("reservation_audit", { _id: a.id }, { details: { ...a.details, reason: ANON } });
   };
+  // Fatura kayıtları (her ortam): kesilmiş ve elle kesilmiş faturalar yasal saklama gereği kalır;
+  // kesilmemişlerde alıcının adı (şirkette unvan) ve serbest metin kalem adları (ekstra, özel iş
+  // açıklaması) silinir. Tutarlar, durum ve belge kimliği kalır.
+  const KEPT_INVOICES = ["issued", "manual_issued"];
+  const anonymizeInvoices = async (r) => {
+    const filter = { reservation_id: r.id, status: { $nin: KEPT_INVOICES } };
+    const records = await db.col("invoices").find(filter, db.opts()).toArray();
+    for (const rec of records)
+      await db.update(
+        "invoices",
+        { _id: rec._id, status: rec.status },
+        {
+          buyer: rec.buyer
+            ? { type: rec.buyer.type ?? null, name: ANON }
+            : null,
+          lines: Array.isArray(rec.lines)
+            ? rec.lines.map((l) => ({ ...l, name: ANON }))
+            : (rec.lines ?? null),
+        },
+      );
+  };
   const anonymizeReservation = async (r) => {
     await anonymizeDiscountAudit(r);
+    await anonymizeInvoices(r);
     return db.update(
       "reservations",
       { _id: r.id },
@@ -124,6 +150,8 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
         pickup_address: "",
         children: null,
         customer_note: "",
+        // Şirket fatura bilgisi (şifreli; unvan, vergi no, adres).
+        invoice_info: null,
         anonymized_at: clock(),
       },
     );
@@ -167,6 +195,20 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
       }),
     };
   }
+  // Şirket adına fatura bilgisi (şifreli saklanır); bireysel ya da okunamayan kayıtta yok.
+  const invoiceInfoOf = (r) => {
+    try {
+      const info =
+        r.invoice_info && typeof r.invoice_info === "object"
+          ? r.invoice_info
+          : pii
+            ? openInvoiceInfo(r.invoice_info, pii)
+            : null;
+      return info?.type === "company" ? info : null;
+    } catch {
+      return null;
+    }
+  };
   const shapeExport = async (data, member = null) => ({
     generatedAt: new Date(clock()).toISOString(),
     controller: "Rota Kars Turizm",
@@ -229,6 +271,7 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
             })),
           }
         : {}),
+      ...(invoiceInfoOf(r) ? { invoiceInfo: invoiceInfoOf(r) } : {}),
       createdAt: new Date(r.created_at).toISOString(),
     })),
     requests: data.requests.map((r) => ({ kind: r.kind, body: r.body, createdAt: new Date(r.created_at).toISOString() })),

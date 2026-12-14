@@ -87,6 +87,41 @@ const jobs = setInterval(async () => {
   }
 }, 30000);
 jobs.unref();
+// Otomatik fatura (NES): kuyruktaki faturalar ve açık taslaklar 30 saniyede bir, kaydı kaçan
+// tam ödenmiş rezervasyon taraması saatte bir. NES yavaşlığı e-posta kuyruğunu bekletmesin diye
+// ayrı döngü ve ayrı meşgul bayrağı.
+let invoicingBusy = false,
+  lastInvoiceSweep = 0;
+const invoicingStep = async (step, run) => {
+  try {
+    await run();
+  } catch (e) {
+    console.error(
+      JSON.stringify({
+        level: "error",
+        job: "invoicing",
+        step,
+        error: e?.name,
+        message: String(e?.message || "").slice(0, 300),
+      }),
+    );
+  }
+};
+const invoicingJobs = setInterval(async () => {
+  if (invoicingBusy) return;
+  invoicingBusy = true;
+  try {
+    await invoicingStep("process", () => store.invoicing.processBatch());
+    await invoicingStep("poll", () => store.invoicing.pollOpenDocuments());
+    if (Date.now() - lastInvoiceSweep >= 3600000) {
+      lastInvoiceSweep = Date.now();
+      await invoicingStep("sweep", () => store.invoicing.sweep());
+    }
+  } finally {
+    invoicingBusy = false;
+  }
+}, 30000);
+invoicingJobs.unref();
 // KVKK saklama süreleri: açılışta ve günde bir kez eski kişisel veriler temizlenir.
 const retention = async () => {
   try {
@@ -139,6 +174,7 @@ const server = app.listen(port, host, () =>
 for (const signal of ["SIGINT", "SIGTERM"])
   process.on(signal, () => {
     clearInterval(jobs);
+    clearInterval(invoicingJobs);
     server.close(async () => {
       await store.db.close();
       process.exit(0);

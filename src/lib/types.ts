@@ -240,7 +240,22 @@ export type ManualDiscount = {
   created_at: number;
   created_by: { id: string | null; name: string } | null;
 };
+// Fatura bilgisi (server/invoice-info.mjs). Müşteri yanıtlarında yalnız type ve title gelir.
+export type InvoiceInfo =
+  | { type: "individual" }
+  | {
+      type: "company";
+      title: string;
+      taxNo: string;
+      taxOffice: string;
+      address: string;
+      district: string;
+      city: string;
+    };
 export type Reservation = {
+  // Canlıda kesilip imzalanmış fatura varsa available true olur.
+  invoice?: { available: boolean; number: string | null };
+  invoice_info?: InvoiceInfo | { type: "company"; title: string } | null;
   ticket_token: string;
   // Onaylanan yasal belgeler (server/legal.mjs); Türkçe düz metin.
   pre_info_text?: string | null;
