@@ -7,6 +7,7 @@ import { Check, CalendarDays, ShieldCheck, LoaderCircle } from "lucide-react";
 import { Modal } from "./Modal";
 import { useTurnstile } from "./Turnstile";
 import { post } from "../lib/api";
+import { trackEvent } from "../lib/metaPixel";
 import { useLang } from "../lib/i18n";
 import { today, type Hotel } from "../lib/types";
 
@@ -116,6 +117,11 @@ export function RequestForm({
         turnstileToken: human.token,
       });
       setResult(r.reference);
+      // Meta Pikseli (onay varsa): talep formu gönderildi. Formdaki kişisel bilgi gitmez.
+      trackEvent("Lead", {
+        content_category: kind,
+        ...(tourId ? { content_ids: [tourId] } : {}),
+      });
     } catch (e) {
       const msg = (e as Error).message;
       if (msg === CHECKOUT_ERROR) setDateError(msg);

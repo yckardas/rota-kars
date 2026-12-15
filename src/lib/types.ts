@@ -191,6 +191,8 @@ export type Catalog = {
   // Sitenin en üstündeki duyuru şeridi (panelden; kapalıyken null).
   announcement?: { text: string; textEn: string; link: string } | null;
   turnstileSiteKey?: string | null;
+  // Meta Pikseli kimliği (sunucuda META_PIXEL_ID); yoksa piksel ve çerez bandı kapalı.
+  metaPixelId?: string | null;
 };
 export type Departure = {
   id: string;

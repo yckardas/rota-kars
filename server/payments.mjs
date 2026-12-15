@@ -546,6 +546,8 @@ export function createPayments(
         // Ödenen rezervasyonun özeti (tur, tarih, kişi, tutarlar).
         summary: {
           tourName: tour?.name || r.tourName || "",
+          // Reklam ölçümünde (Meta Pikseli, onaylıysa) satın alınan hizmetin kimliği.
+          tourId: r.kind === "custom" ? "custom" : r.kind === "transfer" ? "transfer" : r.tourId || null,
           date: r.date,
           startTime: r.start_time,
           pickup: r.pickup || "",

@@ -67,7 +67,9 @@ export function MembershipInvite() {
     if (seen) return;
     let done = false;
     const show = () => {
-      if (done || document.querySelector("dialog[open]")) return;
+      // Başka bir pencere ya da yanıtlanmamış çerez bandı açıkken üst üste binmez;
+      // sonraki kaydırmada yeniden denenir.
+      if (done || document.querySelector("dialog[open], .cookie-consent")) return;
       done = true;
       cleanup();
       setOpen(true);

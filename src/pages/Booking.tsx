@@ -42,6 +42,7 @@ import {
   Users,
 } from "lucide-react";
 import { api, post, ApiError } from "../lib/api";
+import { trackEvent } from "../lib/metaPixel";
 import {
   currency,
   dateLabel,
@@ -626,6 +627,14 @@ export function Booking({ catalog }: { catalog: Catalog }) {
       const h = await post<Hold>("/holds", { departureId: vehicleId, seats: selected });
       setHold(h);
       goStep(1);
+      // Meta Pikseli (onay varsa): koltuk ayrıldı, rezervasyon başladı.
+      if (tour)
+        trackEvent("InitiateCheckout", {
+          content_ids: [tour.id],
+          content_type: "product",
+          num_items: count,
+          ...(subtotal > 0 ? { value: subtotal, currency: "TRY" } : {}),
+        });
     } catch (e) {
       // Araçların doluluğu değiştiyse (ör. önce dolması gereken araçta yer açıldı) müşteri
       // doğru araca alınır ve koltuklarını yeniden seçer.
@@ -739,7 +748,15 @@ export function Booking({ catalog }: { catalog: Catalog }) {
             lang,
           }).catch(() => null)
         : null;
+      const pixelData = {
+        content_ids: [tour?.id || tourId || ""],
+        content_type: "product",
+        num_items: count,
+        ...(total > 0 ? { value: total, currency: "TRY" } : {}),
+      };
       if (toPayment?.redirectUrl) {
+        // Meta Pikseli: kart ekranına geçiş. Asıl dönüşüm (Purchase) ödeme sonucunda.
+        trackEvent("AddPaymentInfo", pixelData);
         saveCompanions();
         const payUrl = localPath(lang, toPayment.redirectUrl),
           p: PendingBooking = {
@@ -759,6 +776,8 @@ export function Booking({ catalog }: { catalog: Catalog }) {
         return;
       }
       setResult(r);
+      // Kartla ödemesiz ön rezervasyon: acente arayıp onaylar, ödeme sonra alınır.
+      trackEvent("Lead", { ...pixelData, content_category: "on_rezervasyon" });
       saveCompanions();
       window.scrollTo({ top: 120, behavior: "smooth" });
     } catch (e) {

@@ -14,6 +14,7 @@ import {
   TrainFront,
 } from "lucide-react";
 import { api, post } from "../lib/api";
+import { trackEvent } from "../lib/metaPixel";
 import { Link, localPath, useLang } from "../lib/i18n";
 import {
   currency,
@@ -194,6 +195,12 @@ export function TransferBooking() {
         ...contact,
       });
       setQuote(q);
+      // Meta Pikseli (onay varsa): transfer fiyatı alındı, rezervasyon başladı.
+      trackEvent("InitiateCheckout", {
+        content_ids: ["transfer"],
+        content_type: "product",
+        ...(q.amount > 0 ? { value: q.amount, currency: "TRY" } : {}),
+      });
       setTimeout(
         () =>
           document
@@ -236,6 +243,11 @@ export function TransferBooking() {
         reference: created.reference,
         email: contact.email,
         lang,
+      });
+      trackEvent("AddPaymentInfo", {
+        content_ids: ["transfer"],
+        content_type: "product",
+        ...(quote && quote.amount > 0 ? { value: quote.amount, currency: "TRY" } : {}),
       });
       window.location.assign(localPath(lang, s.redirectUrl));
     } catch (err) {

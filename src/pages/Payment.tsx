@@ -6,7 +6,7 @@ import {
   type InputHTMLAttributes,
   type ReactNode,
 } from "react";
-import { useParams } from "react-router-dom";
+import { useLocation, useParams } from "react-router-dom";
 import {
   Link,
   localeOf,
@@ -16,6 +16,7 @@ import {
 } from "../lib/i18n";
 import { CreditCard, LoaderCircle, LockKeyhole, ShieldCheck } from "lucide-react";
 import { api, post } from "../lib/api";
+import { trackPurchase } from "../lib/metaPixel";
 import {
   currency,
   dateLabel,
@@ -55,6 +56,7 @@ type Session = {
   card?: { masked: string; brand: string } | null;
   summary?: {
     tourName: string;
+    tourId?: string | null;
     date: string;
     startTime: string;
     pickup: string;
@@ -993,15 +995,32 @@ export function BalancePayment() {
     </section>
   );
 }
+// Meta Pikseli için adresten çıkarılan ödeme oturumu kimliği geçmiş kaydında durur.
+type ResultState = { paymentId?: string; tracked?: boolean } | null;
 export function PaymentResult({ catalog }: { catalog: Catalog }) {
   const { t } = useLang();
-  const { id } = useParams(),
+  const params = useParams(),
+    location = useLocation(),
+    navigate = useLocalNavigate(),
+    resultState = location.state as ResultState,
+    // Satın alma ölçülünce adres /odeme/sonuc olur; kimlik geçmiş kaydından okunur
+    // (sayfa yenilense de aynı sekmede kalır).
+    id = params.id ?? resultState?.paymentId,
     [s, setS] = useState<Session | null>(null),
     // Ödenmiş oturumun bileti: oturum kimliğiyle, e-posta sorulmadan (24 saat).
     [ticket, setTicket] = useState<Reservation | null>(null),
     ticketRef = useRef<HTMLElement>(null),
     [error, setError] = useState("");
   useEffect(() => {
+    // Kimliksiz adres başka sekmede açıldıysa oturum bilinmez: bilet Rezervasyonum'da.
+    if (!id) {
+      setError(
+        t(
+          "Bu ödeme sonucu yalnız ödemeyi yaptığınız sekmede görünür. Biletinize Rezervasyonum sayfasından ulaşabilirsiniz.",
+        ),
+      );
+      return;
+    }
     let alive = true,
       tries = 0;
     const load = () =>
@@ -1021,6 +1040,27 @@ export function PaymentResult({ catalog }: { catalog: Catalog }) {
   }, [id]);
   const paid = s?.status === "paid",
     unverified = s?.status === "unverified";
+  // Meta Pikseli (yalnız çerez onayı varsa): ödenen rezervasyon = Purchase. Kalan
+  // ödeme (bakiye) ayrıca sayılmaz. Adresteki oturum kimliği bilete erişim anahtarı
+  // olduğundan Meta'ya gitmemeli: olaydan önce adres kimliksiz /odeme/sonuc olur.
+  useEffect(() => {
+    if (!s || s.status !== "paid" || s.summary?.balance || resultState?.tracked)
+      return;
+    trackPurchase(
+      () =>
+        navigate("/odeme/sonuc", {
+          replace: true,
+          state: { paymentId: s.id, tracked: true },
+        }),
+      {
+        reference: s.reference,
+        value: s.summary?.total || s.amount,
+        contentId: s.summary?.tourId || undefined,
+        contentName: s.summary?.tourName,
+        count: s.summary?.count,
+      },
+    );
+  }, [s?.status]);
   useEffect(() => {
     if (!paid) return;
     api<Reservation>("/payments/sessions/" + id + "/reservation")
@@ -1058,7 +1098,9 @@ export function PaymentResult({ catalog }: { catalog: Catalog }) {
           </div>
           <h1>
             {!s
-              ? t("Ödemeniz kontrol ediliyor…")
+              ? id
+                ? t("Ödemeniz kontrol ediliyor…")
+                : t("Ödeme sonucu")
               : paid
                 ? t("Ödemeniz alındı.")
                 : unverified
@@ -1071,6 +1113,11 @@ export function PaymentResult({ catalog }: { catalog: Catalog }) {
             <p className="error" role="alert">
               {error}
             </p>
+          )}
+          {!id && (
+            <Link className="btn" to="/rezervasyonum">
+              {t("Rezervasyonum")}
+            </Link>
           )}
           {s && (
             <p className="muted">

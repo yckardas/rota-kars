@@ -244,6 +244,8 @@ const PRIVATE = [
   [/^\/bilet\/[^/]+$/, "Bilet doğrulama"],
   [/^\/yorum\/[a-f0-9]{64}$/, "Tur yorumu"],
   [/^\/odeme\/(kart|sonuc|deneme)\/[a-f0-9]{48}$/, "Ödeme"],
+  // Satın alma reklam ölçümüne (Meta Pikseli) gönderilirken oturum kimliği adresten çıkarılır.
+  [/^\/odeme\/sonuc$/, "Ödeme"],
   [/^\/odeme\/bakiye\/[A-Za-z0-9_-]{16,128}$/, "Ödeme"],
   [/^\/odeme$/, "Online ödeme"],
   [/^\/yonetim$/, "Yönetim"],
