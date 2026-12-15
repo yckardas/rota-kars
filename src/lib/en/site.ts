@@ -649,6 +649,25 @@ export const site: Record<string, string> = {
     "Privacy notice",
   "Çerez politikası":
     "Cookie policy",
+  // Çerez onay bandı (Meta Pikseli)
+  "Çerez tercihleri":
+    "Cookie settings",
+  "Çerez tercihiniz":
+    "Your cookie choice",
+  "Sitenin çalışması için gereken zorunlu çerezler her zaman açık. İzin verirseniz Facebook ve Instagram reklamlarımızın sonuç verip vermediğini ölçmek için Meta Pikseli çerezlerini de kullanırız; bu durumda gezdiğiniz sayfalar, incelediğiniz turlar, rezervasyon tutarı ve tarayıcı bilgileriniz yurt dışındaki Meta’ya aktarılır.":
+    "Strictly necessary cookies that keep the site working are always on. If you allow it, we also use Meta Pixel cookies to measure whether our Facebook and Instagram ads work; the pages you visit, the tours you view, the booking amount and your browser details are then transferred to Meta outside Türkiye.",
+  Reddet:
+    "Reject",
+  "Kabul et":
+    "Accept",
+  "Şu anki seçiminiz: kabul edildi.":
+    "Your current choice: accepted.",
+  "Şu anki seçiminiz: reddedildi.":
+    "Your current choice: rejected.",
+  "Ödeme sonucu":
+    "Payment result",
+  "Bu ödeme sonucu yalnız ödemeyi yaptığınız sekmede görünür. Biletinize Rezervasyonum sayfasından ulaşabilirsiniz.":
+    "This payment result is only shown in the tab where you paid. You can find your ticket on the My booking page.",
   "Ticaret unvanı":
     "Trade name",
   "Acenta unvanı":

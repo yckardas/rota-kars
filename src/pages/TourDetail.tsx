@@ -24,6 +24,7 @@ import { childUnitPrice } from "../lib/stay";
 import { Reviews } from "../components/Reviews";
 import { RequestForm } from "../components/RequestForm";
 import { api } from "../lib/api";
+import { trackEvent } from "../lib/metaPixel";
 import { telHref } from "../lib/phone";
 import { useClearOfLaunchers } from "../lib/launchers";
 import { tourTone, toneStyle } from "../lib/tone";
@@ -86,6 +87,16 @@ export function TourDetail({ catalog }: { catalog: Catalog }) {
         .catch(() => setDepartures([]));
     else setDepartures([]);
   }, [t]);
+  // Meta Pikseli: reklamla gelen ziyaretçinin hangi turu incelediği (onay varsa).
+  useEffect(() => {
+    if (t)
+      trackEvent("ViewContent", {
+        content_ids: [t.id],
+        content_name: t.name,
+        content_type: "product",
+        ...(t.price > 0 ? { value: t.price, currency: "TRY" } : {}),
+      });
+  }, [t?.id]);
   useEffect(() => {
     if (!id) return;
     api<Article[]>("/articles?tur=" + encodeURIComponent(id) + (lang === "en" ? "&lang=en" : ""))

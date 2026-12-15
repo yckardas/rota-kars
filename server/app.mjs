@@ -449,19 +449,27 @@ export function createApp(
   app.use(compression({ threshold: 1024 }));
   // Tüm yanıtlar (HTML sayfaları dahil) için güvenlik başlıkları.
   const production = env.NODE_ENV === "production";
+  // Meta Pikseli (reklam dönüşü ölçümü): kimlik tanımlıysa ziyaretçinin çerez onayıyla
+  // yüklenir. Tanımlı değilse site ve CSP eskisi gibidir.
+  const metaPixelId = /^\d{6,20}$/.test(String(env.META_PIXEL_ID ?? "").trim())
+    ? String(env.META_PIXEL_ID).trim()
+    : null;
+  // Piksel betiği connect.facebook.net'ten gelir; olaylar www.facebook.com/tr'ye
+  // görsel, sendBeacon/fetch ya da (büyük yükte) gizli form ile gider.
+  const meta = metaPixelId ? { script: " https://connect.facebook.net", send: " https://www.facebook.com" } : { script: "", send: "" };
   const csp = [
     "default-src 'self'",
     // Yalnız Cloudflare Turnstile betiği; Instagram gönderileri iframe (frame-src) ile gömülür.
-    "script-src 'self' https://challenges.cloudflare.com",
+    "script-src 'self' https://challenges.cloudflare.com" + meta.script,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "media-src 'self' blob: https:",
     "font-src 'self' data:",
-    "connect-src 'self'",
+    "connect-src 'self'" + meta.send,
     "frame-src https://www.google.com https://maps.google.com https://www.instagram.com https://challenges.cloudflare.com",
     "frame-ancestors 'self'",
     "base-uri 'self'",
-    "form-action 'self'",
+    "form-action 'self'" + meta.send,
     "object-src 'none'",
   ].join("; ");
   app.use((req, res, next) => {
@@ -1241,6 +1249,7 @@ export function createApp(
       preview: true,
       demo: env.DEMO_MODE === "1",
       turnstileSiteKey: turnstile.siteKey,
+      metaPixelId,
     };
   };
   app.locals.catalog = catalogData;

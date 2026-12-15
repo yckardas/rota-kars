@@ -21,6 +21,7 @@ import { RequestForm } from "../components/RequestForm";
 import { ReservationTicket } from "../components/ReservationTicket";
 import { PayDeposit, stampLabel } from "./Payment";
 import { api, post } from "../lib/api";
+import { openConsentPanel } from "../lib/metaPixel";
 import { telHref } from "../lib/phone";
 import {
   currency,
@@ -898,17 +899,22 @@ function legalRows(b: Catalog["business"], t: (s: string, v?: Record<string, str
 // sözleşmenin kişiye özel hâli server/legal.mjs'te üretilir. Bağlayıcı metin Türkçedir.
 // Eski bağlantılar (#kvkk, #iptal, #haklar, #uyelik, #asistan) korunur.
 const LEGAL_UPDATED = "16 Kasım 2026";
+// Meta Pikseli açıkken (META_PIXEL_ID) çerez politikası ve aydınlatma metni genişler.
+const PIXEL_LEGAL_UPDATED = "15 Aralık 2026";
 export function Information({ catalog }: { catalog: Catalog }) {
   const demo = Boolean(catalog.demo),
     b = catalog.business,
+    // Reklam ölçümü (Meta Pikseli) yalnız kimlik tanımlıyken anlatılır.
+    ads = Boolean(catalog.metaPixelId),
     { lang } = useLang();
   return (
     <article className="container legal-page section">
       <h1>Yasal bilgilendirme</h1>
       <p className="legal-updated">
-        Son güncelleme: {LEGAL_UPDATED} · {b.legalName}
+        Son güncelleme: {ads ? PIXEL_LEGAL_UPDATED : LEGAL_UPDATED} ·{" "}
+        {b.legalName}
       </p>
-      {lang === "en" && <LegalSummaryEn />}
+      {lang === "en" && <LegalSummaryEn ads={ads} />}
       {demo && (
         <div className="info-note legal-review-note" role="note">
           <p>
@@ -983,6 +989,15 @@ export function Information({ catalog }: { catalog: Catalog }) {
             <strong>Pazarlama:</strong> ticari elektronik ileti izniniz ve izin
             tarihi (isteğe bağlı).
           </li>
+          {ads && (
+            <li>
+              <strong>Reklam ölçümü (yalnız çerez onayı verirseniz):</strong>{" "}
+              gezdiğiniz sayfaların adresi, incelediğiniz turlar, başlattığınız
+              rezervasyonun ve ödemenin tutarı, IP adresi, tarayıcı ve cihaz
+              bilgisi, Meta çerez kimlikleri (_fbp, _fbc). Ad, e-posta, telefon
+              ve kimlik bilgileriniz bu kapsamda gönderilmez.
+            </li>
+          )}
         </ul>
         <p>
           <strong>Kart bilgileri:</strong> Kartla ödemede kart bilgileriniz
@@ -1050,9 +1065,12 @@ export function Information({ catalog }: { catalog: Catalog }) {
           <li>
             <strong>Açık rıza (md. 5/1):</strong> kampanya ve yeni rotalar
             hakkında e-posta ve SMS gönderimi (6563 sayılı Kanun kapsamında
-            ticari elektronik ileti onayı) ve yapay zekâ asistanı için yurt
-            dışına aktarım. Açık rıza isteğe bağlıdır; vermemeniz hizmetten
-            yararlanmanızı engellemez ve dilediğiniz zaman geri alabilirsiniz.
+            ticari elektronik ileti onayı){ads ? ", " : " ve "}yapay zekâ
+            asistanı için yurt dışına aktarım
+            {ads &&
+              " ve Facebook ile Instagram reklamlarımızın etkisinin Meta Pikseli çerezleriyle ölçülmesi"}
+            . Açık rıza isteğe bağlıdır; vermemeniz hizmetten yararlanmanızı
+            engellemez ve dilediğiniz zaman geri alabilirsiniz.
           </li>
         </ul>
 
@@ -1127,8 +1145,10 @@ export function Information({ catalog }: { catalog: Catalog }) {
                 <td>
                   Instagram gönderisi (yalnız bir gönderiyi açtığınızda),
                   Facebook ile giriş
+                  {ads &&
+                    "; yalnız çerez onayı verirseniz reklam ölçümü (Meta Pikseli)"}
                 </td>
-                <td>ABD</td>
+                <td>{ads ? "İrlanda / ABD" : "ABD"}</td>
               </tr>
               <tr>
                 <td>E-posta sağlayıcısı</td>
@@ -1229,13 +1249,25 @@ export function Information({ catalog }: { catalog: Catalog }) {
           alanlarını (localStorage, sessionStorage) da bu politikada çerez gibi
           ele alıyoruz.
         </p>
-        <p>
-          Sitemiz <strong>yalnız zorunlu çerez ve depolama</strong> kullanır.
-          Reklam, profilleme veya ziyaretçi istatistiği (analitik) çerezi
-          kullanmayız. Zorunlu çerezler sitenin çalışması için gerekli olduğundan
-          onayınız aranmadan kullanılır; tarayıcınızdan engellerseniz giriş ve
-          rezervasyon gibi işlevler çalışmayabilir.
-        </p>
+        {ads ? (
+          <p>
+            Sitemiz zorunlu çerez ve depolamanın yanında,{" "}
+            <strong>yalnız onay verirseniz</strong> reklam ölçümü için Meta
+            Pikseli çerezlerini kullanır. Profilleme veya ziyaretçi istatistiği
+            (analitik) için başka bir çerez kullanmayız. Zorunlu çerezler
+            sitenin çalışması için gerekli olduğundan onayınız aranmadan
+            kullanılır; tarayıcınızdan engellerseniz giriş ve rezervasyon gibi
+            işlevler çalışmayabilir.
+          </p>
+        ) : (
+          <p>
+            Sitemiz <strong>yalnız zorunlu çerez ve depolama</strong> kullanır.
+            Reklam, profilleme veya ziyaretçi istatistiği (analitik) çerezi
+            kullanmayız. Zorunlu çerezler sitenin çalışması için gerekli olduğundan
+            onayınız aranmadan kullanılır; tarayıcınızdan engellerseniz giriş ve
+            rezervasyon gibi işlevler çalışmayabilir.
+          </p>
+        )}
         <div className="legal-table-wrap">
           <table className="legal-table">
             <thead>
@@ -1308,9 +1340,87 @@ export function Information({ catalog }: { catalog: Catalog }) {
                 </td>
                 <td>30 dakika; sekme kapanınca silinir</td>
               </tr>
+              {ads && (
+                <tr>
+                  <td>rota-cookie-consent-v1</td>
+                  <td>localStorage</td>
+                  <td>Reklam ölçüm çerezleri için verdiğiniz kabul veya ret seçimini hatırlamak</td>
+                  <td>12 ay (sonra yeniden sorulur)</td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
+        {ads && (
+          <>
+            <h3>Reklam ölçüm çerezleri (yalnız onayınızla)</h3>
+            <div className="legal-table-wrap">
+              <table className="legal-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Ad</th>
+                    <th scope="col">Tür</th>
+                    <th scope="col">Amaç</th>
+                    <th scope="col">Süre</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>_fbp</td>
+                    <td>Çerez, birinci taraf (Meta Pikseli)</td>
+                    <td>
+                      Tarayıcınızı Meta’nın reklam ölçümünde ayırt etmek; hangi
+                      reklamın ziyarete ve rezervasyona dönüştüğünü saymak
+                    </td>
+                    <td>90 gün</td>
+                  </tr>
+                  <tr>
+                    <td>_fbc</td>
+                    <td>Çerez, birinci taraf (Meta Pikseli)</td>
+                    <td>Siteye tıkladığınız Facebook / Instagram reklamını eşleştirmek</td>
+                    <td>90 gün</td>
+                  </tr>
+                  <tr>
+                    <td>fr ve diğer Meta çerezleri</td>
+                    <td>Çerez, üçüncü taraf (facebook.com)</td>
+                    <td>
+                      Facebook veya Instagram hesabınız tarayıcıda açıksa Meta’nın
+                      kendi ölçümü ve reklam gösterimi
+                    </td>
+                    <td>Meta’nın politikasına göre</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p>
+              Bu çerezler <strong>yalnız ilk ziyaretinizde açılan banttaki “Kabul
+              et” seçeneğiyle</strong> (KVKK md. 5/1, açık rıza) devreye girer;
+              “Reddet” derseniz veya seçim yapmazsanız Meta’ya hiçbir istek
+              gönderilmez. Onay verirseniz Meta Platforms Ireland Ltd.’ye
+              (İrlanda) gezdiğiniz sayfaların adresi, incelediğiniz turlar,
+              rezervasyon ve ödeme tutarı, IP adresi ile tarayıcı ve cihaz
+              bilgileri aktarılır; Meta bu verileri ABD’deki sunucularında da
+              işleyebilir. Aktarım KVKK md. 9 kapsamında yapılır. Bilet, ödeme
+              ve parola bağlantıları gibi adresinde kişisel anahtar bulunan
+              sayfalarda hiçbir ölçüm yapılmaz; ad, e-posta, telefon ve kimlik
+              bilgileriniz Meta’ya gönderilmez. Meta bu verileri kendi
+              politikasına göre ayrıca işleyebilir.
+            </p>
+            <p>
+              Seçiminizi istediğiniz zaman sayfanın altındaki “Çerez
+              tercihleri” bağlantısından ya da{" "}
+              <button
+                type="button"
+                className="link-inline"
+                onClick={openConsentPanel}
+              >
+                buradan
+              </button>{" "}
+              değiştirebilirsiniz. Onayı geri aldığınızda ölçüm durur ve _fbp ile
+              _fbc çerezleri tarayıcınızdan silinir.
+            </p>
+          </>
+        )}
         <p>
           <strong>Üçüncü taraf içerikler:</strong> Formlarda bot doğrulaması
           için Cloudflare Turnstile çalışır ve cihaz ile tarayıcı sinyallerini
@@ -1519,6 +1629,24 @@ export function Information({ catalog }: { catalog: Catalog }) {
           ücretsiz geri alabilirsiniz. İletiler, onayınız İleti Yönetim
           Sistemi’ne (İYS) kaydedildikten sonra gönderilir.
         </p>
+        {ads && (
+          <>
+            <h3>Reklam ölçüm çerezleri (Meta Pikseli)</h3>
+            <p>
+              Sitemizi ilk açtığınızda görünen çerez bandında “Kabul et”i
+              seçerseniz, Facebook ve Instagram reklamlarımızın siteye kaç
+              ziyaret, talep ve rezervasyon getirdiğini ölçmek amacıyla Meta
+              Pikseli çerezlerinin kullanılmasına ve{" "}
+              <a href="#cerez">Çerez politikası</a>nda sayılan verilerin Meta
+              Platforms Ireland Ltd.’ye (İrlanda; veriler ABD’de de işlenebilir)
+              aktarılmasına açık rıza vermiş olursunuz. ABD için Kişisel Verileri
+              Koruma Kurulu’nun yeterlilik kararı yoktur. Bu onay isteğe
+              bağlıdır, rezervasyon veya hizmet şartı değildir; “Reddet” seçeneği
+              “Kabul et” kadar kolaydır ve onayınızı sayfanın altındaki “Çerez
+              tercihleri”nden istediğiniz zaman geri alabilirsiniz.
+            </p>
+          </>
+        )}
         <h3>Başkası adına bilgi girme beyanı</h3>
         <p>
           Birden fazla yolcu için rezervasyon yaparken ve “Yol arkadaşlarım”
@@ -1607,7 +1735,7 @@ export function Information({ catalog }: { catalog: Catalog }) {
   );
 }
 // İngilizce sürümde bağlayıcı Türkçe metnin önünde kısa özet.
-function LegalSummaryEn() {
+function LegalSummaryEn({ ads }: { ads: boolean }) {
   return (
     <section className="legal-summary-en" lang="en" aria-label="English summary">
       <p>
@@ -1625,9 +1753,11 @@ function LegalSummaryEn() {
           info@rotakarsturizm.com.
         </li>
         <li>
-          <strong>Cookies:</strong> only strictly necessary cookies; no
-          advertising or analytics. Google Maps and Instagram load only when you
-          ask for them.
+          <strong>Cookies:</strong>{" "}
+          {ads
+            ? "strictly necessary cookies, plus Meta Pixel advertising-measurement cookies only if you accept them in the cookie banner (you can change this any time under “Cookie settings” at the bottom of the page). No analytics."
+            : "only strictly necessary cookies; no advertising or analytics."}{" "}
+          Google Maps and Instagram load only when you ask for them.
         </li>
         <li>
           <strong>Cancellation:</strong> unpaid pre-bookings can be cancelled

@@ -3,6 +3,12 @@
 > **Taslak — avukat onayı gerekiyor.** KVKK Çerez Uygulamaları Hakkında Rehber (2022) esas alındı.
 > Aşağıdaki çerez ve depolama listesi kaynak koddan çıkarıldı (`server/app.mjs`, `server/social-auth.mjs`, `src/components/*.tsx`), varsayım değil.
 
+## 2026-12-15: Meta Pikseli (reklam ölçümü)
+
+Sitede `META_PIXEL_ID` tanımlanınca çerez bandı ("Reddet" / "Kabul et", eşit ağırlıkta) açılır ve Meta Pikseli yalnız "Kabul et"ten sonra yüklenir. /bilgilendirme'deki çerez politikası, aydınlatma metni (veri kategorisi, açık rıza amacı, Meta satırı) ve açık rıza bölümü bu durumda kendiliğinden genişler; kimlik yoksa metinler aşağıdaki "yalnız zorunlu çerez" hâlinde kalır.
+
+**Avukata sorulacak:** Piksel verisi Meta Platforms Ireland Ltd.'ye gider ve ABD'de de işlenebilir. Çerezin kendisi açık rızaya (md. 5/1) dayanıyor; ancak 2024 değişikliğinden sonra **sürekli yurt dışı aktarım yalnız açık rızaya dayandırılamaz** (bkz. 04-kvkk-aydinlatma-metni.md, madde 3). Meta'nın iş araçları şartlarında KVKK standart sözleşmesi olup olmadığı ve Kurul'a 5 iş günü içinde bildirim gerekip gerekmediği netleştirilmeli. Site metni aktarımı "KVKK md. 9 kapsamında" diye anıyor, hukuki dayanağı ayrıca belirtmiyor.
+
 ## Bugünkü durum ve bulgu
 
 Mevcut /bilgilendirme metni: *"Yalnızca oturumunuzu sürdürmek için zorunlu oturum çerezleri kullanılır; reklam veya izleme çerezi kullanılmaz."*

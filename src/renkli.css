@@ -3563,3 +3563,105 @@ html:has(.kp .site-header) {
   margin: 0;
   padding-left: 18px;
 }
+
+/* Çerez onay bandı (Meta Pikseli). Sol altta; sağ alttaki asistan ve WhatsApp
+   düğmelerinin üstüne binmez. Telefonda tam genişlik. */
+.kp .cookie-consent {
+  position: fixed;
+  left: 22px;
+  bottom: 22px;
+  z-index: 95;
+  width: min(440px, calc(100vw - 140px));
+  padding: 20px 22px 18px;
+  background: #fff;
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  box-shadow: 0 24px 60px rgba(11, 29, 38, 0.22);
+  animation: cookie-consent-in 0.28s var(--rk-ease);
+}
+.kp .cookie-consent:focus {
+  outline: none;
+}
+.kp .cookie-consent:focus-visible {
+  outline: 3px solid var(--rk-flame);
+  outline-offset: 3px;
+}
+.kp .cookie-consent h2 {
+  margin: 0 0 6px;
+  font-size: 19px;
+  line-height: 1.2;
+  letter-spacing: 0;
+}
+.kp .cookie-consent p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.kp .cookie-consent p a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.kp .cookie-consent-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-top: 16px;
+}
+.kp .cookie-consent-actions .btn {
+  width: 100%;
+}
+.kp .cookie-consent .cookie-consent-current {
+  margin-top: 10px;
+  font-size: 12px;
+}
+@keyframes cookie-consent-in {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .kp .cookie-consent {
+    animation: none;
+  }
+}
+@media (max-width: 700px) {
+  .kp .cookie-consent {
+    left: 12px;
+    right: 12px;
+    bottom: max(12px, env(safe-area-inset-bottom));
+    width: auto;
+    padding: 16px 16px 14px;
+  }
+}
+/* Alt bilgideki "Çerez tercihleri": bağlantılarla aynı görünür. */
+.kp .footer-link-button {
+  display: block;
+  margin: 0 0 13px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, 0.8);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.kp .footer-link-button:hover {
+  color: #fff;
+  text-decoration: underline;
+}
+/* Metin içinde bağlantı gibi görünen düğme (ör. çerez politikasındaki "buradan"). */
+.kp .link-inline {
+  display: inline;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}

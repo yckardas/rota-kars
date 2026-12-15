@@ -181,6 +181,29 @@ test("security: session cookie flags, headers and no stack traces", async (t) =>
   assert.doesNotMatch(bad.text, /at \w+ \(|node_modules|\/Users\//);
 });
 
+test("security: Meta Pixel domains are allowed only when a pixel id is set", async (t) => {
+  const off = await fixture(t, { NODE_ENV: "production" });
+  const plain = await off.call("/api/catalog");
+  assert.equal(plain.json.metaPixelId, null);
+  assert.doesNotMatch(plain.headers.get("content-security-policy") || "", /facebook/);
+
+  const bad = await fixture(t, { NODE_ENV: "production", META_PIXEL_ID: "1234<script>" });
+  const badCatalog = await bad.call("/api/catalog");
+  assert.equal(badCatalog.json.metaPixelId, null);
+  assert.doesNotMatch(badCatalog.headers.get("content-security-policy") || "", /facebook/);
+
+  const on = await fixture(t, { NODE_ENV: "production", META_PIXEL_ID: " 123456789012345 " });
+  const r = await on.call("/api/catalog");
+  assert.equal(r.json.metaPixelId, "123456789012345");
+  const csp = r.headers.get("content-security-policy") || "";
+  assert.match(csp, /script-src 'self' https:\/\/challenges\.cloudflare\.com https:\/\/connect\.facebook\.net;/);
+  assert.match(csp, /connect-src 'self' https:\/\/www\.facebook\.com;/);
+  assert.match(csp, /form-action 'self' https:\/\/www\.facebook\.com;/);
+  // Başka hiçbir yönerge genişlemez.
+  assert.match(csp, /default-src 'self';/);
+  assert.match(csp, /object-src 'none'/);
+});
+
 test("security: media paths cannot escape the upload store", async (t) => {
   const { call } = await fixture(t);
   for (const p of ["/media/..%2F..%2F.env", "/media/%2e%2e%2fpackage.json", "/media/x.svg"]) {

@@ -18,6 +18,8 @@ import {
 } from "lucide-react";
 import type { Catalog } from "../lib/types";
 import { MembershipInvite } from "./MembershipInvite";
+import { CookieConsent } from "./CookieConsent";
+import { openConsentPanel, useCookieConsent } from "../lib/metaPixel";
 import { useMember } from "../lib/member";
 import { ChatBot } from "./ChatBot";
 import { whatsappLink } from "../lib/whatsapp";
@@ -189,6 +191,7 @@ export function Layout({
   const b = catalog.business;
   const { member } = useMember();
   const { t } = useLang();
+  const cookies = useCookieConsent();
   return (
     <div className="kp">
       <a href="#main" className="skip-link">
@@ -285,6 +288,7 @@ export function Layout({
       <main id="main">{children}</main>
       <ChatBot whatsapp={b.whatsapp} />
       <MembershipInvite />
+      <CookieConsent />
       <footer className="footer">
         <div className="container footer-main">
           <div className="footer-brand">
@@ -357,6 +361,15 @@ export function Layout({
             </Link>
             <Link to="/bilgilendirme#kvkk">{t("Aydınlatma metni")}</Link>
             <Link to="/bilgilendirme#cerez">{t("Çerez politikası")}</Link>
+            {cookies.enabled && (
+              <button
+                type="button"
+                className="footer-link-button"
+                onClick={openConsentPanel}
+              >
+                {t("Çerez tercihleri")}
+              </button>
+            )}
             <Link to="/gorsel-kaynaklari">{t("Fotoğraf kaynakları")}</Link>
           </div>
           <div className="footer-contact">

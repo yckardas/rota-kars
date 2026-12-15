@@ -28,6 +28,11 @@ import { localizeCatalog } from "./lib/localize";
 import { usePageMeta } from "./lib/seo";
 import type { Catalog } from "./lib/types";
 import { configureTurnstile } from "./components/Turnstile";
+import {
+  configureMetaPixel,
+  listenForContactClicks,
+  pageView,
+} from "./lib/metaPixel";
 import { Layout } from "./components/Layout";
 import { NativeReturnBar } from "./components/NativeReturnBar";
 import { Home } from "./pages/Home";
@@ -136,6 +141,18 @@ function App() {
     [shown],
   );
   configureTurnstile(catalog?.turnstileSiteKey);
+  // Meta Pikseli: yönetim paneli dışında, yalnız çerez onayı verilmişse çalışır.
+  // Çizim sırasında ayarlanır (Turnstile gibi): sayfaların kendi olayları (ör. tur
+  // sayfasının ViewContent'i) bu bileşenin efektlerinden önce çalışır.
+  const adminPage = location.pathname === "/yonetim";
+  if (!adminPage) configureMetaPixel(catalog?.metaPixelId);
+  useEffect(() => {
+    if (!adminPage) listenForContactClicks();
+  }, [adminPage]);
+  // Kimlik katalogla sonradan gelirse ilk sayfa da sayılsın diye kimliğe de bağlı.
+  useEffect(() => {
+    if (!adminPage) pageView(location.pathname);
+  }, [location.pathname, adminPage, catalog?.metaPixelId]);
   if (error)
     return (
       <div className="app-loading">
@@ -228,7 +245,8 @@ function App() {
             path="odeme/kart/:id"
             element={<CardPayment catalog={shown!} />}
           />
-          <Route path="odeme/sonuc/:id" element={<PaymentResult catalog={shown!} />} />
+          {/* Kimliksiz adres: satın alma ölçülürken oturum kimliği adresten çıkarılır. */}
+          <Route path="odeme/sonuc/:id?" element={<PaymentResult catalog={shown!} />} />
           <Route path="hesabim" element={<Account catalog={shown!} />} />
           <Route path="turlar" element={<Tours catalog={listed!} />} />
           <Route

@@ -7,6 +7,7 @@ import { BellRing, Check, LoaderCircle, ShieldCheck } from "lucide-react";
 import { Modal } from "./Modal";
 import { useTurnstile } from "./Turnstile";
 import { post } from "../lib/api";
+import { trackEvent } from "../lib/metaPixel";
 import { useLang } from "../lib/i18n";
 import { dateLabel, type DemandDate } from "../lib/types";
 
@@ -76,6 +77,12 @@ export function InterestForm({
         turnstileToken: human.token,
       });
       setResult(r.reference);
+      // Meta Pikseli (onay varsa): ön kayıt / haber ver formu gönderildi.
+      trackEvent("Lead", {
+        content_category: "on_kayit_" + kind,
+        content_ids: [tourId],
+        num_items: Number(f.get("count")) || 1,
+      });
     } catch (e) {
       setError((e as Error).message);
       human.reset();
