@@ -965,8 +965,15 @@ test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAK
   assert.equal(ref(web, "EXT_PAYMENT_METHOD"), "KREDIKARTI/BANKAKARTI");
   assert.equal(ref(web, "EXT_PAYMENT_DATE"), "2026-10-17");
   assert.equal(tag(web, "cbc:PaymentMeansCode"), "48");
+  // GİB internet satışı: hizmeti veren (satıcı) taşıyıcı, hizmet (sefer) tarihi gönderim tarihi.
+  assert.equal(tag(web, "cbc:ActualDespatchDate"), d.date);
+  assert.match(
+    web,
+    /<cac:CarrierParty><cac:PartyIdentification><cbc:ID schemeID="VKN">/,
+  );
   assert.equal(ref(xmlOf(eft), "EXT_PAYMENT_METHOD"), "EFT/HAVALE");
   const agency = xmlOf(panel);
+  assert.doesNotMatch(agency, /<cac:Delivery>/);
   assert.equal(ref(agency, "EXT_SEND_METHOD"), "ELEKTRONIK");
   assert.doesNotMatch(
     agency,

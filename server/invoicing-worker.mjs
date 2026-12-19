@@ -193,6 +193,8 @@ export function createInvoicingWorker(
       website,
       paymentMethod: paymentMethodOf(last.method),
       paymentDate: new Date(last.created_at),
+      // Hizmetin ifa tarihi: turda sefer, online transferde hizmet günü (parse r.date'e yazar).
+      serviceDate: r.date,
     };
   };
 
