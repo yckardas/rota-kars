@@ -479,3 +479,28 @@ test("nesConfig: anahtar yoksa null, NES_ENV=prod hata, varsayılan test", () =>
     /NES_ENV must be test or production\./,
   );
 });
+
+test("şematron reddinde NES'in detail ve data alanları hata metnine girer, anahtar geçmez", async () => {
+  const { nes } = client(() =>
+    json(422, {
+      message: "HATALI ISTEK",
+      errors: [
+        {
+          code: "1000",
+          description: "SCHEMATRON_CHECK_RESULT_HAS_FAILED",
+          detail: "ŞEMATRON KONTROL SONUCU HATALI",
+          data: ["gonderiBilgileri zorunludur", "secret-key-123"],
+        },
+      ],
+    }),
+  );
+  const e = await caught(nes.upload("<a/>", upOpts));
+  assert.ok(e instanceof NesError);
+  assert.equal(e.code, "1000");
+  assert.equal(e.permanent, true);
+  assert.match(e.message, /SCHEMATRON_CHECK_RESULT_HAS_FAILED/);
+  assert.match(e.message, /ŞEMATRON KONTROL SONUCU HATALI/);
+  assert.match(e.message, /gonderiBilgileri zorunludur/);
+  assert.doesNotMatch(e.message, /secret-key-123/);
+  assert.ok(e.message.length <= 300);
+});

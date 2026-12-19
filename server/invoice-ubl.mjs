@@ -166,6 +166,17 @@ function sellerParty(s) {
   });
 }
 
+/** İnternet satışında hizmeti veren (gönderiyi taşıyan): satıcının kimliği, unvanı ve adresi. */
+function carrierParty(s) {
+  const base = { id: s.id, scheme: s.scheme, address: s.address };
+  return s.scheme === "VKN"
+    ? partyContent({ ...base, partyName: s.name })
+    : partyContent({
+        ...base,
+        person: { first: s.firstName.trim(), family: s.familyName.trim() },
+      });
+}
+
 function buyerParty(b, profile) {
   if (b.type !== "company") {
     // e-Fatura (TEMELFATURA) alıcıda VKN/TCKN ister; bireysel alıcıda toplanmaz.
@@ -301,6 +312,19 @@ export function buildInvoiceUbl(input) {
             eArchiveReference(paid, issued.date, "EXT_PAYMENT_DATE")
           : "")
       : "";
+  // GİB internet satışı: gönderiyi taşıyanın unvanı/VKN'si ve hizmetin ifa edildiği tarih zorunlu
+  // (e-Arşiv şemasında gonderiBilgileri minOccurs=1). Tur ve transfer hizmetini satıcının kendisi
+  // verdiği için taşıyıcı satıcıdır; tarih hizmet (tur) tarihi, bilinmiyorsa fatura tarihi.
+  const delivery =
+    profile === "EARSIVFATURA" && online
+      ? `<cac:Delivery><cac:CarrierParty>${carrierParty(input.seller)}</cac:CarrierParty>` +
+        `<cac:Despatch>${el(
+          "cbc:ActualDespatchDate",
+          /^\d{4}-\d{2}-\d{2}$/.test(online.serviceDate ?? "")
+            ? online.serviceDate
+            : issued.date,
+        )}</cac:Despatch></cac:Delivery>`
+      : "";
   const paymentMeans =
     profile === "EARSIVFATURA" && online
       ? "<cac:PaymentMeans>" +
@@ -333,6 +357,7 @@ export function buildInvoiceUbl(input) {
     eArchiveRefs +
     `<cac:AccountingSupplierParty><cac:Party>${sellerParty(input.seller)}</cac:Party></cac:AccountingSupplierParty>` +
     `<cac:AccountingCustomerParty><cac:Party>${buyerParty(input.buyer, profile)}</cac:Party></cac:AccountingCustomerParty>` +
+    delivery +
     paymentMeans +
     `<cac:TaxTotal>${amount("cbc:TaxAmount", amounts.vat)}${taxGroups(lines)
       .map((g) => taxSubtotal(g.net, g.vat, g.rate, g.exemption))

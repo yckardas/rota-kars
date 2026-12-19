@@ -92,7 +92,17 @@ function errorDetails(body) {
     for (const item of list) {
       if (!isObj(item)) continue;
       const description = str(item.description) || str(item.Description);
-      if (description) texts.push(description);
+      // NES asıl sebebi detail ve data'da verir (ör. şematron kuralının metni).
+      const detail = str(item.detail) || str(item.Detail);
+      const data = item.data ?? item.Data;
+      const extra =
+        data == null
+          ? ""
+          : typeof data === "string"
+            ? data
+            : JSON.stringify(data);
+      const text = [description, detail, extra].filter(Boolean).join(" — ");
+      if (text) texts.push(text);
       code ||= str(item.code) || str(item.Code);
     }
   }

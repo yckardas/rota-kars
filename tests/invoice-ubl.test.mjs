@@ -107,9 +107,11 @@ test("bireysel e-Arşiv: 11111111111, varsayılan adres, EXT_IS_ONLINE_SALE onli
   assert.match(xml, /<cbc:ID>2026-12-01<\/cbc:ID>.*EXT_PAYMENT_DATE/);
   assert.match(xml, /<cbc:PaymentMeansCode>48</);
   assert.match(xml, /<cbc:UnitCode|unitCode="C62"/);
-  assert.doesNotMatch(xml, /Delivery|Despatch|Carrier/);
+  // İnternet satışında GİB gönderim bilgisini (taşıyan + tarih) zorunlu tutar.
+  assert.match(xml, /<cac:Delivery><cac:CarrierParty>/);
 
   const none = buildInvoiceUbl(input({ online: null }));
+  assert.doesNotMatch(none, /Delivery|Despatch|Carrier/);
   assert.match(none, /<cbc:DocumentTypeCode>EXT_SEND_METHOD</);
   assert.doesNotMatch(
     none,
@@ -302,4 +304,51 @@ test("tek kalemi atılan oran grubu için TaxSubtotal yazılmaz ve hata atılmaz
   const doc = docTotals(buildInvoiceUbl(input({ amounts })));
   assert.equal(doc.match(/<cac:TaxSubtotal>/g).length, 1);
   assert.doesNotMatch(doc, /TaxExemption/);
+});
+
+test("internet satışında hizmeti veren satıcı taşıyıcı, hizmet tarihi gönderim tarihi olarak yazılır (GİB internet satışı zorunlu alanları)", () => {
+  const xml = buildInvoiceUbl(
+    input({ online: { ...ONLINE, serviceDate: "2026-12-20" } }),
+  );
+  const delivery = block(xml, "cac:Delivery");
+  assert.match(
+    delivery,
+    /<cac:CarrierParty><cac:PartyIdentification><cbc:ID schemeID="VKN">1234567890<\/cbc:ID><\/cac:PartyIdentification><cac:PartyName><cbc:Name>Rota Kars Turizm Ltd\. Şti\.<\/cbc:Name><\/cac:PartyName><cac:PostalAddress>/,
+  );
+  assert.match(
+    delivery,
+    /<cac:Despatch><cbc:ActualDespatchDate>2026-12-20<\/cbc:ActualDespatchDate><\/cac:Despatch>/,
+  );
+  // UBL sırası: AccountingCustomerParty → Delivery → PaymentMeans
+  assert.ok(
+    xml.indexOf("</cac:AccountingCustomerParty>") <
+      xml.indexOf("<cac:Delivery>") &&
+      xml.indexOf("</cac:Delivery>") < xml.indexOf("<cac:PaymentMeans>"),
+  );
+});
+
+test("hizmet tarihi bilinmiyorsa gönderim tarihi fatura tarihi olur; internet satışı değilse ve e-Faturada Delivery yazılmaz", () => {
+  const xml = buildInvoiceUbl(input());
+  assert.match(
+    block(xml, "cac:Despatch"),
+    /<cbc:ActualDespatchDate>2026-12-02<\/cbc:ActualDespatchDate>/,
+  );
+  assert.ok(
+    !buildInvoiceUbl(input({ online: null })).includes("<cac:Delivery>"),
+  );
+  const efatura = buildInvoiceUbl(
+    input({
+      profile: "TEMELFATURA",
+      online: null,
+      buyer: {
+        type: "company",
+        name: "Örnek Ltd",
+        taxNumber: "1234567890",
+        taxOffice: "Kars",
+        address,
+        email: "a@b.c",
+      },
+    }),
+  );
+  assert.ok(!efatura.includes("<cac:Delivery>"));
 });
