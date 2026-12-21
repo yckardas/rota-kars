@@ -544,3 +544,132 @@ test("defaultSeries: etkin ve varsayılan seriyi türüne göre döner; yoksa nu
   assert.equal(e403.status, 403);
   assert.equal(e403.permanent, true);
 });
+
+test("listInvoices: e-Arşiv listesi NES şemasındaki parametrelerle; öğeler kuruş ve alıcı adıyla döner", async () => {
+  const party = (o) => ({
+    partyIdentification: "",
+    partyName: "",
+    firstName: "",
+    familyName: "",
+    ...o,
+  });
+  const { nes, calls } = client(() =>
+    json(200, {
+      page: 2,
+      pageSize: 100,
+      totalCount: 250,
+      data: [
+        {
+          id: "11111111-1111-4111-8111-111111111111",
+          createdAt: "2026-10-18T09:00:00+03:00",
+          issueDate: "2026-10-18T00:00:00",
+          documentNumber: "RKA2026000000007",
+          payableAmount: 1234.56,
+          isCanceled: false,
+          accountingCustomerParty: party({
+            partyIdentification: "9876543209",
+            partyName: "Kuzey Turizm A.Ş.",
+          }),
+        },
+        {
+          id: "22222222-2222-4222-8222-222222222222",
+          createdAt: "2026-10-19T09:00:00+03:00",
+          issueDate: "2026-10-19T00:00:00",
+          documentNumber: "RKA2026000000008",
+          payableAmount: 500,
+          isCanceled: true,
+          accountingCustomerParty: party({
+            partyIdentification: "11111111111",
+            firstName: "Ayşe",
+            familyName: "Yılmaz",
+          }),
+        },
+      ],
+    }),
+  );
+  const out = await nes.listInvoices("earsiv", {
+    startDate: "2026-10-01",
+    endDate: "2026-10-31",
+    page: 2,
+    pageSize: 100,
+    query: "RK-ABC123",
+  });
+  const url = new URL(calls[0].url);
+  assert.equal(
+    url.origin + url.pathname,
+    "https://apitest.nes.com.tr/earchive/v1/invoices",
+  );
+  assert.equal(calls[0].init.headers.Authorization, "Bearer secret-key-123");
+  assert.equal(url.searchParams.get("page"), "2");
+  assert.equal(url.searchParams.get("pageSize"), "100");
+  assert.equal(url.searchParams.get("startDate"), "2026-10-01");
+  assert.equal(url.searchParams.get("endDate"), "2026-10-31");
+  assert.equal(url.searchParams.get("query"), "RK-ABC123");
+  assert.equal(url.searchParams.get("includeCanceledDocuments"), "false");
+  assert.ok(url.searchParams.get("sort"), "sort NES'te zorunlu");
+  assert.deepEqual(out, {
+    page: 2,
+    pages: 3,
+    items: [
+      {
+        uuid: "11111111-1111-4111-8111-111111111111",
+        number: "RKA2026000000007",
+        issueDate: "2026-10-18T00:00:00",
+        createdAt: "2026-10-18T09:00:00+03:00",
+        payable: 123456,
+        buyerName: "Kuzey Turizm A.Ş.",
+        buyerId: "9876543209",
+        canceled: false,
+      },
+      {
+        uuid: "22222222-2222-4222-8222-222222222222",
+        number: "RKA2026000000008",
+        issueDate: "2026-10-19T00:00:00",
+        createdAt: "2026-10-19T09:00:00+03:00",
+        payable: 50000,
+        buyerName: "Ayşe Yılmaz",
+        buyerId: "11111111111",
+        canceled: true,
+      },
+    ],
+  });
+});
+
+test("listInvoices: e-Fatura giden listesi; boş sayfa; okunamayan yanıt geçici bad_response, anahtar sızmaz", async () => {
+  const e = client(() =>
+    json(200, { page: 1, pageSize: 100, totalCount: 0, data: [] }),
+  );
+  assert.deepEqual(
+    await e.nes.listInvoices("efatura", { page: 1, pageSize: 100 }),
+    { items: [], page: 1, pages: 1 },
+  );
+  const url = new URL(e.calls[0].url);
+  assert.equal(url.pathname, "/einvoice/v1/outgoing/invoices");
+  assert.equal(url.searchParams.get("query"), null);
+  assert.equal(url.searchParams.get("startDate"), null);
+  for (const body of [{}, { data: "x" }, [1, 2]]) {
+    const bad = await caught(
+      client(() => json(200, body)).nes.listInvoices("earsiv", {
+        page: 1,
+        pageSize: 100,
+      }),
+    );
+    assert.ok(bad instanceof NesError);
+    assert.equal(bad.code, "bad_response");
+    assert.equal(bad.permanent, false);
+  }
+  const broken = await caught(
+    client(() => new Response("<html>", { status: 200 })).nes.listInvoices(
+      "earsiv",
+      { page: 1, pageSize: 100 },
+    ),
+  );
+  assert.equal(broken.code, "bad_response");
+  const denied = await caught(
+    client(() =>
+      json(401, { message: "invalid key secret-key-123" }),
+    ).nes.listInvoices("earsiv", { page: 1, pageSize: 100 }),
+  );
+  assert.equal(denied.status, 401);
+  assert.ok(!denied.message.includes("secret-key-123"));
+});

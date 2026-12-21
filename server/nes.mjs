@@ -295,6 +295,73 @@ export function createNesClient(config, send = globalThis.fetch) {
       };
     },
 
+    /**
+     * Kesilmiş faturaların bir sayfası (NES Portal'dan elle kesilenler dahil). Parametre adları
+     * NES şemasındaki gibidir; `sort` NES'te zorunludur. İptaller yalnız e-Arşivde süzülür
+     * (e-Fatura giden listesinde `includeCanceledDocuments` yoktur). Zarf
+     * `{ page, pageSize, totalCount, data }`; okunamayan yanıt geçici bad_response. Döner:
+     * `{ items: [{ uuid, number, issueDate, createdAt, payable (kuruş), buyerName, buyerId,
+     * canceled }], page, pages }`. `buyerName` firma adı, yoksa ad + soyad.
+     */
+    async listInvoices(
+      docType,
+      { startDate, endDate, page = 1, pageSize = 100, query } = {},
+    ) {
+      const params = new URLSearchParams({
+        sort: "CreatedAt desc",
+        page: String(page),
+        pageSize: String(pageSize),
+      });
+      if (startDate) params.set("startDate", startDate);
+      if (endDate) params.set("endDate", endDate);
+      if (query) params.set("query", query);
+      if (docType === "earsiv") params.set("includeCanceledDocuments", "false");
+      const res = await request("GET", `${pathsFor(docType).list}?${params}`);
+      if (!res.ok) return fail(res);
+      let data;
+      try {
+        data = JSON.parse(await res.text());
+      } catch {
+        data = null;
+      }
+      if (!isObj(data) || !Array.isArray(data.data))
+        throw new NesError(
+          "NES invoice list response was not understood",
+          res.status,
+          "bad_response",
+          false,
+        );
+      const items = data.data.filter(isObj).map((d) => {
+        const party = isObj(d.accountingCustomerParty)
+          ? d.accountingCustomerParty
+          : {};
+        const person = [str(party.firstName), str(party.familyName)]
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join(" ");
+        return {
+          uuid: str(d.id),
+          number: str(d.documentNumber) || null,
+          issueDate: str(d.issueDate) || null,
+          createdAt: str(d.createdAt) || null,
+          payable:
+            typeof d.payableAmount === "number"
+              ? Math.round(d.payableAmount * 100)
+              : null,
+          buyerName: str(party.partyName).trim() || person,
+          buyerId: str(party.partyIdentification) || null,
+          canceled: d.isCanceled === true,
+        };
+      });
+      const size = Number(data.pageSize) || pageSize,
+        total = Number(data.totalCount) || 0;
+      return {
+        items: items.filter((x) => x.uuid),
+        page: Number(data.page) || page,
+        pages: Math.max(1, Math.ceil(total / size)),
+      };
+    },
+
     async pdf(uuid, docType) {
       const res = await request(
         "GET",

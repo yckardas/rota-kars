@@ -584,6 +584,58 @@ export type InvoiceDetail = InvoiceListRow & {
       })
     | null;
 };
+// Faturalar "Kontrol" (GET /api/admin/invoices/reconcile): online kart ödemesi başına fatura
+// durumu. auto: kendi otomatik faturası; matched: NES'te elle kesilmiş tek fatura; pending: aday
+// yok; unsure: birden çok aday.
+export type ReconcileState = "auto" | "matched" | "pending" | "unsure";
+export type ReconcileMatch = {
+  uuid: string;
+  number: string | null;
+  doc_type: InvoiceDocType;
+  // Belge tarihi (YYYY-AA-GG); onaylı eşleşmede yok.
+  issue_date: string | null;
+  payable: number | null;
+  buyer_name: string | null;
+  confidence: "reference" | "heuristic" | "confirmed";
+};
+export type ReconcileRow = {
+  payment_id: string;
+  reference: string | null;
+  amount: number;
+  payment_at: number;
+  buyer: InvoiceBuyer | null;
+  state: ReconcileState;
+  // Kendi fatura kaydı (auto).
+  invoice: {
+    id: string;
+    number: string | null;
+    doc_type: InvoiceDocType | null;
+    status: InvoiceStatus;
+    pdf: boolean;
+  } | null;
+  matches: ReconcileMatch[];
+};
+export type ReconcileData = {
+  from: string;
+  to: string;
+  // NES listesi sayfa sınırına takıldı: bazı faturalar karşılaştırılmadı.
+  truncated: boolean;
+  // Referans araması 50 ödemeyle sınırlandı.
+  search_limited: boolean;
+  counts: { issued: number; pending: number; unsure: number };
+  groups: {
+    issued: ReconcileRow[];
+    pending: ReconcileRow[];
+    unsure: ReconcileRow[];
+  };
+};
+// NES'teki (elle kesilmiş) faturanın panel PDF yolu.
+export const nesPdfPath = (m: { doc_type: InvoiceDocType; uuid: string }) =>
+  "/admin/invoices/nes/" +
+  (m.doc_type === "efatura" ? "einvoice" : "earchive") +
+  "/" +
+  encodeURIComponent(m.uuid) +
+  "/pdf";
 // Panelde fatura durumlarının adları.
 export const INVOICE_STATUS: Record<InvoiceStatus, string> = {
   queued: "Sırada",

@@ -6,7 +6,7 @@ import {
   LoaderCircle,
   TriangleAlert,
 } from "lucide-react";
-import { api } from "../../lib/api";
+import { api, post } from "../../lib/api";
 import { tlText } from "../../lib/money";
 import {
   INVOICE_DOC,
@@ -14,16 +14,24 @@ import {
   invoiceStamp,
   invoiceStatusLabel,
   invoiceStatusTone,
+  nesPdfPath,
   type InvoiceDetail,
   type InvoiceDocType,
   type InvoiceList as InvoiceListData,
   type InvoiceStatus,
+  type ReconcileData,
+  type ReconcileMatch,
+  type ReconcileRow,
 } from "../../lib/types";
 import { Modal } from "../Modal";
+import { useFeedback } from "./feedback";
 
-// Faturalar bölümünün görünümleri. Yeni görünüm (ör. NES ile karşılaştırma) buraya bir satır ve
-// aşağıdaki seçime bir dal olarak eklenir.
-const VIEWS = [["list", "Liste"]] as const;
+// Faturalar bölümünün görünümleri. Yeni görünüm buraya bir satır ve aşağıdaki seçime bir dal
+// olarak eklenir.
+const VIEWS = [
+  ["list", "Liste"],
+  ["reconcile", "Kontrol"],
+] as const;
 type View = (typeof VIEWS)[number][0];
 
 // Süzgeçteki durumlar (sunucu tam eşleşmeyle süzer; "Kural öncesi" yalnız seçilince gelir).
@@ -70,6 +78,7 @@ export function Invoices() {
         ))}
       </div>
       {view === "list" && <InvoiceList />}
+      {view === "reconcile" && <InvoiceReconcile />}
     </>
   );
 }
@@ -553,5 +562,325 @@ function InvoiceDetailDialog({
         </div>
       )}
     </Modal>
+  );
+}
+
+// "Kontrol" grupları: auto + matched "Kesildi", pending "Bekliyor", unsure "Emin değilim".
+const RECONCILE_GROUPS = [
+  ["issued", "Kesildi", "Bu aralıkta faturası kesilmiş online ödeme yok."],
+  ["pending", "Bekliyor", "Faturası bekleyen online ödeme yok."],
+  ["unsure", "Emin değilim", "Birden çok adayı olan ödeme yok."],
+] as const;
+const MATCH_NOTE: Record<ReconcileMatch["confidence"], string> = {
+  heuristic: "ad + tutar + tarih eşleşmesi",
+  reference: "rezervasyon referansıyla bulundu",
+  confirmed: "panelde onaylandı",
+};
+const ymdText = (ymd: string | null) =>
+  ymd ? ymd.split("-").reverse().join(".") : "—";
+
+// Online kart ödemelerinin NES'teki faturalarla (NES Portal'dan elle kesilenler dahil)
+// karşılaştırılması. Nakit, havale ve POS listelenmez. "Emin değilim"deki adaylardan biri
+// "Bu fatura" ile onaylanır.
+export function InvoiceReconcile() {
+  const feedback = useFeedback();
+  const [from, setFrom] = useState(""),
+    [to, setTo] = useState(""),
+    [data, setData] = useState<ReconcileData | null>(null),
+    [loading, setLoading] = useState(true),
+    [error, setError] = useState(""),
+    [busy, setBusy] = useState(""),
+    [reload, setReload] = useState(0),
+    seq = useRef(0);
+  useEffect(() => {
+    if (from && to && from > to) {
+      seq.current++;
+      setError("Başlangıç tarihi bitişten sonra olamaz.");
+      setData(null);
+      setLoading(false);
+      return;
+    }
+    const params = new URLSearchParams();
+    if (from) params.set("from", from);
+    if (to) params.set("to", to);
+    const n = ++seq.current;
+    setLoading(true);
+    setError("");
+    api<ReconcileData>("/admin/invoices/reconcile?" + params)
+      .then((d) => {
+        if (n === seq.current) setData(d);
+      })
+      .catch((e) => {
+        if (n !== seq.current) return;
+        setError((e as Error).message);
+        setData(null);
+      })
+      .finally(() => {
+        if (n === seq.current) setLoading(false);
+      });
+  }, [from, to, reload]);
+
+  async function confirm(row: ReconcileRow, m: ReconcileMatch) {
+    const ok = await feedback.confirm({
+      title: "Bu ödemenin faturası bu mu?",
+      body: `${row.reference ?? "Rezervasyon"} · ${tlText(row.amount)} ödeme, NES'teki ${m.number || m.uuid} numaralı faturayla eşleştirilir ve "Kesildi"ye geçer.`,
+      confirmLabel: "Bu fatura",
+    });
+    if (!ok) return;
+    setBusy(row.payment_id);
+    try {
+      await post("/admin/invoices/reconcile/confirm", {
+        paymentId: row.payment_id,
+        nesUuid: m.uuid,
+      });
+      feedback.ok("Eşleşme kaydedildi.");
+      setReload((x) => x + 1);
+    } catch (e) {
+      feedback.error(e);
+    } finally {
+      setBusy("");
+    }
+  }
+
+  const reservation = (row: ReconcileRow) =>
+    row.reference ? (
+      <Link className="text-link" to={reservationHref(row.reference)}>
+        {row.reference}
+      </Link>
+    ) : (
+      "Rezervasyon bulunamadı"
+    );
+  const paymentLine = (row: ReconcileRow) => (
+    <p>
+      <strong>{reservation(row)}</strong> · {tlText(row.amount)} ·{" "}
+      {day(row.payment_at)}
+      {row.buyer?.name ? " · " + row.buyer.name : ""}
+    </p>
+  );
+  const matchLine = (m: ReconcileMatch) =>
+    [
+      m.number || m.uuid,
+      INVOICE_DOC[m.doc_type],
+      m.issue_date ? ymdText(m.issue_date) : "",
+      m.payable !== null ? tlText(m.payable) : "",
+      m.buyer_name || "",
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  const pdfLink = (href: string) => (
+    <a
+      className="btn btn-small btn-outline"
+      href={"/api" + href}
+      target="_blank"
+      rel="noreferrer"
+    >
+      PDF
+    </a>
+  );
+
+  function issuedRow(row: ReconcileRow) {
+    const m = row.matches[0];
+    const inv = row.invoice;
+    return (
+      <li key={row.payment_id}>
+        {paymentLine(row)}
+        {row.state === "auto" && inv ? (
+          <p>
+            <span className="status-tag status-confirmed">
+              {inv.status === "manual_issued"
+                ? "Elle kesildi (işaretli)"
+                : "Otomatik"}
+            </span>{" "}
+            {inv.number ||
+              (inv.status === "draft" ? "Taslak, NES'te onay bekliyor" : "—")}
+            {inv.doc_type ? " · " + INVOICE_DOC[inv.doc_type] : ""}
+          </p>
+        ) : m ? (
+          <p>
+            <span className="status-tag status-confirmed">Elle (NES)</span>{" "}
+            {matchLine(m)}
+            <small className="muted"> · {MATCH_NOTE[m.confidence]}</small>
+          </p>
+        ) : null}
+        {row.state === "auto" && inv?.pdf && (
+          <div className="desk-action-buttons">
+            {pdfLink(invoicePath(inv.id) + "/pdf")}
+          </div>
+        )}
+        {row.state === "matched" && m && (
+          <div className="desk-action-buttons">{pdfLink(nesPdfPath(m))}</div>
+        )}
+      </li>
+    );
+  }
+  function pendingRow(row: ReconcileRow) {
+    return (
+      <li key={row.payment_id}>
+        {paymentLine(row)}
+        {row.reference && (
+          <div className="desk-action-buttons">
+            <Link
+              className="btn btn-small btn-outline"
+              to={reservationHref(row.reference)}
+            >
+              Rezervasyonu aç
+            </Link>
+          </div>
+        )}
+      </li>
+    );
+  }
+  function unsureRow(row: ReconcileRow) {
+    return (
+      <li key={row.payment_id}>
+        {paymentLine(row)}
+        <p className="muted">
+          {row.matches.length} aday fatura
+          {row.matches.some((m) => m.confidence === "heuristic")
+            ? " (ad + tutar + tarih eşleşmesi)"
+            : ""}
+          :
+        </p>
+        <ul className="invoice-rows">
+          {row.matches.map((m) => (
+            <li key={m.uuid}>
+              <p>{matchLine(m)}</p>
+              <div className="desk-action-buttons">
+                <button
+                  type="button"
+                  className="btn btn-small"
+                  disabled={busy !== ""}
+                  onClick={() => confirm(row, m)}
+                >
+                  {busy === row.payment_id ? (
+                    <LoaderCircle className="spin" size={15} />
+                  ) : null}
+                  Bu fatura
+                </button>
+                {pdfLink(nesPdfPath(m))}
+              </div>
+            </li>
+          ))}
+        </ul>
+      </li>
+    );
+  }
+  const render = { issued: issuedRow, pending: pendingRow, unsure: unsureRow };
+  const total = data
+    ? data.counts.issued + data.counts.pending + data.counts.unsure
+    : 0;
+
+  return (
+    <>
+      <div className="desk-toolbar">
+        <label className="field">
+          Başlangıç
+          <input
+            type="date"
+            value={from}
+            max={to || undefined}
+            onChange={(e) => setFrom(e.target.value)}
+          />
+        </label>
+        <label className="field">
+          Bitiş
+          <input
+            type="date"
+            value={to}
+            min={from || undefined}
+            onChange={(e) => setTo(e.target.value)}
+          />
+        </label>
+        <div className="desk-toolbar-actions">
+          {(from || to) && (
+            <button
+              type="button"
+              className="text-link"
+              onClick={() => {
+                setFrom("");
+                setTo("");
+              }}
+            >
+              Tarihi temizle
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-small btn-outline"
+            disabled={loading}
+            onClick={() => setReload((x) => x + 1)}
+          >
+            Yeniden karşılaştır
+          </button>
+        </div>
+      </div>
+      <p className="muted">
+        Online kart ödemeleri NES'teki faturalarla (NES Portal'dan elle
+        kesilenler dahil) karşılaştırılır. Nakit, havale ve POS tahsilatları
+        listelenmez. Aralık en çok 92 gün olabilir
+        {!from && !to ? "; tarih seçilmedi, son 30 gün gösteriliyor" : ""}.
+      </p>
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      {loading && (
+        <p className="muted" aria-live="polite">
+          <LoaderCircle className="spin" size={16} /> NES'teki faturalar
+          karşılaştırılıyor…
+        </p>
+      )}
+      {data && (
+        <>
+          {data.truncated && (
+            <div className="admin-banner" role="alert">
+              <TriangleAlert size={18} aria-hidden="true" />
+              <p>
+                Bu aralıkta NES'te çok fazla fatura var; yalnız bir kısmı
+                karşılaştırıldı. "Bekliyor" listesi eksik eşleşme içerebilir;
+                aralığı daraltın.
+              </p>
+            </div>
+          )}
+          {data.search_limited && (
+            <p className="muted">
+              Referansla arama en çok 50 ödeme için yapıldı; kalanlar için
+              aralığı daraltın.
+            </p>
+          )}
+          <div className="admin-metrics invoice-totals" aria-live="polite">
+            {RECONCILE_GROUPS.map(([id, label]) => (
+              <div key={id}>
+                <span>{label}</span>
+                <strong>{data.counts[id]}</strong>
+              </div>
+            ))}
+          </div>
+          <p className="muted">
+            {ymdText(data.from)} – {ymdText(data.to)} arasındaki online kart
+            ödemeleri.
+          </p>
+          {total === 0 ? (
+            <p className="admin-empty">Bu aralıkta online kart ödemesi yok.</p>
+          ) : (
+            RECONCILE_GROUPS.map(([id, label, empty]) => (
+              <section key={id} aria-label={label}>
+                <h3>
+                  {label} ({data.counts[id]})
+                </h3>
+                {data.groups[id].length ? (
+                  <ul className="invoice-rows">
+                    {data.groups[id].map((row) => render[id](row))}
+                  </ul>
+                ) : (
+                  <p className="muted">{empty}</p>
+                )}
+              </section>
+            ))
+          )}
+        </>
+      )}
+    </>
   );
 }

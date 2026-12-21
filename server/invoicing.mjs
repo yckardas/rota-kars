@@ -18,6 +18,7 @@ import { createNesClient, NesError, nesConfig } from "./nes.mjs";
 import { business } from "./catalog.mjs";
 import { tl } from "./legal.mjs";
 import { createInvoicingWorker } from "./invoicing-worker.mjs";
+import { createInvoiceReconcile } from "./invoice-reconcile.mjs";
 
 const SETTINGS_ID = "invoicing";
 const MODES = ["off", "draft", "direct"];
@@ -1289,6 +1290,16 @@ export async function createInvoicing(
   // consider her çağrıda api'den okunur (testler yerine sahte koyabilir).
   return Object.assign(
     api,
+    // Faturalar "Kontrol": NES'teki faturalarla online kart ödemelerinin eşleştirmesi.
+    await createInvoiceReconcile(db, {
+      clock,
+      tx,
+      pii,
+      nesEnv,
+      client,
+      config,
+      settings,
+    }),
     createInvoicingWorker(db, {
       clock,
       env,
