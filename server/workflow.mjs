@@ -14,9 +14,11 @@ import {
   preInfoText,
   serviceFor,
 } from "./legal.mjs";
-import { pickupOf, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
-import { customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
-import { countryName } from "./passenger-id.mjs";
+import { pickupOf, pointLabel, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
+import { CUSTOM_JOB_TYPES, DEFAULT_REMINDER_DAYS, customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
+import { birthDateRequired, countryName } from "./passenger-id.mjs";
+import { splitName } from "./uetds.mjs";
+import { buildXlsx } from "./xlsx.mjs";
 import { openInvoiceInfo } from "./invoice-info.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
@@ -120,6 +122,10 @@ export async function createWorkflow(
             pickup: d.pickup,
             guide_name: d.guide_name,
             guide_phone: d.guide_phone,
+            // Aynı tarihte birden çok araç varsa panel koltuğu "2. araç · koltuk 5" diye yazar.
+            vehicle_no: d.vehicle_no,
+            vehicle_count: Math.max(1, await db.count("departures", { group_id: d.group_id })),
+            vehicle_plate: d.vehicle?.unit?.plate || "",
           }
         : r.kind === "custom"
           ? customInfo(r)
@@ -1611,6 +1617,10 @@ export async function createWorkflow(
         ...info,
         // Sefere bağlı okutmada başka seferin bileti ayırt edilir.
         departureId: r.departure_id || null,
+        // İki araçlı seferde biletin hangi araca ait olduğu.
+        vehicleNo: r.vehicle_no || null,
+        vehicleCount: r.vehicle_count || null,
+        vehiclePlate: r.vehicle_plate || "",
         contactName: r.name,
         phone: r.phone,
         whatsapp: waLink(r.phone) || null,
@@ -1771,9 +1781,88 @@ export async function createWorkflow(
         );
       }
     },
+    // Seferi olmayan işler (panelden özel iş ve online transfer) operasyon günü ve sefer planı
+    // için satır satır: tarih aralığına (iki uç dahil) giren her hizmet. Online transferde her
+    // bacak (geliş / dönüş) kendi gününde ayrı satırdır; birden çok güne yayılan özel iş (ör.
+    // kiralık araç) başlangıcından bitişine her güne düşer. İptal ve süresi dolmuş kayıt yazılmaz.
+    async services({ from, to }) {
+      const live = { $in: ["pending_agency", "confirmed", "completed", "no_show"] },
+        found = await db.find(
+          "reservations",
+          {
+            status: live,
+            $or: [
+              {
+                kind: "custom",
+                service_date: { $lte: to },
+                $or: [{ service_date: { $gte: from } }, { "custom_job.endDate": { $gte: from } }],
+              },
+              {
+                kind: "transfer",
+                "transfer_booking.legs": { $elemMatch: { date: { $gte: from, $lte: to } } },
+              },
+            ],
+          },
+          { projection: { reference: 1 } },
+        ),
+        rows = [];
+      for (const { reference } of found) {
+        const r = await api.get(reference, { fresh: false }),
+          base = {
+            reference: r.reference,
+            kind: r.kind,
+            pax: r.pax || 0,
+            name: r.name,
+            phone: r.phone,
+            status: r.status,
+            balanceDue: r.balance_due,
+            checkedIn: Boolean(r.checked_in_at),
+          };
+        if (r.kind === "custom") {
+          const job = r.custom_job || {};
+          rows.push({
+            ...base,
+            id: r.reference,
+            type: CUSTOM_JOB_TYPES[job.type] || "Özel iş",
+            title: job.title || "",
+            date: r.service_date,
+            time: r.service_time,
+            endDate: job.endDate || null,
+            endTime: job.endTime || null,
+            route: job.destination ? `${job.pickup} → ${job.destination}` : job.pickup || "",
+            vehicle: job.vehicle || "",
+            // Ekip bildirimi: işten kaç gün önce (0 = yok). Online transferde genel ayar geçerli.
+            reminderDays: job.reminderDays ?? DEFAULT_REMINDER_DAYS,
+          });
+          continue;
+        }
+        const b = r.transfer_booking || {};
+        for (const l of b.legs || []) {
+          if (l.date < from || l.date > to) continue;
+          const point = pointLabel(b.point);
+          rows.push({
+            ...base,
+            id: `${r.reference}:${l.type}`,
+            type: "Online transfer",
+            title: transferTitle(b).replace(/^VIP transfer · /, "") + (l.type === "arrival" ? " · geliş" : " · dönüş"),
+            date: l.date,
+            time: l.time,
+            endDate: null,
+            endTime: null,
+            route:
+              (l.type === "arrival" ? `${point} → ${b.address}` : `${b.address} → ${point}`) +
+              (l.flight ? ` · ${b.point === "airport" ? "uçuş" : "sefer"} ${l.flight}` : ""),
+            vehicle: b.bags ? `${b.bags} bagaj` : "",
+            reminderDays: null,
+          });
+        }
+      }
+      return rows.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.id.localeCompare(b.id));
+    },
     async report(date) {
       const ds = await departures.list({ date }),
-        rs = await api.list({ date, all: true });
+        rs = await api.list({ date, all: true }),
+        services = await api.services({ from: date, to: date });
       return {
         date,
         departures: ds.map((d) => ({
@@ -1795,10 +1884,13 @@ export async function createWorkflow(
             )
             .reduce((n, r) => n + boardedSeats(r).length, 0),
         })),
+        // Seferi olmayan işler (özel transfer, kiralık araç, online transfer) ayrı listelenir.
+        services,
         reservations: rs.length,
+        // Koltuksuz kayıtta (özel iş, online transfer) misafir sayısı kişi sayısıdır.
         guests: rs
           .filter((r) => !["cancelled", "expired"].includes(r.status))
-          .reduce((n, r) => n + r.seats.length, 0),
+          .reduce((n, r) => n + (isService(r) ? r.pax || 0 : r.seats.length), 0),
         netCollected: rs.reduce((n, r) => n + r.net_paid, 0),
         refunded: rs.reduce((n, r) => n + r.refunded_total, 0),
       };
@@ -1827,6 +1919,8 @@ export async function createWorkflow(
           guests: byTour.reduce((n, x) => n + x.guests, 0),
           reservations: byTour.reduce((n, x) => n + x.reservations, 0),
           revenue: byTour.reduce((n, x) => n + x.revenue, 0),
+          // Özel işte dış transfere verilen (ciroya girmez).
+          externalTransfer: byTour.reduce((n, x) => n + x.external, 0),
           outstanding: rs.filter(live).reduce((n, r) => n + Math.max(0, r.total - r.net_paid), 0),
           cancelled: cancelled.length,
           noShow: rs.filter((r) => r.status === "no_show").length,
@@ -1969,6 +2063,146 @@ export async function createWorkflow(
         return '"' + s.replaceAll('"', '""') + '"';
       };
       return "\uFEFF" + rows.map((row) => row.map(cell).join(",")).join("\r\n");
+    },
+    // Yolcu listeleri paneli ve Excel çıktıları. Seferler tarih aralığından (varsayılan
+    // bugün ve sonrası: süren ve gelecek turlar) ya da seçilen kimliklerden gelir.
+    async _passengerSet({ ids, from, to, tourId } = {}) {
+      let list;
+      if (ids?.length) {
+        list = [];
+        for (const id of ids) list.push(await departures.get(id, { allowClosed: true, allowPast: true }));
+        list.sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time) || (a.vehicle_no || 1) - (b.vehicle_no || 1));
+      } else {
+        from ||= localDate(clock());
+        list = (await departures.list(tourId ? { tourId } : {})).filter((d) => d.date >= from && (!to || d.date <= to));
+      }
+      const set = new Set(list.map((d) => d.id)),
+        dates = list.map((d) => d.date).sort();
+      const bookings = list.length
+        ? (await api.list({ from: dates[0], to: dates.at(-1), all: true }))
+            .filter((r) => set.has(r.departure_id) && !["cancelled", "expired"].includes(r.status))
+            .sort((a, b) => Math.min(...a.seats) - Math.min(...b.seats))
+        : [];
+      // Aynı tarih/saatte birden çok araç varsa sayfa ve satır "2. araç" diye ayrılır.
+      const groupSize = new Map();
+      for (const g of new Set(list.map((d) => d.group_id || d.id)))
+        groupSize.set(g, Math.max(1, await db.count("departures", { group_id: g })));
+      return list.map((d) => ({
+        d,
+        tour: tours.find((t) => t.id === d.tour_id),
+        vehicle: groupSize.get(d.group_id || d.id) > 1 ? `${d.vehicle_no || 1}. araç` : "",
+        bookings: bookings.filter((r) => r.departure_id === d.id),
+      }));
+    },
+    // Panel: seçilen aralıktaki seferler ve yolcu/kimlik eksikleri.
+    async passengerLists(input) {
+      return (await api._passengerSet(input)).map(({ d, tour, vehicle, bookings: own }) => {
+        const pax = own.flatMap((r) => r.seats.map((_, i) => (r.passenger_details || [])[i] || null));
+        return {
+          id: d.id,
+          date: d.date,
+          startTime: d.start_time,
+          tourId: d.tour_id,
+          tourName: tour?.name || d.tour_id,
+          vehicle,
+          plate: d.vehicle?.unit?.plate || "",
+          guideName: d.guide_name || "",
+          capacity: d.vehicle?.sellableSeats || 0,
+          reservations: own.length,
+          passengers: pax.length,
+          confirmedPassengers: own
+            .filter((r) => ["confirmed", "completed"].includes(r.status))
+            .reduce((n, r) => n + r.seats.length, 0),
+          missingId: pax.filter((p) => !p?.idNumber).length,
+          missingBirthDate: pax.filter((p) => !p?.birthDate).length,
+          birthDateRequired: birthDateRequired(tour),
+          paid: own.reduce((n, r) => n + (r.net_paid || 0), 0),
+          balance: own.reduce((n, r) => n + (r.balance_due || 0), 0),
+        };
+      });
+    },
+    // İki şablon:
+    //   uetds     – U-ETDS'e yükleme: Uyruk/Ülke, Yolcu Adı, Yolcu Soyadı, TC/Pasaport No,
+    //               Cinsiyet, Telefon, Koltuk No. Yalnız onaylı (ve tamamlanmış) rezervasyonlar.
+    //   operasyon – iç kullanım: ad, soyad, kimlik, doğum tarihi, telefon, alınma yeri ve
+    //               saati, ödenen ve kalan tutar (iptal/süresi dolan hariç bütün kayıtlar).
+    // Her sefer ayrı sayfa; tek sefer seçilirse tek sayfalık dosya.
+    async passengerWorkbook({ template = "operasyon", ids, departureId, from, to, tourId } = {}) {
+      const set = await api._passengerSet({ ids: departureId ? [departureId] : ids, from, to, tourId });
+      const uetds = template === "uetds";
+      const tl = (k) => Math.round(k || 0) / 100;
+      const trDate = (v) => (v ? `${v.slice(8, 10)}.${v.slice(5, 7)}.${v.slice(0, 4)}` : "");
+      const sheets = set.map(({ d, tour, vehicle, bookings: own }) => {
+        const rows = [];
+        if (uetds) {
+          rows.push(["Uyruk/Ülke", "Yolcu Adı", "Yolcu Soyadı", "TC/Pasaport No", "Cinsiyet", "Telefon", "Koltuk No"]);
+          for (const r of own.filter((r) => ["confirmed", "completed"].includes(r.status)))
+            r.seats.forEach((seat, i) => {
+              const p = (r.passenger_details || [])[i] || {},
+                n = splitName(r.passengers?.[i] || "");
+              rows.push([p.nationality || "", n.adi, n.soyadi, p.idNumber || "", p.gender || "", r.phone || "", seat]);
+            });
+        } else {
+          rows.push([
+            "Koltuk No",
+            "Yolcu Adı",
+            "Yolcu Soyadı",
+            "TC/Pasaport No",
+            "Doğum Tarihi",
+            "Telefon",
+            "Alınma Yeri",
+            "Alınma Saati",
+            "Ödenen (TL)",
+            "Kalan (TL)",
+            "Referans",
+            "Durum",
+            "Not",
+          ]);
+          const STATUS = { pending_agency: "Onay bekliyor", confirmed: "Onaylı", completed: "Tamamlandı", no_show: "Gelmedi" };
+          let paid = 0,
+            balance = 0;
+          for (const r of own) {
+            paid += r.net_paid || 0;
+            balance += r.balance_due || 0;
+            r.seats.forEach((seat, i) => {
+              const p = (r.passenger_details || [])[i] || {},
+                n = splitName(r.passengers?.[i] || "");
+              // Tutarlar rezervasyonun ilk yolcusunun satırında (toplam iki kez sayılmasın).
+              rows.push([
+                seat,
+                n.adi,
+                n.soyadi,
+                p.idNumber || "",
+                trDate(p.birthDate),
+                r.phone || "",
+                r.pickup_address || d.pickup || "",
+                d.start_time,
+                i === 0 ? tl(r.net_paid) : "",
+                i === 0 ? tl(r.balance_due) : "",
+                r.reference,
+                STATUS[r.status] || r.status,
+                i === 0
+                  ? [r.transfer ? transferLine(r.transfer) : "", childrenDetail(r.children) || "", r.customer_note || ""]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "",
+              ]);
+            });
+          }
+          if (own.length) rows.push(["", "TOPLAM", "", "", "", "", "", "", tl(paid), tl(balance), "", "", ""]);
+        }
+        return {
+          name: `${d.date.slice(8, 10)}.${d.date.slice(5, 7)} ${d.start_time.replace(":", ".")} ${vehicle ? vehicle.replace(". ", ".") + " " : ""}${tour?.name || d.tour_id}`,
+          rows,
+          money: uetds ? [] : [8, 9],
+        };
+      });
+      const kind = uetds ? "uetds" : "operasyon";
+      let filename;
+      if (set.length === 1) filename = `yolcu-${kind}-${set[0].d.date}-${set[0].d.start_time.replace(":", "")}.xlsx`;
+      else if (set.length) filename = `yolcu-${kind}-${set[0].d.date}_${set.at(-1).d.date}.xlsx`;
+      else filename = `yolcu-${kind}.xlsx`;
+      return { filename, buffer: buildXlsx(sheets.length ? sheets : [{ name: "Yolcu listesi", rows: [["Seçilen aralıkta sefer yok."]] }]) };
     },
     async audit(reference) {
       const r = await api.get(reference);

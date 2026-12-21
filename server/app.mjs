@@ -37,7 +37,7 @@ import { roleAllows, ROLES } from "./admin-auth.mjs";
 import { createStorage, MEDIA_LIMITS } from "./storage.mjs";
 import { createBackup } from "./backup.mjs";
 import { vehicleModels, fleetVehicles } from "./operations.mjs";
-import { passengerDetail } from "./passenger-id.mjs";
+import { birthDate, birthDateRequired, passengerDetail } from "./passenger-id.mjs";
 import {
   preInfoText,
   contractText,
@@ -167,7 +167,8 @@ const bookingSchema = z.object({
   passengerDetails: z
     .array(
       z.union([
-        z.object({ companionId: z.string().uuid() }).strict(),
+        // Konaklamalı turda kayıtlı yol arkadaşının doğum tarihi formda ayrıca girilir.
+        z.object({ companionId: z.string().uuid(), birthDate: birthDate.optional() }).strict(),
         passengerDetail,
       ]),
     )
@@ -238,6 +239,7 @@ const FIELD_LABELS = {
   nationality: "uyruk",
   idNumber: "kimlik / pasaport numarası",
   gender: "cinsiyet",
+  birthDate: "doğum tarihi",
   consents: "sözleşme onay kutuları",
   terms: "sözleşme onay kutusu",
   consent: "onay kutusu",
@@ -665,7 +667,7 @@ export function createApp(
     r.on("finish", () => {
       if (!q.admin || r.statusCode >= 400) return;
       const path = q.baseUrl + q.path;
-      const exported = /manifest|export|\.csv|[./]pdf$/.test(path);
+      const exported = /manifest|export|\.csv|\.xlsx|[./]pdf$/.test(path);
       if (q.method === "GET" && !exported) return;
       if (/\/api\/admin\/(login|logout)$/.test(path)) return;
       store.adminAuth
@@ -1259,7 +1261,10 @@ export function createApp(
     return {
       business,
       // Panelden kopyalanıp henüz yayınlanmamış (taslak) turlar sitede görünmez.
-      tours: await withNextDeparture((await store.operations.list()).filter((t) => !t.hidden)),
+      tours: (await withNextDeparture((await store.operations.list()).filter((t) => !t.hidden))).map((t) => ({
+        ...t,
+        birthDateRequired: birthDateRequired(t),
+      })),
       vehicleModels,
       photoCredits,
       stories,
@@ -1469,7 +1474,7 @@ export function createApp(
           throw new AppError(401, "Kayıtlı yol arkadaşı için giriş yapın.");
         const c = await store.companions.resolve(q.member.id, p.companionId);
         passengers[i] = c.name;
-        passengerDetails.push(c.detail);
+        passengerDetails.push(p.birthDate ? { ...c.detail, birthDate: p.birthDate } : c.detail);
       }
       const reservation = await store.reserve({
         ...input,

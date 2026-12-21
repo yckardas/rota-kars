@@ -11,6 +11,10 @@ export const groupSizes = (items: Departure[]) => {
 };
 export const vehicleTag = (d: Departure, sizes: Map<string, number>) =>
   (sizes.get(d.group_id || d.id) || 0) > 1 ? `${d.vehicle_no || 1}. araç` : "";
+// Rezervasyonun aracı: aynı tarihte birden çok araç varsa "2. araç (36 ABC 123)";
+// tek araçlı seferde boş (koltuk numarası yeterli).
+export const bookingVehicle = (r: { vehicle_no?: number | null; vehicle_count?: number | null; vehicle_plate?: string }) =>
+  (r.vehicle_count || 0) > 1 ? `${r.vehicle_no || 1}. araç${r.vehicle_plate ? ` (${r.vehicle_plate})` : ""}` : "";
 // Panelde dolu koltuk: satılabilir − boş − satışa kapalı (kapalı koltuk dolu sayılmaz).
 export const soldSeats = (d: Departure) =>
   Math.max(0, (d.vehicle?.sellableSeats || 0) - d.available - (d.closed || 0));

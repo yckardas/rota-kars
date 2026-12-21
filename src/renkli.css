@@ -2502,6 +2502,19 @@ html:has(.kp .site-header) {
 .kp .rk-tours-hero > p {
   max-width: 52ch;
 }
+/* Ana sayfa tur bölümü: başlığın altında kısa tanıtım ("Kars çıkışlı turlar"). */
+.tours-section-lead {
+  max-width: 68ch;
+  margin: -14px 0 34px;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.tours-section-lead a {
+  color: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
 .kp .rk-tours-hero .rk-cats {
   justify-content: flex-start;
   padding: 26px 0 0;

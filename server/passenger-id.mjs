@@ -12,6 +12,22 @@ export function tcknValid(value) {
     d.slice(0, 10).reduce((n, x) => n + x, 0) % 10 === d[10]
   );
 }
+// Doğum tarihi (YYYY-AA-GG): konaklamalı turda sitede zorunlu (otel kaydı ve U-ETDS),
+// diğer turlarda isteğe bağlı; boş gelirse alan hiç yazılmaz.
+export const birthDate = z
+  .union([z.literal(""), z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Doğum tarihini GG.AA.YYYY biçiminde girin.")])
+  .transform((v) => v || undefined)
+  .refine(
+    (v) => {
+      if (!v) return true;
+      const t = Date.parse(v + "T00:00:00Z");
+      return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === v && v >= "1900-01-01" && t <= Date.now();
+    },
+    { message: "Geçerli bir doğum tarihi girin." },
+  );
+// Konaklamalı tur (gece kalınan tur): doğum tarihi sitede zorunlu.
+export const birthDateRequired = (tour) =>
+  Boolean(tour) && (tour.category === "Konaklamalı" || /gece/i.test(String(tour.duration || "")));
 export const passengerDetail = z
   .object({
     // Uyruk: ISO 3166-1 alfa-2 ülke kodu (U-ETDS bu kodu bekler), ör. "TR", "DE".
@@ -25,6 +41,7 @@ export const passengerDetail = z
       .transform((s) => s.replace(/[\s-]/g, "").toUpperCase())
       .pipe(z.string().min(5).max(20)),
     gender: z.enum(["K", "E"]),
+    birthDate: birthDate.optional(),
   })
   .superRefine((p, ctx) => {
     if (p.nationality === "TR") {
@@ -52,4 +69,9 @@ export const countryName = (code) => {
 export const maskId = (value = "") =>
   value.length > 3 ? "•".repeat(value.length - 3) + value.slice(-3) : "•••";
 export const maskDetails = (details = []) =>
-  details.map((p) => (p ? { ...p, idNumber: maskId(p.idNumber) } : null));
+  // Doğum tarihi müşteriye dönen yanıtlarda yer almaz (yalnız panel görür).
+  details.map((p) => {
+    if (!p) return null;
+    const { birthDate: _b, ...rest } = p;
+    return { ...rest, idNumber: maskId(p.idNumber) };
+  });

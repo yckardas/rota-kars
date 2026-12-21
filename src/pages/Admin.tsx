@@ -5,6 +5,7 @@ import {
   DailyReport,
   NotificationManager,
 } from "../components/OperationsDesk";
+import { PassengerLists } from "../components/admin/PassengerLists";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -15,6 +16,7 @@ import {
   BedDouble,
   MessageSquareText,
   ClipboardCheck,
+  FileSpreadsheet,
   Instagram,
   Bus,
   Users,
@@ -73,6 +75,7 @@ import {
   type AdminMe,
   type AdminRole,
 } from "../components/admin/AdminAuth";
+import { ServiceDesk } from "../components/admin/ServiceDesk";
 import {
   UserManager,
   AuditLog,
@@ -85,7 +88,9 @@ const ALL_TABS = [
   ["overview", "Özet", LayoutDashboard, "Operasyon"],
   ["reservations", "Rezervasyonlar", Ticket, "Operasyon"],
   ["departures", "Sefer planı", CalendarDays, "Operasyon"],
+  ["services", "Transfer ve özel işler", CarFront, "Operasyon"],
   ["daily", "Günlük operasyon", ClipboardCheck, "Operasyon"],
+  ["passengers", "Yolcu listeleri", FileSpreadsheet, "Operasyon"],
   ["requests", "Gelen talepler", Inbox, "Operasyon"],
   ["interest", "Bekleme ve ön kayıt", BellRing, "Operasyon"],
   ["finance", "Finans", Wallet, "Satış"],
@@ -539,10 +544,32 @@ function AdminPanel({
           />
         )}
         {tab === "departures" && (
-          <DepartureManager key={key("dep")} catalog={catalog} startCreating={Boolean(nav.create)} openId={nav.ref || ""} />
+          <DepartureManager
+            key={key("dep")}
+            catalog={catalog}
+            startCreating={Boolean(nav.create)}
+            openId={nav.ref || ""}
+            onReservation={(ref) => pick("reservations", { ref })}
+          />
+        )}
+        {tab === "services" && (
+          <ServiceDesk
+            key={key("services")}
+            catalog={catalog}
+            startCreating={Boolean(nav.create)}
+            onReservation={(ref) => pick("reservations", { ref })}
+          />
         )}
         {tab === "campaigns" && <CampaignManager key={key("camp")} catalog={catalog} />}
-        {tab === "daily" && <DailyReport key={key("daily")} catalog={catalog} guide={me.user.role === "guide"} />}
+        {tab === "passengers" && <PassengerLists key={key("pax")} catalog={catalog} />}
+        {tab === "daily" && (
+          <DailyReport
+            key={key("daily")}
+            catalog={catalog}
+            guide={me.user.role === "guide"}
+            onReservation={me.user.role === "guide" ? undefined : (ref) => pick("reservations", { ref })}
+          />
+        )}
         {tab === "finance" && <FinancePanel key={key("fin")} onReservation={(ref) => pick("reservations", { ref })} />}
         {tab === "invoices" && <Invoices key={key("inv")} />}
         {tab === "reports" && <MonthReport key={key("rep")} />}

@@ -48,12 +48,16 @@ export function piiCipher(env = process.env) {
     // Panelden eklenen kayıtta kimliği henüz alınmamış yolcu null olarak durur.
     sealDetails(details = []) {
       return details.map((p) =>
-        p ? { ...p, idNumber: this.seal(p.idNumber) } : null,
+        p
+          ? { ...p, idNumber: this.seal(p.idNumber), ...(p.birthDate ? { birthDate: this.seal(p.birthDate) } : {}) }
+          : null,
       );
     },
     openDetails(details = []) {
       return (details || []).map((p) =>
-        p ? { ...p, idNumber: this.open(p.idNumber) } : null,
+        p
+          ? { ...p, idNumber: this.open(p.idNumber), ...(p.birthDate ? { birthDate: this.open(p.birthDate) } : {}) }
+          : null,
       );
     },
   };

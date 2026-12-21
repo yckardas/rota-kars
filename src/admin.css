@@ -931,6 +931,17 @@
     grid-template-areas: "time info course act";
   }
 }
+.rk-admin .departures-today .service-today strong svg {
+  vertical-align: -2px;
+  color: var(--ochre);
+}
+.rk-admin .departures-today time.ongoing {
+  font-size: 13px;
+  color: var(--ochre);
+}
+.rk-admin .departures-today .service-today .course-cell small {
+  color: var(--muted);
+}
 .rk-admin .departures-today time {
   font-size: 18px;
   font-weight: 600;
@@ -1260,6 +1271,57 @@
 /* İptal ve yolcu çıkarma pencereleri (.modal .admin-editor'ın sıfırladığı boşluk geri gelir) */
 .rk-admin .modal .cancel-dialog {
   padding: 18px 22px 22px;
+}
+/* Yolcu listeleri sekmesi */
+.rk-admin .passenger-lists > p.muted {
+  max-width: 72ch;
+  margin: 0 0 14px;
+}
+.rk-admin .passenger-lists .status-filters {
+  margin-bottom: 12px;
+}
+.rk-admin .passenger-lists-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 4px 0 12px;
+}
+.rk-admin .passenger-lists-bulk .checkbox-label {
+  margin: 0;
+}
+.rk-admin .passenger-lists-table td:first-child,
+.rk-admin .passenger-lists-table th:first-child {
+  width: 36px;
+}
+.rk-admin .passenger-lists-table tr.is-picked td {
+  background: var(--ochre-wash);
+}
+.rk-admin .passenger-lists-table td:nth-child(2) {
+  white-space: nowrap;
+}
+.rk-admin .passenger-lists-table .list-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rk-admin .passenger-lists-table .list-files .btn {
+  padding: 5px 10px;
+  font-size: 0.85rem;
+  min-height: 0;
+}
+.rk-admin .passenger-lists-table .list-missing {
+  margin-top: 4px;
+}
+.rk-admin .passenger-lists-table .list-missing {
+  display: inline-block;
+  margin: 0 6px 4px 0;
+  padding: 1px 8px;
+  border-radius: 3px;
+  background: var(--ochre-wash);
+  color: var(--ochre);
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 .rk-admin .cancel-dialog .choice-row {
   display: grid;
@@ -2359,6 +2421,81 @@
 .rk-admin .report-group td {
   background: var(--ochre-wash);
   font-size: 0.9rem;
+}
+
+/* Seferi olmayan işler (özel transfer, kiralık araç, online transfer): takvim çipi ve tablo */
+.rk-admin .calendar-chip.service-chip {
+  background: var(--ochre-wash);
+  border-left-color: var(--ochre);
+}
+.rk-admin .calendar-chip.service-chip:hover {
+  background: #f3e3c4;
+}
+.rk-admin .calendar-chip.service-chip.pending {
+  border-left-style: dashed;
+}
+.rk-admin .calendar-chip .service-icon {
+  flex: none;
+  align-self: center;
+  color: var(--ochre);
+}
+.rk-admin .calendar-chip .chip-service {
+  color: var(--muted);
+  font-size: 0.9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-admin .calendar-chip .chip-pending {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.rk-admin .service-jobs {
+  margin: 24px 0;
+}
+.rk-admin .service-jobs h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+.rk-admin .service-jobs h3 small {
+  color: var(--muted);
+  font-weight: 600;
+}
+.rk-admin .service-jobs .service-reminder {
+  color: var(--ochre);
+}
+.rk-admin .external-transfer {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.rk-admin .external-transfer .field {
+  max-width: 320px;
+}
+.rk-admin .service-settings {
+  margin-top: 28px;
+  padding: 16px 18px;
+  border: 1px solid var(--mortar-soft);
+  border-radius: 6px;
+  background: var(--surface);
+  max-width: 560px;
+}
+.rk-admin .service-settings h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+.rk-admin .service-settings .field {
+  max-width: 260px;
+}
+.rk-admin .service-jobs td .text-link {
+  display: block;
+  margin-top: 4px;
 }
 
 /* Talep toplayan tarihler (sefer listesi, takvim, ön kayıt sekmesi) */

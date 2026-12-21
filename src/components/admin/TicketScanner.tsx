@@ -12,6 +12,7 @@ import {
 import { api, post } from "../../lib/api";
 import { currency, dateLabel, today } from "../../lib/types";
 import { Modal } from "../Modal";
+import { bookingVehicle } from "./vehicleGroup";
 
 // /api/admin/tickets/:token: rehber ve operasyonun okutma ekranında gördüğü bilet.
 export type TicketDetail = {
@@ -28,6 +29,10 @@ export type TicketDetail = {
   boardedSeats: number[];
   // Biletin seferi (transferde yok): sefere bağlı okutmada karşılaştırılır.
   departureId: string | null;
+  // İki araçlı seferde biletin aracı (tek araçta vehicleCount 1).
+  vehicleNo?: number | null;
+  vehicleCount?: number | null;
+  vehiclePlate?: string;
   contactName: string;
   phone: string;
   whatsapp: string | null;
@@ -238,6 +243,7 @@ function TicketCard({
   onSaved: (info: TicketDetail) => void;
 }) {
   const notToday = info.valid && info.status === "confirmed" && info.date !== today(),
+    vehicle = bookingVehicle({ vehicle_no: info.vehicleNo, vehicle_count: info.vehicleCount, vehicle_plate: info.vehiclePlate }),
     verdict = !info.valid
       ? {
           tone: "bad",
@@ -250,7 +256,7 @@ function TicketCard({
             tone: "bad",
             icon: <CircleX size={30} />,
             title: "Bu bilet bu seferin değil",
-            text: `${info.tourName} · ${dateLabel(info.date)} · ${info.startTime}. Yolcuyu doğru araca yönlendirin.`,
+            text: `${info.tourName} · ${dateLabel(info.date)} · ${info.startTime}${vehicle ? " · " + vehicle : ""}. Yolcuyu doğru araca yönlendirin.`,
           }
         : info.checkedIn && justBoarded
         ? {
@@ -294,6 +300,7 @@ function TicketCard({
         <h2>{info.tourName}</h2>
         <p>
           {dateLabel(info.date)} · {info.startTime} · {info.pickup}
+          {vehicle && <strong className="vehicle-tag"> · {vehicle}</strong>}
         </p>
       </div>
       <section className="scan-block">

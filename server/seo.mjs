@@ -3,12 +3,12 @@
 // HTML'de doğru meta etiketlerini görsün diye şablona enjekte edilir.
 import { publishedArticle, publishedArticles } from "./articles.mjs";
 import { business, tours, services } from "./catalog.mjs";
-import { currentEn } from "./content.mjs";
+import { builtInDefaults, currentEn } from "./content.mjs";
 import { legacyRedirects } from "./legacy-redirects.mjs";
 
 const SITE = "Rota Kars Turizm";
 const DEFAULT_DESCRIPTION =
-  "Kars merkezli TÜRSAB A grubu seyahat acentesi. Ani, Çıldır, Sarıkamış, Batum ve Van turları; 18 koltuklu VIP minibüste online koltuk seçimi, şoförlü araç kiralama ve transfer.";
+  "Kars çıkışlı günübirlik turlar: Ani ve Çıldır Gölü turu, Sarıkamış, Batum ve Van. TÜRSAB A grubu acente; VIP minibüste online koltuk seçimi ve transfer.";
 const DEFAULT_IMAGE = "/images/ani.webp";
 
 const clip = (s, n = 158) => {
@@ -32,10 +32,65 @@ const ld = (data) =>
   `<script type="application/ld+json">${JSON.stringify(data).replace(/</g, "\\u003c")}</script>`;
 
 const lower = (s) => s.toLocaleLowerCase("tr-TR");
+// Aranan kelimelerle ("Çıldır turu", "Kars günübirlik turu", "Kars çıkışlı turlar")
+// yazılmış tur başlıkları; fiyat ve süre yine katalogdan gelir. name, tur adı kod
+// içindeki adıyla aynıyken başlığın yerine geçer; acente adı panelden değiştirdiyse
+// başlık yeni adla başlar ve sonuna keyword eklenir. lead açıklamanın başına gelir.
+// Listede olmayan tur kendi adını kullanır.
+export const TOUR_SEO = {
+  "ani-cildir": {
+    name: "Çıldır Turu: Ani, Çıldır Gölü ve Kars Günübirlik Turu",
+    keyword: "Kars Çıkışlı Günübirlik Çıldır Turu",
+    lead: "Kars çıkışlı günübirlik Çıldır turu: Ani Harabeleri, Çıldır Gölü ve Kars şehir turu tek günde.",
+  },
+  sarikamis: {
+    name: "Kars Çıkışlı Sarıkamış Kayak Turu",
+    keyword: "Kars Çıkışlı Günübirlik Kayak Turu",
+    lead: "Kars çıkışlı günübirlik Sarıkamış kayak turu.",
+  },
+  batum: {
+    name: "Kars Çıkışlı Günübirlik Batum Turu",
+    keyword: "Kars Çıkışlı Günübirlik Batum Turu",
+    lead: "Kars çıkışlı günübirlik Batum turu.",
+  },
+  "van-gunubirlik": {
+    name: "Kars Çıkışlı Günübirlik Van Turu",
+    keyword: "Kars Çıkışlı Günübirlik Van Turu",
+    lead: "Kars çıkışlı günübirlik Van turu.",
+  },
+  nahcivan: {
+    name: "Kars Çıkışlı Günübirlik Nahçıvan Turu",
+    keyword: "Kars Çıkışlı Günübirlik Nahçıvan Turu",
+    lead: "Kars çıkışlı günübirlik Nahçıvan turu.",
+  },
+  "narman-tortum": {
+    name: "Kars Çıkışlı Narman Peribacaları ve Tortum Şelalesi Turu",
+    keyword: "Kars Çıkışlı Günübirlik Tur",
+    lead: "Kars çıkışlı günübirlik Narman ve Tortum turu.",
+  },
+  "savsat-karagol": {
+    name: "Kars Çıkışlı Şavşat Karagöl Turu",
+    keyword: "Kars Çıkışlı Günübirlik Tur",
+    lead: "Kars çıkışlı günübirlik Şavşat Karagöl turu.",
+  },
+  tiflis: { name: "Kars Çıkışlı Tiflis Turu", keyword: "Kars Çıkışlı Tur", lead: "Kars çıkışlı Tiflis turu." },
+  van: {
+    name: "Kars Çıkışlı Konaklamalı Van Turu",
+    keyword: "Kars Çıkışlı Konaklamalı Tur",
+    lead: "Kars çıkışlı konaklamalı Van turu.",
+  },
+};
+const tourSeo = (t) => (Object.hasOwn(TOUR_SEO, t.id) ? TOUR_SEO[t.id] : null);
 // "Konaklamalı Van Turu turu" veya "Günübirlik Batum · Günübirlik" gibi tekrarları önler.
 export function tourTitle(t) {
-  const name = /\btur/i.test(lower(t.name)) ? t.name : `${t.name} turu`;
-  const duration = lower(t.name).includes(lower(t.duration)) ? "" : ` · ${t.duration}`;
+  const seo = tourSeo(t),
+    renamed = seo && builtInDefaults(t.id)?.name !== t.name;
+  const name = renamed
+    ? `${t.name} · ${seo.keyword}`
+    : /\btur/i.test(lower(seo?.name || t.name))
+      ? seo?.name || t.name
+      : `${t.name} turu`;
+  const duration = lower(name).includes(lower(t.duration)) ? "" : ` · ${t.duration}`;
   // Fiyatı henüz girilmemiş turda (price 0) başlığa tutar yazılmaz.
   return `${name}${duration}${t.price > 0 ? `, ${tl(t.price)}` : ""} | ${SITE}`;
 }
@@ -164,14 +219,20 @@ const ATTRACTIONS = {
 };
 const STATIC = {
   "/": {
-    title: `${SITE} | Kars turları, Ani ve Çıldır, VIP transfer`,
+    title: `Kars Turu ve Kars Çıkışlı Günübirlik Turlar | ${SITE}`,
     description: DEFAULT_DESCRIPTION,
   },
   "/turlar": {
-    title: `Kars, Ani, Sarıkamış, Batum ve Van turları | ${SITE}`,
+    title: `Kars Çıkışlı Turlar: Çıldır, Ani, Sarıkamış, Batum | ${SITE}`,
     description:
-      "Kars çıkışlı günübirlik ve konaklamalı turlar: Ani Antik Kenti ve Çıldır Gölü, Sarıkamış kayak, Batum, Van ve Van Havzası. Fiyatlar, programlar ve online koltuk seçimi.",
+      "Kars çıkışlı günübirlik ve konaklamalı turlar: Çıldır turu ve Ani Harabeleri, Sarıkamış kayak, Batum, Van ve Tiflis. Fiyatlar, programlar ve online koltuk seçimi.",
     crumb: "Turlarımız",
+  },
+  "/gunubirlik-turlar": {
+    title: `Kars Günübirlik Turları: Çıldır, Ani, Sarıkamış, Batum | ${SITE}`,
+    description:
+      "Kars günübirlik turları: sabah Kars'tan çıkış, akşam dönüş. Ani ve Çıldır Gölü turu, Sarıkamış, Batum, Van ve Nahçıvan; fiyatlar ve online koltuk seçimi.",
+    crumb: "Günübirlik turlar",
   },
   "/hizmetler": {
     title: `Hizmetlerimiz: transfer, VIP ve araç kiralama | ${SITE}`,
@@ -262,6 +323,11 @@ const EN_STATIC = {
     title: `Kars, Ani, Sarıkamış, Batumi and Van tours | ${SITE}`,
     description:
       "Day trips and overnight tours from Kars: Ani and Lake Çıldır, Sarıkamış skiing, Batumi, Van and the Van basin. Prices, itineraries and online seat selection.",
+  },
+  "/gunubirlik-turlar": {
+    title: `Day trips from Kars: Ani, Lake Çıldır, Sarıkamış, Batumi | ${SITE}`,
+    description:
+      "Day trips from Kars: leave in the morning, back in the evening. Ani and Lake Çıldır, Sarıkamış, Batumi, Van and Nakhchivan; prices and online seat selection.",
   },
   "/hakkimizda": {
     title: `About us | ${SITE}`,
@@ -361,11 +427,11 @@ export function pageMeta(path, base) {
         geo: { "@type": "GeoCoordinates", latitude: place.geo[0], longitude: place.geo[1] },
         address: { "@type": "PostalAddress", ...place.address, addressCountry: "TR" },
       });
-    if (p === "/turlar")
+    if (p === "/turlar" || p === "/gunubirlik-turlar")
       graph.push({
         "@type": "ItemList",
-        name: "Rota Kars turları",
-        itemListElement: publicTours().map((t, i) => ({
+        name: p === "/turlar" ? "Kars çıkışlı turlar" : "Kars günübirlik turları",
+        itemListElement: (p === "/turlar" ? publicTours() : publicTours().filter(isDayTrip)).map((t, i) => ({
           "@type": "ListItem",
           position: i + 1,
           url: `${base}/turlar/${t.id}`,
@@ -414,7 +480,7 @@ export function pageMeta(path, base) {
       type: "product",
       title: tourTitle(tour),
       description: clip(
-        `${tour.name} (${tour.duration}, ${tour.location}): ${tour.summary}${tour.price > 0 ? ` Kişi başı ${tl(tour.price)}'den başlayan fiyatlarla.` : ""}`,
+        `${tourSeo(tour)?.lead || `${tour.name} (${tour.duration}, ${tour.location}):`} ${tour.summary}${tour.price > 0 ? ` Kişi başı ${tl(tour.price)}'den başlayan fiyatlarla.` : ""}`,
       ),
       image: tour.image,
       lcp: tour.image,
@@ -604,6 +670,8 @@ const visibleTours = () => tours.filter((t) => !t.hidden);
 // Sitede listelenen turlar: gruba özel turlar da hariç (yalnız bağlantıyla açılır,
 // site haritasına ve arama motoru dizinine girmez).
 const publicTours = () => visibleTours().filter((t) => !t.privateTour?.enabled);
+// İstemcideki isDayTrip (src/lib/tourFilters.ts) ile aynı kural.
+const isDayTrip = (t) => /^(günübirlik|day trip)$/i.test(String(t.duration || "").trim());
 export function sitemapXml(base) {
   const paths = [
     ...Object.keys(STATIC),
@@ -632,7 +700,7 @@ export function sitemapXml(base) {
       : "";
   };
   const priority = (p) =>
-    p === "/" ? "1.0" : p.startsWith("/turlar") ? "0.9" : "0.6";
+    p === "/" ? "1.0" : p.startsWith("/turlar") || p === "/gunubirlik-turlar" ? "0.9" : "0.6";
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
     `<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n` +

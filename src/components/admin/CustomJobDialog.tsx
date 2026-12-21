@@ -4,6 +4,8 @@ import { api, post } from "../../lib/api";
 import {
   currency,
   dateLabel,
+  REMINDER_DAY_OPTIONS,
+  reminderLabel,
   type Catalog,
   type Reservation,
 } from "../../lib/types";
@@ -85,6 +87,11 @@ export function CustomJobDialog({
     [destination, setDestination] = useState(cj?.destination || ""),
     [pax, setPax] = useState(String(job?.pax || 1)),
     [vehicle, setVehicle] = useState(cj?.vehicle || ""),
+    // Ekip bildirimi (yönetim uygulamasına): işten kaç gün önce; varsayılan 3.
+    [reminderDays, setReminderDays] = useState(cj?.reminderDays ?? 3),
+    // Dış transfer: iş başka firmaya / şoföre verildiyse ona ödenen tutar (ciroya girmez).
+    [external, setExternal] = useState(Boolean(cj?.externalCost)),
+    [externalAmount, setExternalAmount] = useState(cj?.externalCost ? String(cj.externalCost / 100) : ""),
     // Düzenlemede tutar indirimsiz bedeldir (subtotal); manuel indirim sunucuda düşülür.
     [amount, setAmount] = useState(
       job ? String((job.subtotal ?? job.total) / 100) : "",
@@ -169,6 +176,11 @@ export function CustomJobDialog({
       return setError(
         `Tutar indirimden (${currency(discount)}) küçük olamaz; önce indirimi geri alın.`,
       );
+    const externalCost = external ? toKurus(externalAmount) : 0;
+    if (external && externalCost <= 0)
+      return setError("Dış transfere verilen tutarı yazın.");
+    if (externalCost > total)
+      return setError("Dış transfere verilen tutar işin fiyatını aşamaz.");
     const people = Math.round(Number(pax));
     if (!Number.isFinite(people) || people < 1 || people > 60)
       return setError("Kişi sayısı 1 ile 60 arasında olmalı.");
@@ -203,6 +215,8 @@ export function CustomJobDialog({
       destination: destination.trim(),
       pax: people,
       vehicle: vehicle.trim(),
+      reminderDays,
+      externalCost,
       amount: total,
       paymentMode,
       name: name.trim(),
@@ -448,6 +462,17 @@ export function CustomJobDialog({
               placeholder="Ör. 18 koltuklu VIP minibüs"
             />
           </label>
+          <label className="field">
+            Ekip bildirimi
+            <select value={reminderDays} onChange={(e) => setReminderDays(Number(e.target.value))}>
+              {REMINDER_DAY_OPTIONS.map((d) => (
+                <option key={d} value={d}>
+                  {reminderLabel(d)}
+                </option>
+              ))}
+            </select>
+            <small className="muted">Yönetim uygulamasına, işin saatinden bu kadar önce.</small>
+          </label>
         </div>
         <label className="field">
           Fiyat (TL)
@@ -466,6 +491,32 @@ export function CustomJobDialog({
             </small>
           )}
         </label>
+        <div className="external-transfer">
+          <label className="checkbox-label">
+            <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
+            <span>Dış transfer (iş başka firmaya / şoföre verildi)</span>
+          </label>
+          {external && (
+            <label className="field">
+              Dış transfere verilen (TL)
+              <input
+                value={externalAmount}
+                onChange={(e) => setExternalAmount(e.target.value)}
+                inputMode="decimal"
+                required
+                placeholder="Ör. 2000"
+              />
+              <small className={parseTl(externalAmount) || !externalAmount.trim() ? "muted" : "error"}>
+                {!externalAmount.trim()
+                  ? "Müşterinin ödeyeceği fiyat değişmez; bu tutar cirodan düşülür."
+                  : parseTl(externalAmount)
+                    ? `= ${tlText(parseTl(externalAmount)!)}` +
+                      (total > 0 ? ` · ciroya kalan ${currency(Math.max(0, total - toKurus(externalAmount)))}` : "")
+                    : "Geçersiz tutar"}
+              </small>
+            </label>
+          )}
+        </div>
         <fieldset className="choice-row">
           <legend>Ödeme şekli</legend>
           {MODES.map(([id, label]) => (

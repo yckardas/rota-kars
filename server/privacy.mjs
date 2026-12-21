@@ -460,7 +460,7 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
             ...(Array.isArray(r.passenger_details)
               ? {
                   passenger_details: r.passenger_details.map((p) =>
-                    p ? { ...p, idNumber: "" } : null,
+                    p ? { ...p, idNumber: "", ...(p.birthDate ? { birthDate: "" } : {}) } : null,
                   ),
                 }
               : {}),

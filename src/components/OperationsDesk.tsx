@@ -21,6 +21,7 @@ import {
   Send,
   MapPin,
   BadgePercent,
+  FileSpreadsheet,
 } from "lucide-react";
 import { TicketScanner } from "./admin/TicketScanner";
 import { BoardingBoard } from "./admin/BoardingBoard";
@@ -29,7 +30,7 @@ import { PassengerIdFields, detailFrom, draftFrom, idProblem, type IdDraft } fro
 import { useFeedback } from "./admin/feedback";
 import { SeatCourse } from "./admin/SeatCourse";
 import { ClosedSeats } from "./admin/ClosedSeats";
-import { groupSizes, groupedOrder, soldSeats, vehicleTag } from "./admin/vehicleGroup";
+import { bookingVehicle, groupSizes, groupedOrder, soldSeats, vehicleTag } from "./admin/vehicleGroup";
 import { Modal } from "./Modal";
 import { downloadCsv } from "../lib/csv";
 import { telHref, waNumber } from "../lib/phone";
@@ -43,6 +44,7 @@ import {
   type Departure,
   type FleetVehicle,
   type Reservation,
+  type ServiceJob,
   type Tour,
   DEFAULT_PICKUP,
 } from "../lib/types";
@@ -60,6 +62,7 @@ import { InvoiceCard } from "./admin/InvoiceCard";
 import { roomsLabel } from "../lib/stay";
 import { PaymentLink } from "./admin/PaymentLink";
 import { DepartureCalendar } from "./admin/DepartureCalendar";
+import { ServiceJobs } from "./admin/ServiceJobs";
 import { isNativeApp } from "../lib/native";
 import { countryName } from "../lib/countries";
 import { sectorOdds, toSectors, type WheelSector } from "./PrizeWheel";
@@ -87,14 +90,19 @@ export function DepartureManager({
   catalog,
   startCreating = false,
   openId = "",
+  onReservation,
 }: {
   catalog: Catalog;
   startCreating?: boolean;
   // Özet'teki "Atama eksik" satırından gelince bu sefer düzenlemede açılır.
   openId?: string;
+  // Özel iş / transfer çipinden ya da satırından rezervasyona geçiş.
+  onReservation?: (reference: string) => void;
 }) {
   const feedback = useFeedback();
   const [items, setItems] = useState<Departure[]>([]),
+    // Seferi olmayan işler (özel transfer, kiralık araç, online transfer): bir yıl geri, bir yıl ileri.
+    [services, setServices] = useState<ServiceJob[]>([]),
     [editing, setEditing] = useState<Departure | null | false>(startCreating ? null : false),
     [busy, setBusy] = useState(false),
     [tourFilter, setTourFilter] = useState(""),
@@ -110,13 +118,16 @@ export function DepartureManager({
       thresholds: {},
     });
   async function load() {
-    const [rows, interest] = await Promise.all([
+    const shift = (days: number) => new Date(Date.parse(today() + "T12:00:00Z") + days * 86400000).toISOString().slice(0, 10);
+    const [rows, interest, jobs] = await Promise.all([
       api<Departure[]>("/admin/departures" + (tourFilter ? "?tourId=" + tourFilter : "")),
       api<{ tours: { id: string; demand: { threshold: number }; dates: { id: string; count: number }[] }[] }>(
         "/admin/interest",
       ).catch(() => ({ tours: [] })),
+      api<ServiceJob[]>(`/admin/services?from=${shift(-365)}&to=${shift(365)}`).catch(() => []),
     ]);
     setItems(rows);
+    setServices(jobs);
     const counts: Record<string, number> = {},
       thresholds: Record<string, number> = {};
     for (const t of interest.tours) {
@@ -345,11 +356,21 @@ export function DepartureManager({
       {view === "calendar" && (
         <DepartureCalendar
           items={items}
+          services={tourFilter ? [] : services}
+          onService={onReservation}
           catalog={catalog}
           onPick={(d) => {
             setEditing(d);
             window.scrollTo({ top: 0, behavior: "smooth" });
           }}
+        />
+      )}
+      {/* Seferi olmayan işler uzun sefer listesinin altında kaybolmasın diye üstte. */}
+      {view === "list" && !tourFilter && (
+        <ServiceJobs
+          jobs={services.filter((j) => showPast || (j.endDate || j.date) >= today())}
+          withDate
+          onOpen={onReservation}
         />
       )}
       <div className="desk-table-wrap" hidden={view !== "list"}>
@@ -436,6 +457,15 @@ export function DepartureManager({
                     <Users size={14} />
                     Yolcu listesi
                   </button>
+                  {!isNativeApp() && (
+                    <a
+                      className="text-link"
+                      href={"/api/admin/departures/" + d.id + "/passengers.xlsx?template=operasyon"}
+                    >
+                      <FileSpreadsheet size={14} />
+                      Excel
+                    </a>
+                  )}
                   {!isNativeApp() && (
                     <a
                       className="text-link"
@@ -986,6 +1016,7 @@ export function ReservationManager({
         "Tur",
         "Tarih",
         "Saat",
+        "Araç",
         "Koltuk",
         "Müşteri",
         "Telefon",
@@ -1005,6 +1036,7 @@ export function ReservationManager({
         serviceName(r),
         r.date,
         r.start_time,
+        bookingVehicle(r),
         r.kind === "transfer" || r.kind === "custom" ? `${r.pax} kişi` : r.seats.join(" "),
         r.name,
         r.phone,
@@ -1193,7 +1225,10 @@ export function ReservationManager({
                       <small>
                         {dateLabel(r.date)} · {r.start_time}
                       </small>
-                      <small>Koltuk: {r.seats.join(", ")}</small>
+                      <small>
+                        {bookingVehicle(r) && <strong className="vehicle-tag">{bookingVehicle(r)} · </strong>}
+                        Koltuk: {r.seats.join(", ")}
+                      </small>
                       {Boolean(r.extras?.length) && <small>Ek hizmet: {r.extras!.length} kalem</small>}
                     </td>
                   )}
@@ -1555,6 +1590,12 @@ function BookingControls({
                     {r.custom_job?.vehicle ? ` · ${r.custom_job.vehicle}` : ""}
                   </small>
                 </li>
+                {Boolean(r.custom_job?.externalCost) && (
+                  <li>
+                    <span>Dış transfer</span> {currency(r.custom_job!.externalCost!)} verildi · ciroya kalan{" "}
+                    {currency(Math.max(0, r.total - r.custom_job!.externalCost!))}
+                  </li>
+                )}
                 {r.customer_note && (
                   <li>
                     <span>Müşteri notu</span> {r.customer_note}
@@ -1563,7 +1604,9 @@ function BookingControls({
               </ul>
             ) : (
               <p className="muted">
-                {dateLabel(r.date)} · {r.start_time} · Koltuk {r.seats.join(", ")} · {r.passengers.length} kişi
+                {dateLabel(r.date)} · {r.start_time} ·{" "}
+                {bookingVehicle(r) && <strong className="vehicle-tag">{bookingVehicle(r)} · </strong>}
+                Koltuk {r.seats.join(", ")} · {r.passengers.length} kişi
               </p>
             )}
             {/* Tura sonradan eklenen ek hizmetler. */}
@@ -2194,7 +2237,16 @@ export function CampaignManager({ catalog }: { catalog: Catalog }) {
     </>
   );
 }
-export function DailyReport({ catalog, guide = false }: { catalog: Catalog; guide?: boolean }) {
+export function DailyReport({
+  catalog,
+  guide = false,
+  onReservation,
+}: {
+  catalog: Catalog;
+  guide?: boolean;
+  // Özel iş / transfer satırındaki referans rezervasyonu açar (rehberde yok).
+  onReservation?: (reference: string) => void;
+}) {
   const [date, setDate] = useState(today()),
     [data, setData] = useState<{
       departures: (Departure & {
@@ -2202,6 +2254,8 @@ export function DailyReport({ catalog, guide = false }: { catalog: Catalog; guid
         boardedGuests: number;
         reservations: number;
       })[];
+      // Seferi olmayan işler: özel transfer, kiralık araç, online transfer.
+      services: ServiceJob[];
       guests: number;
       reservations: number;
       // Rehbere gönderilmez.
@@ -2275,6 +2329,12 @@ export function DailyReport({ catalog, guide = false }: { catalog: Catalog; guid
               <span>Sefer</span>
               <strong>{data.departures.length}</strong>
             </div>
+            {data.services.length > 0 && (
+              <div>
+                <span>Transfer / özel iş</span>
+                <strong>{data.services.length}</strong>
+              </div>
+            )}
             <div>
               <span>Rezervasyon / misafir</span>
               <strong>
@@ -2348,6 +2408,15 @@ export function DailyReport({ catalog, guide = false }: { catalog: Catalog; guid
                         <Users size={15} />
                         Yolcu listesi
                       </button>
+                      {!isNativeApp() && !guide && (
+                        <a
+                          className="text-link"
+                          href={"/api/admin/departures/" + d.id + "/passengers.xlsx?template=operasyon"}
+                        >
+                          <FileSpreadsheet size={15} />
+                          Excel indir
+                        </a>
+                      )}
                       {!isNativeApp() && (
                         <a
                           className="text-link"
@@ -2366,9 +2435,14 @@ export function DailyReport({ catalog, guide = false }: { catalog: Catalog; guid
                 })}
               </tbody>
             </table>
-            {!data.departures.length && <p className="admin-empty">Bu gün için sefer yok.</p>}
+            {!data.departures.length && (
+              <p className="admin-empty">
+                {data.services.length ? "Bu gün için tur seferi yok." : "Bu gün için sefer yok."}
+              </p>
+            )}
           </div>
           )}
+          <ServiceJobs jobs={data.services} onOpen={onReservation} />
         </>
       )}
     </>

@@ -585,9 +585,33 @@ export function attachAdvancedApi(
       if (q.admin?.role === "guide") {
         delete rep.netCollected;
         delete rep.refunded;
+        for (const x of rep.services) delete x.balanceDue;
       }
       r.json(rep);
     }),
+  );
+  // Sefer planı: seferi olmayan işler (panelden özel iş, online transfer); en fazla iki yıllık aralık.
+  app.get(
+    "/api/admin/services",
+    requireAdmin,
+    route(async (q, r) => {
+      const { from, to } = z.object({ from: ymd, to: ymd }).parse(q.query);
+      const days = (Date.parse(to) - Date.parse(from)) / 86400000;
+      if (days < 0) throw new AppError(400, "Bitiş, başlangıçtan önce olamaz.");
+      if (days > 731) throw new AppError(400, "En fazla iki yıllık aralık seçilebilir.");
+      r.json(await store.workflow.services({ from, to }));
+    }),
+  );
+  // Online transferin ekip bildirimi (işten kaç gün önce; özel işte süre işin kendisindedir).
+  app.get(
+    "/api/admin/service-reminders",
+    requireAdmin,
+    route(async (_q, r) => r.json(await store.serviceReminders.settings())),
+  );
+  app.post(
+    "/api/admin/service-reminders",
+    requireAdmin,
+    route(async (q, r) => r.json(await store.serviceReminders.saveSettings(q.body || {}))),
   );
   const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Ay YYYY-AA biçiminde olmalı.");
   app.get(
@@ -713,6 +737,60 @@ export function attachAdvancedApi(
         "Content-Disposition": 'attachment; filename="uetds-sefer.pdf"',
       }).send(pdf);
     }),
+  );
+  // Excel (.xlsx) yolcu listeleri: tek sefer ya da tarih aralığındaki bütün seferler
+  // (varsayılan bugün ve sonrası). Kişisel veri içerir; denetim kaydına "export" yazılır.
+  const sendXlsx = (r, { filename, buffer }) =>
+    r
+      .set({
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store",
+      })
+      .send(buffer);
+  // Yolcu listeleri paneli: aralıktaki seferler (varsayılan bugün ve sonrası) ya da
+  // seçilen seferler; iki Excel şablonu (uetds, operasyon).
+  const listQuery = (query) =>
+    z
+      .object({
+        from: dateParam.optional(),
+        to: dateParam.optional(),
+        tourId: z.string().trim().max(80).optional(),
+        ids: z
+          .string()
+          .max(4000)
+          .transform((s) => [...new Set(s.split(",").map((x) => x.trim()).filter(Boolean))])
+          .pipe(z.array(z.string().max(120)).max(200))
+          .optional(),
+        template: z.enum(["uetds", "operasyon"]).default("operasyon"),
+      })
+      .refine((x) => !x.from || !x.to || x.from <= x.to, { message: "Başlangıç tarihi bitişten sonra olamaz." })
+      .parse(Object.fromEntries(Object.entries(query).filter(([, v]) => v !== "")));
+  app.get(
+    "/api/admin/passenger-lists",
+    requireAdmin,
+    route(async (q, r) => {
+      const { template: _t, ...input } = listQuery(q.query);
+      r.json(await store.workflow.passengerLists(input));
+    }),
+  );
+  app.get(
+    "/api/admin/passengers.xlsx",
+    requireAdmin,
+    route(async (q, r) => sendXlsx(r, await store.workflow.passengerWorkbook(listQuery(q.query)))),
+  );
+  app.get(
+    "/api/admin/departures/:id/passengers.xlsx",
+    requireAdmin,
+    route(async (q, r) =>
+      sendXlsx(
+        r,
+        await store.workflow.passengerWorkbook({
+          departureId: q.params.id,
+          template: z.enum(["uetds", "operasyon"]).default("operasyon").parse(q.query.template || undefined),
+        }),
+      ),
+    ),
   );
   app.get(
     "/api/admin/departures/:id/passengers.csv",

@@ -313,3 +313,25 @@ test("the same-date check also sees old departures saved without a start time", 
   const twin = await saveDep({ startTime: shown });
   assert.equal(twin.status, 409, twin.text);
 });
+
+// 2026-12-21 müşteri isteği: iki araçlı turda panel, yolcunun hangi aracın koltuklarını
+// aldığını gösterir (rezervasyon listesi, kartı ve okutma ekranı).
+test("reservations tell the panel which vehicle of the group their seats are on", async (t) => {
+  const { call, owner, departure, addVehicle, book } = await fixture(t);
+  const v1 = await departure();
+  const one = (await book(v1.id, [3])).json;
+  const solo = (await call(`/admin/reservations?q=${one.reference}`, { cookie: owner })).json[0];
+  assert.equal(solo.vehicle_no, 1);
+  assert.equal(solo.vehicle_count, 1);
+  const v2 = await addVehicle(v1.id);
+  const two = (await book(v2.id, [3])).json;
+  const rows = (await call(`/admin/reservations`, { cookie: owner })).json;
+  const byRef = (ref) => rows.find((r) => r.reference === ref);
+  assert.equal(byRef(one.reference).vehicle_no, 1);
+  assert.equal(byRef(one.reference).vehicle_count, 2);
+  assert.equal(byRef(two.reference).vehicle_no, 2);
+  assert.equal(byRef(two.reference).vehicle_count, 2);
+  const ticket = (await call(`/admin/tickets/${byRef(two.reference).ticket_token}`, { cookie: owner })).json;
+  assert.equal(ticket.vehicleNo, 2);
+  assert.equal(ticket.vehicleCount, 2);
+});
