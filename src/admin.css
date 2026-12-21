@@ -2358,6 +2358,14 @@
 .rk-admin .service-jobs .service-reminder {
   color: var(--ochre);
 }
+.rk-admin .external-transfer {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.rk-admin .external-transfer .field {
+  max-width: 320px;
+}
 .rk-admin .service-settings {
   margin-top: 28px;
   padding: 16px 18px;

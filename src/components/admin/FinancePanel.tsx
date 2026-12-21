@@ -25,6 +25,9 @@ type FinanceReport = {
   summary: {
     revenue: number;
     revenuePending: number;
+    // Özel işte dış transfere verilen (ciroya girmez).
+    externalTransfer?: number;
+    externalTransferCount?: number;
     payments: number;
     refunds: number;
     collected: number;
@@ -332,6 +335,15 @@ export function FinancePanel({
               <span>7 günde beklenen</span>
               <strong>{currency(s.expected7)}</strong>
               <small>30 günde {currency(data.expected.total)}</small>
+            </div>
+            <div>
+              <span>Dış transfere verilen</span>
+              <strong>{currency(s.externalTransfer || 0)}</strong>
+              <small>
+                {s.externalTransferCount
+                  ? `${s.externalTransferCount} iş · cirodan düşüldü`
+                  : "Bu dönemde dış transfer yok"}
+              </small>
             </div>
           </div>
 

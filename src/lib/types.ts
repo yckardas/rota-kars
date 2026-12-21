@@ -379,6 +379,8 @@ export type Reservation = {
     endTime?: string | null;
     // Ekip bildirimi: işten kaç gün önce (0 = yok).
     reminderDays?: number;
+    // Dış transfere verilen tutar (kuruş; 0 = yok). Ciroya girmez.
+    externalCost?: number;
   };
   // Tura sonradan eklenen ek hizmetler (kimin eklediği müşteriye gelmez) ve sunucunun
   // yazdığı satırlar ("(iptalde iade edilmez)" ibaresi dahil).

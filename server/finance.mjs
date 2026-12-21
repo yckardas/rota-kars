@@ -2,6 +2,7 @@
 // Tasarım: docs/superpowers/specs/2026-11-25-finans-paneli-design.md
 import { localDate } from "./departures.mjs";
 import { REQUEST_STATUS } from "./requests.mjs";
+import { externalCostOf } from "./custom-job.mjs";
 
 // Talep notundan tur bulmak için anahtar kelimeler. "Günübirlik", "Konaklamalı", "Büyük",
 // "Butik", "tur" gibi genel kelimeler bilerek yok. Düz "van" üç turla eşleşir (fiyat ortalaması).
@@ -84,6 +85,8 @@ const monday = (ymd) => addDays(ymd, -((new Date(ymd + "T00:00:00Z").getUTCDay()
 const live = (r) => !["cancelled", "expired"].includes(r.status);
 const balanceOf = (r) => Math.max(0, Number(r.total) - Number(r.net_paid || 0));
 const sum = (rows, f) => rows.reduce((n, x) => n + f(x), 0);
+// Ciro: müşterinin toplamından dış transfere verilen tutar düşülür (özel işte; diğerlerinde 0).
+const revenueOf = (r) => Number(r.total) - externalCostOf(r);
 const METHOD_KEYS = { cash: "cash", bank_transfer: "bankTransfer", pos: "pos", "online:vakifbank": "card" };
 
 // Tur bazında satış (Finans ve Aylık rapor ortak): katalog sırası, sonra katalogdan kalkmış turlar.
@@ -109,7 +112,9 @@ export function tourRows({ tours, departures, reservations }) {
         guests,
         occupancy: capacity ? Math.round((guests / capacity) * 100) : 0,
         reservations: trs.length,
-        revenue: sum(trs, (r) => Number(r.total)),
+        revenue: sum(trs, revenueOf),
+        // Dış transfere verilen (ciroya girmez).
+        external: sum(trs, externalCostOf),
         collected: sum(trs, (r) => Number(r.net_paid || 0)),
       };
     })
@@ -136,7 +141,7 @@ export function buildFinance({ reservations, ledger, departures, requests, tours
   const series = [];
   for (let k = keyOf(from); k <= to; k = addDays(k, bucket === "week" ? 7 : 1)) series.push({ key: k, revenue: 0, collected: 0 });
   const slot = new Map(series.map((x) => [x.key, x]));
-  for (const r of sold) slot.get(keyOf(r.date)) && (slot.get(keyOf(r.date)).revenue += Number(r.total));
+  for (const r of sold) slot.get(keyOf(r.date)) && (slot.get(keyOf(r.date)).revenue += revenueOf(r));
   for (const p of periodLedger) slot.get(keyOf(p.day)) && (slot.get(keyOf(p.day)).collected += net(p));
 
   // Beklenen ödemeler: bugünden 30 gün; vade = tur tarihi.
@@ -197,8 +202,11 @@ export function buildFinance({ reservations, ledger, departures, requests, tours
   return {
     range: { from, to, bucket },
     summary: {
-      revenue: sum(sold, (r) => Number(r.total)),
-      revenuePending: sum(sold.filter((r) => r.status === "pending_agency"), (r) => Number(r.total)),
+      revenue: sum(sold, revenueOf),
+      revenuePending: sum(sold.filter((r) => r.status === "pending_agency"), revenueOf),
+      // Dönemdeki işlerde dış transfere verilen toplam (ciroya girmez) ve iş sayısı.
+      externalTransfer: sum(sold, externalCostOf),
+      externalTransferCount: sold.filter((r) => externalCostOf(r) > 0).length,
       payments,
       refunds,
       collected: payments - refunds,

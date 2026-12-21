@@ -264,6 +264,7 @@ test("açma: tam ödemeli özel transfer kayda, e-postaya ve panel listesine dü
     endDate: null,
     endTime: null,
     reminderDays: 3,
+    externalCost: 0,
   });
   // Özel iş koltuk tutmaz: 24 saat kuralına girmez, başlangıç anında düşer.
   assert.equal(created.expires_at, now() + 72 * HOUR);
@@ -1570,4 +1571,44 @@ test("ekip bildirimi: özel işten seçilen gün kadar önce bir kez; geç açı
   // Sefer planı satırı bildirim gününü taşır.
   const rows = (await call(`/admin/services?from=${at(now(), 0).date}&to=${at(now(), 30).date}`)).json;
   assert.equal(rows.find((x) => x.reference === oneDay.reference).reminderDays, 1);
+});
+
+test("dış transfer: verilen tutar müşterinin toplamını değiştirmez, cirodan düşer, Finans'ta ayrıca yazar", async (t) => {
+  const { call, now } = await fixture(t);
+  // 3.500 TL'lik iş 2.000 TL'ye dış transfere verildi; 1.000 TL tahsil edildi.
+  const created = await create(
+    call,
+    job(now(), { externalCost: 200000, payment: { amount: 100000, method: "cash" } }),
+  );
+  assert.equal(created.total, 350000);
+  assert.equal(created.balance_due, 250000, "müşterinin borcu toplam üzerinden");
+  assert.equal(created.custom_job.externalCost, 200000);
+  // Dış transfersiz ikinci iş: ciroya tamamı girer.
+  await create(call, job(now(), { name: "Kendi Aracımız" }));
+  // Fiyatı aşan dış transfer tutarı reddedilir.
+  const over = await call("/admin/custom-jobs", job(now(), { externalCost: 350001 }));
+  assert.equal(over.status, 400);
+
+  const day = at(now(), 72).date;
+  const f = (await call(`/admin/finance?from=${day}&to=${day}`)).json;
+  assert.equal(f.summary.revenue, 350000 - 200000 + 350000);
+  assert.equal(f.summary.externalTransfer, 200000);
+  assert.equal(f.summary.externalTransferCount, 1);
+  const row = f.byTour.find((x) => x.tourId === "custom");
+  assert.equal(row.revenue, 500000);
+  assert.equal(row.external, 200000);
+  assert.equal(f.series.reduce((n, x) => n + x.revenue, 0), 500000);
+  const month = (await call(`/admin/reports/month?month=${day.slice(0, 7)}`)).json;
+  assert.equal(month.totals.revenue, 500000);
+  assert.equal(month.totals.externalTransfer, 200000);
+
+  // Düzenlemede gönderilmezse korunur; 0 ile kaldırılır.
+  const body = job(START);
+  delete body.externalCost;
+  const kept = await call(`/admin/custom-jobs/${created.reference}`, body);
+  assert.equal(kept.status, 200, JSON.stringify(kept.json));
+  assert.equal(kept.json.reservation.custom_job.externalCost, 200000);
+  const cleared = await call(`/admin/custom-jobs/${created.reference}`, { ...body, externalCost: 0 });
+  assert.equal(cleared.json.reservation.custom_job.externalCost, 0);
+  assert.equal((await call(`/admin/finance?from=${day}&to=${day}`)).json.summary.revenue, 700000);
 });

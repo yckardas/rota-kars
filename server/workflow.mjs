@@ -1917,6 +1917,8 @@ export async function createWorkflow(
           guests: byTour.reduce((n, x) => n + x.guests, 0),
           reservations: byTour.reduce((n, x) => n + x.reservations, 0),
           revenue: byTour.reduce((n, x) => n + x.revenue, 0),
+          // Özel işte dış transfere verilen (ciroya girmez).
+          externalTransfer: byTour.reduce((n, x) => n + x.external, 0),
           outstanding: rs.filter(live).reduce((n, r) => n + Math.max(0, r.total - r.net_paid), 0),
           cancelled: cancelled.length,
           noShow: rs.filter((r) => r.status === "no_show").length,
