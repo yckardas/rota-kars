@@ -112,6 +112,23 @@ function fakeNes() {
             },
           ],
         });
+      // Canlı NES e-Arşivde gönderim tipini SEND_TYPE koduyla ister (2026-12-21).
+      if (
+        upload[1] === "earchive" &&
+        !/<cbc:ID>(ELEKTRONIK|KAGIT)<\/cbc:ID><cbc:IssueDate>[^<]*<\/cbc:IssueDate><cbc:DocumentTypeCode>SEND_TYPE</.test(
+          call.xml,
+        )
+      )
+        return json(422, {
+          message: "HATALI ISTEK",
+          errors: [
+            {
+              code: "1000",
+              description: "SCHEMATRON_CHECK_RESULT_HAS_FAILED",
+              detail: "GONDERIM TIPI GECERSIZ : SEND_TYPE",
+            },
+          ],
+        });
       const uuid = uuidOf(call.xml);
       if (docs.has(uuid))
         return json(422, {
@@ -981,7 +998,7 @@ test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAK
       `<cac:AdditionalDocumentReference><cbc:ID>([^<]*)</cbc:ID><cbc:IssueDate>[^<]*</cbc:IssueDate><cbc:DocumentTypeCode>${code}</cbc:DocumentTypeCode>`,
     ).exec(xml)?.[1] ?? null;
   const web = xmlOf(card);
-  assert.equal(ref(web, "EXT_SEND_METHOD"), "ELEKTRONIK");
+  assert.equal(ref(web, "SEND_TYPE"), "ELEKTRONIK");
   assert.equal(ref(web, "EXT_IS_ONLINE_SALE"), ".");
   assert.equal(ref(web, "EXT_ONLINE_STORE_URL"), "https://rotakars.test");
   assert.equal(ref(web, "EXT_PAYMENT_METHOD"), "KREDIKARTI/BANKAKARTI");
@@ -996,7 +1013,7 @@ test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAK
   assert.equal(ref(xmlOf(eft), "EXT_PAYMENT_METHOD"), "EFT/HAVALE");
   const agency = xmlOf(panel);
   assert.doesNotMatch(agency, /<cac:Delivery>/);
-  assert.equal(ref(agency, "EXT_SEND_METHOD"), "ELEKTRONIK");
+  assert.equal(ref(agency, "SEND_TYPE"), "ELEKTRONIK");
   assert.doesNotMatch(
     agency,
     /EXT_IS_ONLINE_SALE|EXT_ONLINE_STORE_URL|EXT_PAYMENT_METHOD|EXT_PAYMENT_DATE/,

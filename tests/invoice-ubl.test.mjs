@@ -112,7 +112,7 @@ test("bireysel e-Arşiv: 11111111111, varsayılan adres, EXT_IS_ONLINE_SALE onli
 
   const none = buildInvoiceUbl(input({ online: null }));
   assert.doesNotMatch(none, /Delivery|Despatch|Carrier/);
-  assert.match(none, /<cbc:DocumentTypeCode>EXT_SEND_METHOD</);
+  assert.match(none, /<cbc:DocumentTypeCode>SEND_TYPE</);
   assert.doesNotMatch(
     none,
     /EXT_IS_ONLINE_SALE|EXT_ONLINE_STORE_URL|EXT_PAYMENT_METHOD|EXT_PAYMENT_DATE/,

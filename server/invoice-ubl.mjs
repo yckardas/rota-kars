@@ -300,7 +300,7 @@ export function buildInvoiceUbl(input) {
   const allowanceTotal = lines.reduce((a, l) => a + allowanceOf(l), 0);
   const eArchiveRefs =
     profile === "EARSIVFATURA"
-      ? eArchiveReference("ELEKTRONIK", issued.date, "EXT_SEND_METHOD") +
+      ? eArchiveReference("ELEKTRONIK", issued.date, "SEND_TYPE") +
         (online
           ? eArchiveReference(".", issued.date, "EXT_IS_ONLINE_SALE") +
             eArchiveReference(
