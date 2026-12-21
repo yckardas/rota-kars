@@ -129,6 +129,18 @@ test("tour titles do not repeat 'tur' or the duration", async () => {
     tourTitle(tours.find((t) => t.id === "ani-cildir")),
     /^Çıldır Turu: Ani, Çıldır Gölü ve Kars Günübirlik Turu, ₺1\.000 \| /,
   );
+  // Panelden yeniden adlandırılan tur kendi adıyla başlar, arama kelimesi sona eklenir.
+  const ani = tours.find((t) => t.id === "ani-cildir"),
+    original = ani.name;
+  ani.name = "Ani Antik Kenti, Çıldır Gölü, Kars Gezisi";
+  try {
+    assert.equal(
+      tourTitle(ani),
+      "Ani Antik Kenti, Çıldır Gölü, Kars Gezisi · Kars Çıkışlı Günübirlik Çıldır Turu, ₺1.000 | Rota Kars Turizm",
+    );
+  } finally {
+    ani.name = original;
+  }
   // Arama kelimesi listesinde olmayan tur kendi adını kullanır.
   assert.match(tourTitle(tours.find((t) => t.id === "karadeniz")), /^Karadeniz Turu · /);
 });

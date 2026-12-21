@@ -3,7 +3,7 @@
 // HTML'de doğru meta etiketlerini görsün diye şablona enjekte edilir.
 import { publishedArticle, publishedArticles } from "./articles.mjs";
 import { business, tours, services } from "./catalog.mjs";
-import { currentEn } from "./content.mjs";
+import { builtInDefaults, currentEn } from "./content.mjs";
 import { legacyRedirects } from "./legacy-redirects.mjs";
 
 const SITE = "Rota Kars Turizm";
@@ -33,44 +33,63 @@ const ld = (data) =>
 
 const lower = (s) => s.toLocaleLowerCase("tr-TR");
 // Aranan kelimelerle ("Çıldır turu", "Kars günübirlik turu", "Kars çıkışlı turlar")
-// yazılmış tur başlıkları. Tur adı panelden değişebildiği için kimliğe bağlıdır;
-// fiyat ve süre yine katalogdan gelir. Listede olmayan tur kendi adını kullanır.
+// yazılmış tur başlıkları; fiyat ve süre yine katalogdan gelir. name, tur adı kod
+// içindeki adıyla aynıyken başlığın yerine geçer; acente adı panelden değiştirdiyse
+// başlık yeni adla başlar ve sonuna keyword eklenir. lead açıklamanın başına gelir.
+// Listede olmayan tur kendi adını kullanır.
 export const TOUR_SEO = {
   "ani-cildir": {
     name: "Çıldır Turu: Ani, Çıldır Gölü ve Kars Günübirlik Turu",
+    keyword: "Kars Çıkışlı Günübirlik Çıldır Turu",
     lead: "Kars çıkışlı günübirlik Çıldır turu: Ani Harabeleri, Çıldır Gölü ve Kars şehir turu tek günde.",
   },
   sarikamis: {
     name: "Kars Çıkışlı Sarıkamış Kayak Turu",
+    keyword: "Kars Çıkışlı Günübirlik Kayak Turu",
     lead: "Kars çıkışlı günübirlik Sarıkamış kayak turu.",
   },
   batum: {
     name: "Kars Çıkışlı Günübirlik Batum Turu",
+    keyword: "Kars Çıkışlı Günübirlik Batum Turu",
     lead: "Kars çıkışlı günübirlik Batum turu.",
   },
   "van-gunubirlik": {
     name: "Kars Çıkışlı Günübirlik Van Turu",
+    keyword: "Kars Çıkışlı Günübirlik Van Turu",
     lead: "Kars çıkışlı günübirlik Van turu.",
   },
   nahcivan: {
     name: "Kars Çıkışlı Günübirlik Nahçıvan Turu",
+    keyword: "Kars Çıkışlı Günübirlik Nahçıvan Turu",
     lead: "Kars çıkışlı günübirlik Nahçıvan turu.",
   },
   "narman-tortum": {
     name: "Kars Çıkışlı Narman Peribacaları ve Tortum Şelalesi Turu",
+    keyword: "Kars Çıkışlı Günübirlik Tur",
     lead: "Kars çıkışlı günübirlik Narman ve Tortum turu.",
   },
   "savsat-karagol": {
     name: "Kars Çıkışlı Şavşat Karagöl Turu",
+    keyword: "Kars Çıkışlı Günübirlik Tur",
     lead: "Kars çıkışlı günübirlik Şavşat Karagöl turu.",
   },
-  tiflis: { name: "Kars Çıkışlı Tiflis Turu", lead: "Kars çıkışlı Tiflis turu." },
-  van: { name: "Kars Çıkışlı Konaklamalı Van Turu", lead: "Kars çıkışlı konaklamalı Van turu." },
+  tiflis: { name: "Kars Çıkışlı Tiflis Turu", keyword: "Kars Çıkışlı Tur", lead: "Kars çıkışlı Tiflis turu." },
+  van: {
+    name: "Kars Çıkışlı Konaklamalı Van Turu",
+    keyword: "Kars Çıkışlı Konaklamalı Tur",
+    lead: "Kars çıkışlı konaklamalı Van turu.",
+  },
 };
+const tourSeo = (t) => (Object.hasOwn(TOUR_SEO, t.id) ? TOUR_SEO[t.id] : null);
 // "Konaklamalı Van Turu turu" veya "Günübirlik Batum · Günübirlik" gibi tekrarları önler.
 export function tourTitle(t) {
-  const seoName = TOUR_SEO[t.id]?.name || t.name;
-  const name = /\btur/i.test(lower(seoName)) ? seoName : `${seoName} turu`;
+  const seo = tourSeo(t),
+    renamed = seo && builtInDefaults(t.id)?.name !== t.name;
+  const name = renamed
+    ? `${t.name} · ${seo.keyword}`
+    : /\btur/i.test(lower(seo?.name || t.name))
+      ? seo?.name || t.name
+      : `${t.name} turu`;
   const duration = lower(name).includes(lower(t.duration)) ? "" : ` · ${t.duration}`;
   // Fiyatı henüz girilmemiş turda (price 0) başlığa tutar yazılmaz.
   return `${name}${duration}${t.price > 0 ? `, ${tl(t.price)}` : ""} | ${SITE}`;
@@ -461,7 +480,7 @@ export function pageMeta(path, base) {
       type: "product",
       title: tourTitle(tour),
       description: clip(
-        `${TOUR_SEO[tour.id]?.lead || `${tour.name} (${tour.duration}, ${tour.location}):`} ${tour.summary}${tour.price > 0 ? ` Kişi başı ${tl(tour.price)}'den başlayan fiyatlarla.` : ""}`,
+        `${tourSeo(tour)?.lead || `${tour.name} (${tour.duration}, ${tour.location}):`} ${tour.summary}${tour.price > 0 ? ` Kişi başı ${tl(tour.price)}'den başlayan fiyatlarla.` : ""}`,
       ),
       image: tour.image,
       lcp: tour.image,
