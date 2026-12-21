@@ -2303,6 +2303,52 @@
   font-size: 0.9rem;
 }
 
+/* Seferi olmayan işler (özel transfer, kiralık araç, online transfer): takvim çipi ve tablo */
+.rk-admin .calendar-chip.service-chip {
+  background: var(--ochre-wash);
+  border-left-color: var(--ochre);
+}
+.rk-admin .calendar-chip.service-chip:hover {
+  background: #f3e3c4;
+}
+.rk-admin .calendar-chip.service-chip.pending {
+  border-left-style: dashed;
+}
+.rk-admin .calendar-chip .service-icon {
+  flex: none;
+  align-self: center;
+  color: var(--ochre);
+}
+.rk-admin .calendar-chip .chip-service {
+  color: var(--muted);
+  font-size: 0.9em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rk-admin .calendar-chip .chip-pending {
+  background: var(--surface-2);
+  color: var(--muted);
+}
+.rk-admin .service-jobs {
+  margin: 24px 0;
+}
+.rk-admin .service-jobs h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+  font-size: 1rem;
+}
+.rk-admin .service-jobs h3 small {
+  color: var(--muted);
+  font-weight: 600;
+}
+.rk-admin .service-jobs td .text-link {
+  display: block;
+  margin-top: 4px;
+}
+
 /* Talep toplayan tarihler (sefer listesi, takvim, ön kayıt sekmesi) */
 .rk-admin .calendar-chip .chip-demand {
   background: var(--kp-red-wash, #fbe9e7);
