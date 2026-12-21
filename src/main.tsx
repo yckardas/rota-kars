@@ -251,6 +251,10 @@ function App() {
           <Route path="hesabim" element={<Account catalog={shown!} />} />
           <Route path="turlar" element={<Tours catalog={listed!} />} />
           <Route
+            path="gunubirlik-turlar"
+            element={<Tours key="gunubirlik" catalog={listed!} dayTrips />}
+          />
+          <Route
             path="turlar/:id"
             element={<TourDetail catalog={shown!} />}
           />

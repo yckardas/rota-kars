@@ -175,9 +175,19 @@ export const site: Record<string, string> = {
     "Hello, I’d like to plan a private tour.",
   "Özel turunuzu konuşalım": "Let’s talk about your private tour",
   // Turlar
-  "Bir sonraki rotanız.": "Your next route.",
-  "Kısa bir kaçamak, kışın peşinde bir gün veya yeni bir şehrin hikâyesi.":
-    "A short getaway, a day chasing winter, or the story of a new city.",
+  "Kars çıkışlı turlar.": "Tours from Kars.",
+  "Kars günübirlik turları.": "Day trips from Kars.",
+  "Sabah Kars’tan yola çıkar, akşam dönersiniz. Ani ve Çıldır Gölü, Sarıkamış, Batum ve daha fazlası tek günde.":
+    "Leave Kars in the morning, be back in the evening. Ani and Lake Çıldır, Sarıkamış, Batumi and more, each in a single day.",
+  "Kısa bir kaçamak, kışın peşinde bir gün veya yeni bir şehrin hikâyesi: Çıldır turundan Batum’a, bütün rotalarımız Kars’tan yola çıkar.":
+    "A short escape, a day chasing winter or the story of a new city: from Lake Çıldır to Batumi, every route starts in Kars.",
+  "Kars çıkışlı turlar: ": "Tours from Kars: ",
+  "Bütün rotalarımız Kars’tan yola çıkar. Ani Harabeleri ve Çıldır Gölü’nü tek günde birleştiren Çıldır turu, Sarıkamış, Batum ve Van gibi günübirlik turlar sabah başlar, akşam biter.":
+    "Every route starts in Kars. Day trips such as Ani and Lake Çıldır in a single day, Sarıkamış, Batumi and Van leave in the morning and are back by evening.",
+  "Kars çıkışlı günübirlik turlar": "Day trips from Kars",
+  "Kars çıkışlı bütün turlar": "All tours from Kars",
+  "Çıldır Gölü rehberi": "Lake Çıldır guide",
+  "Ani Harabeleri rehberi": "Ani ruins guide",
   "Bir rota veya şehir arayın": "Search for a route or city",
   "Tur ara": "Search tours",
   "1 rota sizi bekliyor.": "1 route awaits you.",

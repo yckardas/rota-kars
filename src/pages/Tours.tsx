@@ -10,11 +10,13 @@ import { filterTone, toneStyle } from "../lib/tone";
 import { CategoryBadges } from "../components/CategoryBadges";
 import { openFirst, placeName, searchKey } from "../lib/place";
 import { RequestForm } from "../components/RequestForm";
-export function Tours({ catalog }: { catalog: Catalog }) {
+// dayTrips: /gunubirlik-turlar açılış sayfası ("Kars günübirlik turları" aramaları için);
+// liste aynı, yalnız "Günübirlik" süzgeci seçili ve başlık ona göre gelir.
+export function Tours({ catalog, dayTrips = false }: { catalog: Catalog; dayTrips?: boolean }) {
   // Ana sayfa aramasında birden çok rota eşleşirse liste ?q= ile süzülmüş açılır.
   const [params] = useSearchParams();
   const [q, setQ] = useState(() => (params.get("q") || "").slice(0, 60)),
-    [category, setCategory] = useState("Tümü"),
+    [category, setCategory] = useState(dayTrips ? "Günübirlik" : "Tümü"),
     [filtered, setFiltered] = useState(false),
     // Listede olmayan rota için bireysel / özel tur talebi.
     [asking, setAsking] = useState(false),
@@ -38,11 +40,15 @@ export function Tours({ catalog }: { catalog: Catalog }) {
     <>
       {/* Renkli başlık bandı: başlık ve tür rozetleri; rozet seçimi aşağıdaki filtreyle aynıdır. */}
       <section className="page-intro container rk-tours-hero">
-        <h1>{t("Bir sonraki rotanız.")}</h1>
+        <h1>{t(dayTrips ? "Kars günübirlik turları." : "Kars çıkışlı turlar.")}</h1>
         <p>
-          {t(
-            "Kısa bir kaçamak, kışın peşinde bir gün veya yeni bir şehrin hikâyesi.",
-          )}
+          {dayTrips
+            ? t(
+                "Sabah Kars’tan yola çıkar, akşam dönersiniz. Ani ve Çıldır Gölü, Sarıkamış, Batum ve daha fazlası tek günde.",
+              )
+            : t(
+                "Kısa bir kaçamak, kışın peşinde bir gün veya yeni bir şehrin hikâyesi: Çıldır turundan Batum’a, bütün rotalarımız Kars’tan yola çıkar.",
+              )}
         </p>
         <CategoryBadges
           tours={catalog.tours}
