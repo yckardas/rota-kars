@@ -4,6 +4,8 @@ import { api, post } from "../../lib/api";
 import {
   currency,
   dateLabel,
+  REMINDER_DAY_OPTIONS,
+  reminderLabel,
   type Catalog,
   type Reservation,
 } from "../../lib/types";
@@ -85,6 +87,8 @@ export function CustomJobDialog({
     [destination, setDestination] = useState(cj?.destination || ""),
     [pax, setPax] = useState(String(job?.pax || 1)),
     [vehicle, setVehicle] = useState(cj?.vehicle || ""),
+    // Ekip bildirimi (yönetim uygulamasına): işten kaç gün önce; varsayılan 3.
+    [reminderDays, setReminderDays] = useState(cj?.reminderDays ?? 3),
     // Düzenlemede tutar indirimsiz bedeldir (subtotal); manuel indirim sunucuda düşülür.
     [amount, setAmount] = useState(
       job ? String((job.subtotal ?? job.total) / 100) : "",
@@ -203,6 +207,7 @@ export function CustomJobDialog({
       destination: destination.trim(),
       pax: people,
       vehicle: vehicle.trim(),
+      reminderDays,
       amount: total,
       paymentMode,
       name: name.trim(),
@@ -447,6 +452,17 @@ export function CustomJobDialog({
               maxLength={120}
               placeholder="Ör. 18 koltuklu VIP minibüs"
             />
+          </label>
+          <label className="field">
+            Ekip bildirimi
+            <select value={reminderDays} onChange={(e) => setReminderDays(Number(e.target.value))}>
+              {REMINDER_DAY_OPTIONS.map((d) => (
+                <option key={d} value={d}>
+                  {reminderLabel(d)}
+                </option>
+              ))}
+            </select>
+            <small className="muted">Yönetim uygulamasına, işin saatinden bu kadar önce.</small>
           </label>
         </div>
         <label className="field">

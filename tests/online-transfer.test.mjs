@@ -744,3 +744,35 @@ test("operasyon: gidiş-dönüş online transferin her bacağı kendi gününde 
   ).json;
   assert.deepEqual(plan.map((x) => x.id), [`${ref}:arrival`, `${ref}:departure`]);
 });
+
+test("ekip bildirimi: online transferin her bacağına genel ayardaki gün kadar önce", async (t) => {
+  const { call, enable, now, tick, store } = await fixture(t);
+  await enable();
+  const sent = [];
+  store.push.notifyAdmins = async (m) => {
+    sent.push(m);
+    return { sent: 1 };
+  };
+  assert.deepEqual((await call("/admin/service-reminders")).json, { transferDays: 3 });
+  assert.equal((await call("/admin/service-reminders", { transferDays: 6 })).status, 400);
+  assert.deepEqual((await call("/admin/service-reminders", { transferDays: 1 })).json, { transferDays: 1 });
+  const both = {
+    direction: "both",
+    arrival: legAt(now() + 48 * HOUR),
+    departure: legAt(now() + 120 * HOUR, "TK2735"),
+    pax: 3,
+  };
+  const created = await call("/transfers/reservations", booking(now(), both));
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  await store.db.update("reservations", { reference: created.json.reference }, { status: "confirmed", expires_at: null });
+  tick(23 * HOUR);
+  assert.equal(await store.serviceReminders.run(), 0);
+  tick(HOUR);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.match(sent[0].title, /^Yarın: Online transfer \(geliş\)/);
+  assert.match(sent[0].body, /Kars Harakani Havalimanı → Kars Otel, Faikbey Cad\. · uçuş\/sefer TK2734 · 3 kişi · Ayşe Yılmaz/);
+  tick(72 * HOUR);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.match(sent[1].title, /^Yarın: Online transfer \(dönüş\)/);
+  assert.equal(await store.serviceReminders.run(), 0, "ikinci kez gitmez");
+});

@@ -15,7 +15,7 @@ import {
   serviceFor,
 } from "./legal.mjs";
 import { pickupOf, pointLabel, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
-import { CUSTOM_JOB_TYPES, customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
+import { CUSTOM_JOB_TYPES, DEFAULT_REMINDER_DAYS, customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
 import { countryName } from "./passenger-id.mjs";
 import { buildXlsx } from "./xlsx.mjs";
 import { openInvoiceInfo } from "./invoice-info.mjs";
@@ -1830,6 +1830,8 @@ export async function createWorkflow(
             endTime: job.endTime || null,
             route: job.destination ? `${job.pickup} → ${job.destination}` : job.pickup || "",
             vehicle: job.vehicle || "",
+            // Ekip bildirimi: işten kaç gün önce (0 = yok). Online transferde genel ayar geçerli.
+            reminderDays: job.reminderDays ?? DEFAULT_REMINDER_DAYS,
           });
           continue;
         }
@@ -1850,6 +1852,7 @@ export async function createWorkflow(
               (l.type === "arrival" ? `${point} → ${b.address}` : `${b.address} → ${point}`) +
               (l.flight ? ` · ${b.point === "airport" ? "uçuş" : "sefer"} ${l.flight}` : ""),
             vehicle: b.bags ? `${b.bags} bagaj` : "",
+            reminderDays: null,
           });
         }
       }

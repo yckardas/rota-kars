@@ -24,6 +24,16 @@ export const CUSTOM_JOB_TYPES_EN = {
   other: "Other",
 };
 
+// Ekip hatırlatması (server/service-reminders.mjs): işten kaç gün önce yönetim uygulamasına
+// bildirim gider; 0 = bildirim yok.
+export const DEFAULT_REMINDER_DAYS = 3;
+export const REMINDER_DAY_OPTIONS = [0, 1, 2, 3, 4, 5, 7, 10, 14];
+export const reminderDaysSchema = () =>
+  z
+    .number()
+    .int()
+    .refine((n) => REMINDER_DAY_OPTIONS.includes(n), "Geçerli bir bildirim zamanı seçin.");
+
 // Seferi olmayan kayıt (online transfer ya da özel iş): tarih, saat ve alınış kaydın kendisinde.
 export const isService = (r) => r?.kind === "transfer" || r?.kind === "custom";
 
@@ -80,6 +90,8 @@ const fields = lazy(() =>
     notes: z.string().trim().max(500).optional(),
     customerNote: z.string().trim().max(500).optional(),
     lang: z.enum(["tr", "en"]).optional(),
+    // Ekip bildirimi: işten kaç gün önce (gönderilmezse açarken 3, düzenlemede kayıttaki).
+    reminderDays: reminderDaysSchema().optional(),
     // Şirket faturası bilgisi; düzenlemede gönderilmezse kayıttaki korunur.
     invoiceInfo: invoiceInfoSchema().optional(),
   }),
@@ -238,6 +250,8 @@ const recordFields = (input, pii, previous = null) => ({
     vehicle: input.vehicle || "",
     endDate: input.endDate || null,
     endTime: input.endTime || null,
+    reminderDays:
+      input.reminderDays ?? previous?.custom_job?.reminderDays ?? DEFAULT_REMINDER_DAYS,
   },
   service_date: input.startDate,
   service_time: input.startTime,
