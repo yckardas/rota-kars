@@ -25,9 +25,12 @@ export const birthDate = z
     },
     { message: "Geçerli bir doğum tarihi girin." },
   );
-// Konaklamalı tur (gece kalınan tur): doğum tarihi sitede zorunlu.
+// Konaklamalı tur (gece kalınan tur): doğum tarihi sitede zorunlu. Panelden eklenen
+// turlarda süre "2 gün · 1 gece" yerine "Konaklamalı" yazılabiliyor; kategori, süre ve
+// ad birlikte okunur.
 export const birthDateRequired = (tour) =>
-  Boolean(tour) && (tour.category === "Konaklamalı" || /gece/i.test(String(tour.duration || "")));
+  Boolean(tour) &&
+  [tour.category, tour.duration, tour.name].some((v) => /gece|konaklama/i.test(String(v || "")));
 export const passengerDetail = z
   .object({
     // Uyruk: ISO 3166-1 alfa-2 ülke kodu (U-ETDS bu kodu bekler), ör. "TR", "DE".

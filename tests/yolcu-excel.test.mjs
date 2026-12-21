@@ -141,6 +141,17 @@ const sheetRows = (xml) =>
     }, []),
   );
 
+test("konaklamalı tur kuralı: kategori, süre ya da adda gece/konaklama geçer", async () => {
+  const { birthDateRequired } = await import("../server/passenger-id.mjs");
+  assert.equal(birthDateRequired({ category: "Konaklamalı", duration: "2 gün · 1 gece", name: "Van" }), true);
+  assert.equal(birthDateRequired({ category: "Yurt dışı", duration: "3 gün · 2 gece", name: "Bakü" }), true);
+  // Panelden eklenen tur: süre alanında "Konaklamalı" yazıyor.
+  assert.equal(birthDateRequired({ category: "Yurt dışı", duration: "Konaklamalı", name: "Konaklamalı Batum Turu" }), true);
+  assert.equal(birthDateRequired({ category: "Yurt dışı", duration: "Günübirlik", name: "Günübirlik Batum" }), false);
+  assert.equal(birthDateRequired({ category: "Kültür ve Doğa", duration: "Günübirlik", name: "Tuzluca Tuz Mağarası" }), false);
+  assert.equal(birthDateRequired(undefined), false);
+});
+
 test("konaklamalı turda sitede doğum tarihi zorunlu, günübirlikte isteğe bağlı; şifreli saklanır, müşteriye dönmez", async (t) => {
   const { store, req, book } = await app(t);
   const day = (await store.listDepartures("ani-cildir"))[0],
