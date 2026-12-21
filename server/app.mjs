@@ -665,7 +665,7 @@ export function createApp(
     r.on("finish", () => {
       if (!q.admin || r.statusCode >= 400) return;
       const path = q.baseUrl + q.path;
-      const exported = /manifest|export|\.csv|\.pdf$/.test(path);
+      const exported = /manifest|export|\.csv|\.xlsx|\.pdf$/.test(path);
       if (q.method === "GET" && !exported) return;
       if (/\/api\/admin\/(login|logout)$/.test(path)) return;
       store.adminAuth

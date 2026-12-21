@@ -727,6 +727,36 @@ export function attachAdvancedApi(
       }).send(pdf);
     }),
   );
+  // Excel (.xlsx) yolcu listeleri: tek sefer ya da tarih aralığındaki bütün seferler
+  // (varsayılan bugün ve sonrası). Kişisel veri içerir; denetim kaydına "export" yazılır.
+  const sendXlsx = (r, { filename, buffer }) =>
+    r
+      .set({
+        "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Cache-Control": "no-store",
+      })
+      .send(buffer);
+  app.get(
+    "/api/admin/passengers.xlsx",
+    requireAdmin,
+    route(async (q, r) => {
+      const input = z
+        .object({
+          from: dateParam.optional(),
+          to: dateParam.optional(),
+          tourId: z.string().trim().max(80).optional(),
+        })
+        .refine((x) => !x.from || !x.to || x.from <= x.to, { message: "Başlangıç tarihi bitişten sonra olamaz." })
+        .parse({ ...q.query, from: q.query.from || undefined, to: q.query.to || undefined, tourId: q.query.tourId || undefined });
+      sendXlsx(r, await store.workflow.passengerWorkbook(input));
+    }),
+  );
+  app.get(
+    "/api/admin/departures/:id/passengers.xlsx",
+    requireAdmin,
+    route(async (q, r) => sendXlsx(r, await store.workflow.passengerWorkbook({ departureId: q.params.id }))),
+  );
   app.get(
     "/api/admin/departures/:id/passengers.csv",
     requireAdmin,
