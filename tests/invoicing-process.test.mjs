@@ -1,8 +1,11 @@
-// Fatura işleyicisi: kuyruktaki kaydı sahte NES'e gönderir, geçici hatada yeniden dener,
-// NES'te zaten olan belgeyi sahiplenir (ikinci yükleme yok), taslakları yoklar ve kaydı
-// kaçan rezervasyonları tarar. Sahte NES, openStore'un nesFetch seçeneğiyle verilir.
+// Fatura işleyicisi: online (kart) ödeme başına kuyruk kaydını sahte NES'e gönderir (tutar
+// ödemenin tutarı), geçici hatada yeniden dener, NES'te zaten olan belgeyi sahiplenir (ikinci
+// yükleme yok), taslakları yoklar, iade edilen ya da tahsilat kaydı kaybolan ödemenin kaydını
+// kapatır ve kaydı kaçan kart ödemelerini tarar. Sahte NES, openStore'un nesFetch seçeneğiyle
+// verilir.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { openStore } from "../server/store.mjs";
 import { invoiceUuid } from "../server/invoice-ubl.mjs";
 import { VAT_KEYS } from "../server/invoice-amounts.mjs";
@@ -16,6 +19,9 @@ const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const SELLER_VKN = "7351872966";
+const CARD = "online:vakifbank";
+const VOID_NOTE = "Ödeme kaydı bulunamadı";
+const REFUNDED_NOTE = "Ödeme faturalanmadan iade edildi";
 const GB = "urn:mail:defaultgb@rotakarsturizm.example";
 const VAT = Object.fromEntries(
   VAT_KEYS.map((k) => [
@@ -46,6 +52,18 @@ const json = (status, body) =>
 const tag = (xml, name) =>
   new RegExp(`<${name}(?: [^>]*)?>([^<]*)</${name}>`).exec(xml)?.[1] ?? null;
 const uuidOf = (xml) => tag(xml, "cbc:UUID");
+/** Rezervasyonun son kart ödemesi (tahsilat kaydı). */
+const cardOf = (r) =>
+  r.ledger
+    .filter((p) => p.kind === "payment" && p.method.startsWith("online:"))
+    .at(-1);
+/** XML'deki kalemlerin KDV dahil tutarları (kuruş): LineExtensionAmount + TaxAmount. */
+const lineTotals = (xml) =>
+  [...xml.matchAll(/<cac:InvoiceLine>(.*?)<\/cac:InvoiceLine>/g)].map(
+    ([, line]) =>
+      Math.round(Number(tag(line, "cbc:LineExtensionAmount")) * 100) +
+      Math.round(Number(tag(line, "cbc:TaxAmount")) * 100),
+  );
 
 /**
  * Bellek içi NES: yüklenen belgeyi UUID'siyle tutar, find (liste ve taslak), mükellef ve
@@ -234,10 +252,16 @@ async function setup(t, { key = true, nesEnv = "test" } = {}) {
   });
   await s.invoicing.saveSettings({ mode: "draft", vat: VAT }, OWNER);
   now += MINUTE;
-  // Panelden tam tahsilatla açılan rezervasyon: koltuk başı 1.500,00 TL, commit sonrası kuyrukta.
+  // Panelden açılıp tamamı kartla (ödeme bağlantısı) ödenen rezervasyon: koltuk başı 1.500,00
+  // TL; kart ödemesinin kaydı commit sonrası kuyrukta. method ile nakit/havale/POS da verilebilir.
   const book = (
     seats,
-    { name = "Ayşe Nur Yılmaz", email = "ayse@example.com" } = {},
+    {
+      name = "Ayşe Nur Yılmaz",
+      email = "ayse@example.com",
+      amount = 150000 * seats.length,
+      method = CARD,
+    } = {},
   ) =>
     s.adminReserve(
       {
@@ -249,12 +273,24 @@ async function setup(t, { key = true, nesEnv = "test" } = {}) {
         passengers: seats.map((n) => "Yolcu " + n),
         paymentMode: "full",
         notes: "",
-        confirm: true,
-        payment: { amount: 150000 * seats.length, method: "cash" },
+        confirm: amount >= 150000 * seats.length,
+        payment: { amount, method },
       },
       AGENT,
     );
-  const record = (r) => s.invoicing.recordFor(r.id);
+  // Sonraki tahsilat ya da iade: kartla (sanal POS) ya da panelden elle; güncel rezervasyon döner.
+  const pay = (r, amount, { method = CARD, kind = "payment" } = {}) =>
+    s.workflow.payment(r.reference, {
+      amount,
+      method,
+      kind,
+      ...(method.startsWith("online:")
+        ? { externalReference: "VB-" + randomUUID() }
+        : { by: AGENT }),
+    });
+  // Rezervasyonun kayıtları (ödeme anına göre) ve son kaydı.
+  const records = (r) => s.invoicing.recordsFor(r.id);
+  const record = async (r) => (await records(r)).at(-1) ?? null;
   const setCompany = (r, info) =>
     s.db.update(
       "reservations",
@@ -275,6 +311,8 @@ async function setup(t, { key = true, nesEnv = "test" } = {}) {
     d,
     nes,
     book,
+    pay,
+    records,
     record,
     setCompany,
     problems,
@@ -292,7 +330,7 @@ test("anahtar yokken dry olur, NES çağrılmaz", async (t) => {
   assert.equal(rec.status, "dry");
   assert.equal(rec.doc_type, "earsiv");
   assert.equal(rec.billed_total, null);
-  assert.equal(rec.billed_key, null);
+  assert.ok(!("billed_key" in rec));
   assert.equal(rec.issued_at, null);
   assert.deepEqual(
     rec.lines.map((l) => [l.name, l.gross, l.rate, l.net, l.vat]),
@@ -309,10 +347,13 @@ test("anahtar yokken dry olur, NES çağrılmaz", async (t) => {
 test("bireysel e-Arşiv test ortamında taslak yüklenir ve draft olur", async (t) => {
   const { s, nes, book, record, now, problems } = await setup(t);
   const r = await book([1]);
+  const queued = await record(r);
+  assert.equal(queued._id, `test:pay:${cardOf(r).id}`);
+  assert.equal(queued.payment_amount, 150000);
   // Kayıt kuyruğa girdiği anki modu taşır; yükleme kipi yükleme anındaki ayar ve ortamdan
   // hesaplanır: test ortamında her zaman taslak.
-  await s.db.update("invoices", { _id: `test:${r.id}` }, { mode: "direct" });
-  // Elle kesilmiş ve açılıştan önceki kayıtlar hiç işlenmez.
+  await s.db.update("invoices", { _id: queued._id }, { mode: "direct" });
+  // Elle kesilmiş ve açılıştan önceki (eski, rezervasyon başı) kayıtlar hiç işlenmez.
   for (const status of ["manual_issued", "pre_launch"])
     await s.db.insert("invoices", `test:other-${status}`, {
       reservation_id: `other-${status}`,
@@ -344,7 +385,7 @@ test("bireysel e-Arşiv test ortamında taslak yüklenir ve draft olur", async (
   assert.equal(tag(up.xml, "cbc:ProfileID"), "EARSIVFATURA");
   // Belge numarası yerine NES'teki varsayılan seri öneki gider; numarayı NES verir.
   assert.equal(tag(up.xml, "cbc:ID"), "RKA");
-  assert.equal(uuidOf(up.xml), invoiceUuid(r.id, "test"));
+  assert.equal(uuidOf(up.xml), invoiceUuid(cardOf(r).id, "test"));
   assert.equal(tag(up.xml, "cbc:PayableAmount"), "1500.00");
   // Fatura tarihi yükleme anıdır (İstanbul saati).
   assert.equal(tag(up.xml, "cbc:IssueDate"), "2026-10-17");
@@ -384,7 +425,7 @@ test("bireysel e-Arşiv test ortamında taslak yüklenir ve draft olur", async (
   assert.equal(rec.mode, "draft");
   assert.equal(rec.number, null);
   assert.equal(rec.billed_total, 150000);
-  assert.equal(rec.billed_key, "150000:false");
+  assert.ok(!("billed_key" in rec));
   assert.equal(rec.issued_at, uploadedAt);
   assert.equal(rec.attempts, 1);
   assert.equal(rec.last_error, null);
@@ -393,7 +434,7 @@ test("bireysel e-Arşiv test ortamında taslak yüklenir ve draft olur", async (
   assert.equal(nes.emails.length, 0);
   assert.equal((await problems()).length, 0);
   assert.equal(
-    (await s.invoicing.recordFor("other-pre_launch")).status,
+    (await s.db.one("invoices", { _id: "test:other-pre_launch" })).status,
     "pre_launch",
   );
 });
@@ -410,7 +451,8 @@ test("canlıda direkt mod yükleme anındaki ayardan okunur; imza yoklanınca e-
   assert.match(up.url, /^https:\/\/api\.nes\.com\.tr\/earchive\//);
   assert.equal(up.form.IsDirectSend, "true");
   let rec = await record(r);
-  assert.equal(rec._id, `production:${r.id}`);
+  assert.equal(rec._id, `production:pay:${cardOf(r).id}`);
+  assert.equal(rec.uuid, invoiceUuid(cardOf(r).id, "production"));
   assert.equal(rec.status, "issued");
   assert.equal(rec.mode, "direct");
   assert.equal(rec.signed, false);
@@ -464,7 +506,6 @@ test("yükleme zaman aşımı sonra yeniden deneme belgeyi find ile sahiplenir, 
   assert.equal(rec.status, "draft");
   assert.equal(rec.attempts, 2);
   assert.equal(rec.billed_total, 150000);
-  assert.equal(rec.billed_key, "150000:false");
   assert.equal(rec.last_error, null);
   assert.equal(nes.uploads().length, 1, "ikinci yükleme yok");
 
@@ -482,7 +523,9 @@ test("yükleme zaman aşımı sonra yeniden deneme belgeyi find ile sahiplenir, 
   assert.equal(rec.status, "draft");
   assert.equal(rec.billed_total, 150000);
   const uploadsOf = (r) =>
-    nes.uploads().filter((c) => uuidOf(c.xml) === invoiceUuid(r.id, "test"));
+    nes
+      .uploads()
+      .filter((c) => uuidOf(c.xml) === invoiceUuid(cardOf(r).id, "test"));
   assert.equal(uploadsOf(b).length, 1);
 
   // İşleyici yükleme sırasında durdu (kira süresi doldu): kayıt yeniden alınır, belge sahiplenilir.
@@ -491,7 +534,7 @@ test("yükleme zaman aşımı sonra yeniden deneme belgeyi find ile sahiplenir, 
     await real();
     await s.db.update(
       "invoices",
-      { _id: `test:${c.id}` },
+      { _id: `test:pay:${cardOf(c).id}` },
       { lease_token: "eski-isleyici" },
     );
     return json(200, { uuid: uuidOf(call.xml), documentNumber: "" });
@@ -557,11 +600,10 @@ test("kalıcı yükleme hatasından sonraki NES araması hata verirse kayıt fai
   assert.equal(nes.uploads().length, 2);
 });
 
-test("NES'teki belgenin tutarı farklıysa sahiplenilir, uyarı yazılır ve düzeltme bildirimi gider", async (t) => {
-  // Düzeltme ve faturasız tahsilat uyarıları yalnız canlıda gider.
+test("NES'teki belgenin tutarı farklıysa sahiplenilir ve uyarı yazılır", async (t) => {
   const { s, nes, book, record } = await setup(t, { nesEnv: "production" });
   const r = await book([1]);
-  const uuid = invoiceUuid(r.id, "production");
+  const uuid = invoiceUuid(cardOf(r).id, "production");
   nes.docs.set(uuid, {
     uuid,
     docType: "earsiv",
@@ -575,16 +617,10 @@ test("NES'teki belgenin tutarı farklıysa sahiplenilir, uyarı yazılır ve dü
   const rec = await record(r);
   assert.equal(rec.status, "draft");
   assert.equal(rec.billed_total, 140000);
-  assert.equal(rec.billed_key, "140000:false");
   assert.match(
     rec.last_error,
-    /NES'teki fatura tutarı rezervasyon tutarından farklı/,
+    /NES'teki fatura tutarı ödeme tutarından farklı/,
   );
-  const corrections = (await s.db.find("notification_outbox", {})).filter(
-    (m) => m.kind === "agency_invoice_correction",
-  );
-  assert.equal(corrections.length, 1);
-  assert.ok(corrections[0].body.includes("Faturada 1.400,00 TL var"));
 });
 
 test("mükellef şirket efatura yoluna etiketle gider; mükellef olmayan earsiv", async (t) => {
@@ -729,7 +765,7 @@ test("mükellef sorgusu 500 üç kez: manual, hiçbir belge yüklenmez", async (
   const [alert] = await problems();
   assert.equal(
     alert.dedupe_key,
-    `agency:ekip@rotakars.test:invoice:test:${r.reference}:manual:3`,
+    `agency:ekip@rotakars.test:invoice:test:${r.reference}:${cardOf(r).id}:manual:3`,
   );
   assert.match(alert.subject, new RegExp(r.reference));
   assert.ok(alert.body.includes(LOOKUP_FAILED));
@@ -780,7 +816,7 @@ test("422 doğrulama hatası failed ve NES mesajı last_error'da, anahtar yok", 
   const [alert] = await problems();
   assert.equal(
     alert.dedupe_key,
-    `agency:ekip@rotakars.test:invoice:test:${r.reference}:failed:1`,
+    `agency:ekip@rotakars.test:invoice:test:${r.reference}:${cardOf(r).id}:failed:1`,
   );
   assert.ok(alert.body.includes("Alıcı adresi eksik"));
   assert.ok(!JSON.stringify(await problems()).includes(KEY));
@@ -830,50 +866,237 @@ test("geçici hatalar 24 saat sonra failed", async (t) => {
   assert.equal(nes.uploads().length, rec.attempts);
 });
 
-test("kuyruktayken toplam artınca kayıt silinir, eski tutarla belge gitmez", async (t) => {
-  const { s, nes, book, record } = await setup(t);
+test("iki kart ödemesi iki belge üretir: tutarlar ödemelerin, UUID'ler farklı", async (t) => {
+  const { s, nes, book, pay, records, advance } = await setup(t);
+  // Kapora kartla, kalan da kartla: her ödemenin ayrı kaydı ve belgesi.
+  const r = await book([1], { amount: 45000 });
+  advance(MINUTE);
+  const paid = await pay(r, 105000);
+  const payments = paid.ledger.filter((p) => p.kind === "payment");
+  assert.deepEqual(
+    (await records(r)).map((x) => [x.payment_id, x.payment_amount, x.status]),
+    [
+      [payments[0].id, 45000, "queued"],
+      [payments[1].id, 105000, "queued"],
+    ],
+  );
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 2 });
+  const byUuid = new Map(
+    nes.uploads().map((c) => [uuidOf(c.xml), tag(c.xml, "cbc:PayableAmount")]),
+  );
+  assert.deepEqual(
+    payments.map((p) => byUuid.get(invoiceUuid(p.id, "test"))),
+    ["450.00", "1050.00"],
+  );
+  assert.equal(byUuid.size, 2);
+  const after = await records(r);
+  assert.deepEqual(
+    after.map((x) => [x.status, x.billed_total, x.uuid]),
+    payments.map((p) => ["draft", Number(p.amount), invoiceUuid(p.id, "test")]),
+  );
+  assert.equal(nes.uploads().length, 2);
+});
+
+test("nakit, havale ve POS tahsilatı kayıt açmaz, yükleme yapmaz; karışık ödemede yalnız kart kısmı", async (t) => {
+  const { s, nes, book, pay, records } = await setup(t);
+  const cash = await book([1], { method: "cash" }),
+    eft = await book([2], { method: "bank_transfer" }),
+    pos = await book([3], { method: "pos" });
+  await s.invoicing.sweep();
+  for (const r of [cash, eft, pos]) assert.deepEqual(await records(r), []);
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 0 });
+  assert.equal(nes.calls.length, 0);
+  // Kapora nakit, kalan kartla: yalnız kart ödemesi faturalanır.
+  const mixed = await book([4], { amount: 45000, method: "cash" });
+  await pay(mixed, 105000);
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 1 });
+  const [up] = nes.uploads();
+  assert.equal(tag(up.xml, "cbc:PayableAmount"), "1050.00");
+  assert.deepEqual(
+    (await records(mixed)).map((x) => [x.payment_amount, x.status]),
+    [[105000, "draft"]],
+  );
+});
+
+test("toplam artsa da kart ödemesi kendi tutarıyla kesilir; kalem payları ödemeye eşit", async (t) => {
+  const { s, nes, book, pay, records, advance } = await setup(t);
   const r = await book([1]);
   await s.workflow.addExtra(
     r.reference,
     { type: "other", label: "Müze girişi", amount: 20000 },
     { by: AGENT },
   );
-  // consider kuyruktaki kayda dokunmaz; işleyici rezervasyonu yeniden okur.
-  assert.equal((await record(r)).status, "queued");
+  // Toplam 1.700,00 TL; kart ödemesinin kaydı kuyrukta kalır, tutarı ödemeninkidir.
   assert.deepEqual(await s.invoicing.processBatch(), { processed: 1 });
-  assert.equal(await record(r), null);
-  assert.equal(nes.calls.length, 0);
-  // Fark ödenince yeni toplamla kesilir.
-  await s.workflow.payment(r.reference, {
-    amount: 20000,
-    method: "cash",
-    by: AGENT,
-  });
-  assert.equal((await record(r)).status, "queued");
-  await s.invoicing.processBatch();
-  const [up] = nes.uploads();
-  assert.equal(tag(up.xml, "cbc:PayableAmount"), "1700.00");
-  const rec = await record(r);
+  const [first] = nes.uploads();
+  assert.equal(tag(first.xml, "cbc:PayableAmount"), "1500.00");
+  // 1.500 × 1.500/1.700 = 1.323,529…; 1.500 × 200/1.700 = 176,470…; artan kuruş sondaki kaleme.
+  assert.deepEqual(lineTotals(first.xml), [132352, 17648]);
+  const [rec] = await records(r);
   assert.equal(rec.status, "draft");
-  assert.equal(rec.billed_total, 170000);
-  assert.equal(rec.billed_key, "170000:false");
+  assert.equal(rec.billed_total, 150000);
+  assert.deepEqual(
+    rec.lines.map((l) => [l.name, l.gross, l.net + l.vat]),
+    [
+      ["Tur hizmeti", 132352, 132352],
+      ["Müze girişi", 17648, 17648],
+    ],
+  );
+  // Fark kartla ödenince ikinci belge kesilir; payları yine ödemeye eşit.
+  advance(MINUTE);
+  await pay(r, 20000);
+  await s.invoicing.processBatch();
+  const second = nes.uploads()[1];
+  assert.equal(tag(second.xml, "cbc:PayableAmount"), "200.00");
+  assert.deepEqual(lineTotals(second.xml), [17647, 2353]);
+  assert.deepEqual(
+    (await records(r)).map((x) => [x.status, x.billed_total]),
+    [
+      ["draft", 150000],
+      ["draft", 20000],
+    ],
+  );
 });
 
-test("kuyruktayken iptal edilen rezervasyonun kaydı silinir, alıkonan tahsilat uyarısı gider", async (t) => {
-  const { s, nes, book, record } = await setup(t, { nesEnv: "production" });
-  const r = await book([1]);
-  await s.workflow.cancel(r.reference);
-  const unbilled = async () =>
-    (await s.db.find("notification_outbox", {})).filter(
-      (m) => m.kind === "agency_invoice_unbilled",
-    );
-  assert.equal((await record(r)).status, "queued");
-  assert.equal((await unbilled()).length, 0);
+test("payı 0 olan kalem yazılmaz; ödeme toplamı aşarsa failed ve Türkçe mesaj", async (t) => {
+  const { s, nes, book, pay, record, problems } = await setup(t);
+  const r = await book([1], { amount: 45000, method: "cash" });
+  await s.workflow.addExtra(
+    r.reference,
+    { type: "other", label: "Müze girişi", amount: 20000 },
+    { by: AGENT },
+  );
+  // 0,01 TL'lik kart ödemesi: ana kalemin payı 0, kuruş sondaki kaleme.
+  const small = await pay(r, 1);
   await s.invoicing.processBatch();
-  assert.equal(await record(r), null);
+  const [up] = nes.uploads();
+  assert.equal(tag(up.xml, "cbc:PayableAmount"), "0.01");
+  assert.deepEqual(lineTotals(up.xml), [1]);
+  assert.match(up.xml, /<cbc:Name>Müze girişi<\/cbc:Name>/);
+  assert.doesNotMatch(up.xml, /Tur hizmeti/);
+  let rec = await record(small);
+  assert.equal(rec.status, "draft");
+  assert.deepEqual(
+    rec.lines.map((l) => [l.name, l.gross]),
+    [["Müze girişi", 1]],
+  );
+
+  // Kart ödemesinden sonra toplam ödemenin altına indi: belge kesilmez.
+  const big = await book([2]);
+  await s.db.update("reservations", { _id: big.id }, { total: 100000 });
+  await s.invoicing.processBatch();
+  rec = await record(big);
+  assert.equal(rec.status, "failed");
+  assert.equal(rec.last_error, "Ödeme rezervasyon toplamını aşıyor");
+  assert.equal(nes.uploads().length, 1);
+  assert.equal((await problems()).length, 1);
+
+  // Tutarı bozuk kayıt (0): belge kesilmez.
+  const zero = await book([3]);
+  await s.db.update(
+    "invoices",
+    { _id: (await record(zero))._id },
+    { payment_amount: 0 },
+  );
+  await s.invoicing.processBatch();
+  rec = await record(zero);
+  assert.equal(rec.status, "failed");
+  assert.equal(rec.last_error, "Ödeme tutarı geçersiz");
+  assert.equal(nes.uploads().length, 1);
+});
+
+test("işlenmeden önce tamamen iade edilen ödeme refunded olur, belge kesilmez, yeniden açılmaz", async (t) => {
+  const { s, nes, book, pay, records, record, advance } = await setup(t);
+  const r = await book([1], { amount: 45000 });
+  await pay(r, 45000, { kind: "refund" });
+  assert.equal((await record(r)).status, "queued");
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 1 });
+  let rec = await record(r);
+  assert.equal(rec.status, "refunded");
+  assert.equal(rec.last_error, REFUNDED_NOTE);
+  assert.equal(rec.lease_until, 0);
+  assert.equal(rec.lease_token, null);
   assert.equal(nes.calls.length, 0);
-  const [alert] = await unbilled();
-  assert.ok(alert.body.includes("Faturasız tahsilat: 1.500,00 TL"));
+  // consider ve tarama kaydı yeniden açmaz; işleyici bir daha almaz.
+  await s.invoicing.consider(r.reference);
+  await s.invoicing.sweep();
+  assert.deepEqual(
+    (await records(r)).map((x) => x.status),
+    ["refunded"],
+  );
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 0 });
+  // Yeniden kartla ödenen tutar faturalanır: önceki iade, iade edilen ödemeye sayılmıştır.
+  advance(MINUTE);
+  await pay(r, 45000);
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 1 });
+  assert.deepEqual(
+    (await records(r)).map((x) => x.status),
+    ["refunded", "draft"],
+  );
+  assert.equal(tag(nes.uploads()[0].xml, "cbc:PayableAmount"), "450.00");
+  // Kısmi iade: ödemenin tamamı faturalanır.
+  const partial = await book([2]);
+  await pay(partial, 50000, { kind: "refund" });
+  await s.invoicing.processBatch();
+  rec = await record(partial);
+  assert.equal(rec.status, "draft");
+  assert.equal(rec.billed_total, 150000);
+  assert.equal(tag(nes.uploads()[1].xml, "cbc:PayableAmount"), "1500.00");
+});
+
+test("tahsilat kaydı ya da rezervasyon silinen ödeme void olur, belge kesilmez, yeniden açılmaz", async (t) => {
+  const { s, nes, book, records, record } = await setup(t);
+  const r = await book([1]);
+  await s.db.remove("payment_ledger", { _id: cardOf(r).id });
+  const gone = await book([2]);
+  await s.db.remove("reservations", { _id: gone.id });
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 2 });
+  for (const x of [r, gone]) {
+    const rec = await record(x);
+    assert.equal(rec.status, "void");
+    assert.equal(rec.last_error, VOID_NOTE);
+    assert.equal(rec.lease_until, 0);
+  }
+  assert.equal(nes.calls.length, 0);
+  await s.invoicing.consider(r.reference);
+  await s.invoicing.sweep();
+  assert.deepEqual(
+    (await records(r)).map((x) => x.status),
+    ["void"],
+  );
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 0 });
+});
+
+test("eski (rezervasyon başı, payment_id'siz) kuyruk kaydı hiç işlenmez", async (t) => {
+  const { s, nes, book, now } = await setup(t);
+  const r = await book([1], { method: "cash" });
+  const legacy = (id, status) =>
+    s.db.insert("invoices", id, {
+      reservation_id: r.id,
+      reference: r.reference,
+      env: "test",
+      uuid: invoiceUuid(r.id, "test"),
+      status,
+      attempts: 0,
+      first_at: now(),
+      next_attempt_at: 0,
+      lease_until: 0,
+      lease_token: null,
+      created_at: now(),
+    });
+  // Kayan dağıtımda eski konteynerin açtığı kuyruk kaydı ve kirası dolmuş gönderim.
+  await legacy(`test:${r.id}`, "queued");
+  await legacy("test:legacy-sending", "sending");
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 0 });
+  assert.equal(nes.calls.length, 0);
+  assert.equal(
+    (await s.db.one("invoices", { _id: `test:${r.id}` })).status,
+    "queued",
+  );
+  assert.equal(
+    (await s.db.one("invoices", { _id: "test:legacy-sending" })).attempts,
+    0,
+  );
 });
 
 test("taslak NES'te gönderilince issued ve numara okunur; silinince manual", async (t) => {
@@ -962,7 +1185,7 @@ test("NES hesabı VKN'si farklıysa failed", async (t) => {
   assert.equal((await problems()).length, 1);
 });
 
-test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAKARTI; panel rezervasyonunda EXT_* yok", async (t) => {
+test("siteden kartla ödenen rezervasyonda her belge internet satışı ve kendi ödeme tarihiyle; panel rezervasyonunda EXT_* yok", async (t) => {
   const { s, d, nes, book, advance } = await setup(t);
   const site = async (seat, name) => {
     const h = await s.hold(d.id, [seat]);
@@ -978,9 +1201,9 @@ test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAK
   const card = await site(5, "Can Demir"),
     eft = await site(6, "Ece Kaya");
   advance(MINUTE);
-  // 2026-10-17 06:02 UTC = 09:02 İstanbul
+  // 2026-10-17 06:02 UTC = 09:02 İstanbul: kapora kartla.
   await s.workflow.payment(card.reference, {
-    amount: card.total,
+    amount: 45000,
     method: "online:vakifbank",
     externalReference: "VB-1",
   });
@@ -988,6 +1211,13 @@ test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAK
     amount: eft.total,
     method: "bank_transfer",
     by: AGENT,
+  });
+  // Ertesi gün kalan kartla; ilk ödeme ancak şimdi işlenir.
+  advance(DAY);
+  const paid = await s.workflow.payment(card.reference, {
+    amount: card.total - 45000,
+    method: "online:vakifbank",
+    externalReference: "VB-2",
   });
   const panel = await book([1]);
   await s.invoicing.processBatch();
@@ -997,20 +1227,35 @@ test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAK
     new RegExp(
       `<cac:AdditionalDocumentReference><cbc:ID>([^<]*)</cbc:ID><cbc:IssueDate>[^<]*</cbc:IssueDate><cbc:DocumentTypeCode>${code}</cbc:DocumentTypeCode>`,
     ).exec(xml)?.[1] ?? null;
-  const web = xmlOf(card);
-  assert.equal(ref(web, "SEND_TYPE"), "ELEKTRONIK");
-  assert.equal(ref(web, "EXT_IS_ONLINE_SALE"), ".");
-  assert.equal(ref(web, "EXT_ONLINE_STORE_URL"), "https://rotakars.test");
-  assert.equal(ref(web, "EXT_PAYMENT_METHOD"), "KREDIKARTI/BANKAKARTI");
-  assert.equal(ref(web, "EXT_PAYMENT_DATE"), "2026-10-17");
-  assert.equal(tag(web, "cbc:PaymentMeansCode"), "48");
-  // GİB internet satışı: hizmeti veren (satıcı) taşıyıcı, hizmet (sefer) tarihi gönderim tarihi.
-  assert.equal(tag(web, "cbc:ActualDespatchDate"), d.date);
-  assert.match(
-    web,
-    /<cac:CarrierParty><cac:PartyIdentification><cbc:ID schemeID="VKN">/,
+  const [deposit, rest] = paid.ledger
+    .filter((p) => p.kind === "payment")
+    .map(
+      (p) =>
+        nes.uploads().find((c) => uuidOf(c.xml) === invoiceUuid(p.id, "test"))
+          .xml,
+    );
+  for (const web of [deposit, rest]) {
+    assert.equal(ref(web, "SEND_TYPE"), "ELEKTRONIK");
+    assert.equal(ref(web, "EXT_IS_ONLINE_SALE"), ".");
+    assert.equal(ref(web, "EXT_ONLINE_STORE_URL"), "https://rotakars.test");
+    assert.equal(ref(web, "EXT_PAYMENT_METHOD"), "KREDIKARTI/BANKAKARTI");
+    assert.equal(tag(web, "cbc:PaymentMeansCode"), "48");
+    assert.equal(tag(web, "cbc:IssueDate"), "2026-10-18");
+    // GİB internet satışı: hizmeti veren (satıcı) taşıyıcı, hizmet (sefer) tarihi gönderim tarihi.
+    assert.equal(tag(web, "cbc:ActualDespatchDate"), d.date);
+    assert.match(
+      web,
+      /<cac:CarrierParty><cac:PartyIdentification><cbc:ID schemeID="VKN">/,
+    );
+  }
+  // Ödeme tarihi her belgede o ödemenin anıdır.
+  assert.equal(ref(deposit, "EXT_PAYMENT_DATE"), "2026-10-17");
+  assert.equal(ref(rest, "EXT_PAYMENT_DATE"), "2026-10-18");
+  assert.equal(tag(deposit, "cbc:PayableAmount"), "450.00");
+  // Havaleyle ödenen site rezervasyonu faturalanmaz.
+  assert.ok(
+    !nes.uploads().some((c) => c.form.SourceAppRecordId === eft.reference),
   );
-  assert.equal(ref(xmlOf(eft), "EXT_PAYMENT_METHOD"), "EFT/HAVALE");
   const agency = xmlOf(panel);
   assert.doesNotMatch(agency, /<cac:Delivery>/);
   assert.equal(ref(agency, "SEND_TYPE"), "ELEKTRONIK");
@@ -1021,54 +1266,13 @@ test("siteden ödenen kartlı rezervasyonda EXT_PAYMENT_METHOD KREDIKARTI/BANKAK
   assert.doesNotMatch(agency, /PaymentMeans/);
 });
 
-test("duraklamadan dönüşte kuyruktaki yüklenmemiş kayıt pre_launch olur; yüklemesi başlamış olan sahiplenilir", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t);
-  const route = "POST /earchive/v1/uploads/document";
-  // started: yükleme yapıldı, yanıt kayboldu (uploaded_at yazılı, kayıt kuyrukta).
-  const started = await book([2]);
-  nes.on(route, async (real) => {
-    await real();
-    throw new TypeError("fetch failed");
-  });
-  await s.invoicing.processBatch();
-  assert.ok((await record(started)).uploaded_at);
-  // waiting: kuyruğa girdi, henüz işlenmedi.
-  const waiting = await book([1]);
-  const queued = await record(waiting);
-  assert.equal(queued.status, "queued");
-  // Duraklama: kapalıyken faturalar elle kesilir; sonra yeniden açılır.
-  advance(MINUTE);
-  await s.invoicing.saveSettings({ mode: "off", vat: VAT }, OWNER);
-  advance(HOUR);
-  await s.invoicing.saveSettings({ mode: "draft", vat: VAT }, OWNER);
-  const paused = await record(waiting);
-  assert.equal(paused.status, "pre_launch");
-  assert.equal(paused.billed_total, 150000);
-  assert.equal(paused.billed_key, "150000:false");
-  assert.equal(paused.created_at, queued.created_at);
-  assert.equal(
-    paused.note,
-    "Duraklama sırasında elle faturalandığı varsayıldı",
-  );
-  assert.equal((await record(started)).status, "queued");
-  // İşleyici pre_launch kayda dokunmaz; yüklemesi başlamış olanı find ile sahiplenir.
-  advance(MINUTE);
-  await s.invoicing.processBatch();
-  assert.equal((await record(waiting)).status, "pre_launch");
-  assert.equal((await record(started)).status, "draft");
-  const uploadsOf = (r) =>
-    nes.uploads().filter((c) => uuidOf(c.xml) === invoiceUuid(r.id, "test"));
-  assert.equal(uploadsOf(waiting).length, 0);
-  assert.equal(uploadsOf(started).length, 1);
-});
-
 const outboxOf = async (s, kind) =>
   (await s.db.find("notification_outbox", {})).filter(
     (m) => m.kind === "agency_" + kind,
   );
 
-test("yanıtı kaybolan yüklemeden sonra iptal edilirse belge sahiplenilir, düzeltme uyarısı gider", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t, {
+test("yanıtı kaybolan yüklemeden sonra ödeme iade edilirse belge find ile sahiplenilir, iade uyarısı gider", async (t) => {
+  const { s, nes, book, pay, record, advance } = await setup(t, {
     nesEnv: "production",
   });
   const r = await book([1]);
@@ -1078,34 +1282,33 @@ test("yanıtı kaybolan yüklemeden sonra iptal edilirse belge sahiplenilir, dü
   });
   await s.invoicing.processBatch();
   assert.ok((await record(r)).uploaded_at);
-  await s.workflow.cancel(r.reference);
-  // NES'e o an ulaşılamazsa kayıt silinmez, yeniden denenir.
+  await pay(r, 150000, { kind: "refund" });
+  // NES'e o an ulaşılamazsa kayıt kapanmaz, yeniden denenir.
   nes.on("GET /earchive/v1/invoices", () => json(503, {}));
   advance(MINUTE);
   await s.invoicing.processBatch();
   let rec = await record(r);
   assert.equal(rec.status, "queued");
   assert.match(rec.last_error, /yeniden denenecek \(HTTP 503\)/);
+  assert.equal((await outboxOf(s, "invoice_refund")).length, 0);
   advance(5 * MINUTE);
   await s.invoicing.processBatch();
   rec = await record(r);
   assert.equal(rec.status, "draft");
   assert.equal(rec.billed_total, 150000);
-  assert.equal(rec.billed_key, "150000:false");
+  assert.equal(rec.last_error, null);
   assert.equal(nes.uploads().length, 1);
-  const [correction] = await outboxOf(s, "invoice_correction");
+  const [alert] = await outboxOf(s, "invoice_refund");
   assert.ok(
-    correction.body.includes(
-      "Rezervasyon iptal edildi. Faturayı NES Portal'da iptal edin ya da iade faturası kesin.",
+    alert.body.includes(
+      "Kartla ödenen 1.500,00 TL'nin faturası kesildi, 1.500,00 TL iade edildi.",
     ),
+    alert.body,
   );
-  assert.equal((await outboxOf(s, "invoice_unbilled")).length, 0);
 });
 
-test("yanıtı kaybolan yüklemeden sonra toplam artarsa belge sahiplenilir, düzeltme uyarısı gider", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t, {
-    nesEnv: "production",
-  });
+test("yanıtı kaybolan yükleme find ile sahiplenilir; arada toplam artsa da tutar ödemeninkidir", async (t) => {
+  const { s, nes, book, record, advance } = await setup(t);
   const r = await book([1]);
   nes.on("POST /earchive/v1/uploads/document", async (real) => {
     await real();
@@ -1118,26 +1321,21 @@ test("yanıtı kaybolan yüklemeden sonra toplam artarsa belge sahiplenilir, dü
     { by: AGENT },
   );
   advance(MINUTE);
+  const before = nes.calls.length;
   await s.invoicing.processBatch();
+  assert.deepEqual(nes.routes().slice(before), [
+    "GET /earchive/v1/invoices",
+    "GET /earchive/v1/invoices/drafts",
+  ]);
   const rec = await record(r);
   assert.equal(rec.status, "draft");
   assert.equal(rec.billed_total, 150000);
-  assert.equal(rec.billed_key, "150000:false");
-  assert.match(
-    rec.last_error,
-    /NES'teki fatura tutarı rezervasyon tutarından farklı/,
-  );
+  assert.equal(rec.last_error, null);
   assert.equal(nes.uploads().length, 1);
-  const [correction] = await outboxOf(s, "invoice_correction");
-  assert.ok(
-    correction.body.includes(
-      "Faturada 1.500,00 TL var, rezervasyon şimdi 1.700,00 TL.",
-    ),
-  );
 });
 
-test("yüklemesi başlamış ama NES'te olmayan kayıt iptalde silinir, faturasız tahsilat uyarısı gider", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t, {
+test("yüklemesi başlamış ama NES'te olmayan, tamamen iade edilen ödeme refunded olur; yeniden yüklenmez", async (t) => {
+  const { s, nes, book, pay, record, advance } = await setup(t, {
     nesEnv: "production",
   });
   const r = await book([1]);
@@ -1147,61 +1345,43 @@ test("yüklemesi başlamış ama NES'te olmayan kayıt iptalde silinir, faturas�
   });
   await s.invoicing.processBatch();
   assert.ok((await record(r)).uploaded_at);
-  await s.workflow.cancel(r.reference);
+  await pay(r, 150000, { kind: "refund" });
   advance(MINUTE);
+  const before = nes.calls.length;
   await s.invoicing.processBatch();
-  assert.equal(await record(r), null);
-  assert.equal(nes.uploads().length, 1);
-  assert.equal((await outboxOf(s, "invoice_unbilled")).length, 1);
-  assert.equal((await outboxOf(s, "invoice_correction")).length, 0);
-});
-
-test("duraklamada iptal edilen kuyruk kaydı pre_launch olmaz; işleyici siler, faturasız tahsilat uyarısı gider", async (t) => {
-  const { s, nes, book, record, advance } = await setup(t, {
-    nesEnv: "production",
-  });
-  const r = await book([1]);
-  advance(MINUTE);
-  await s.invoicing.saveSettings({ mode: "off", vat: VAT }, OWNER);
-  advance(MINUTE);
-  await s.workflow.cancel(r.reference);
-  advance(HOUR);
-  await s.invoicing.saveSettings({ mode: "draft", vat: VAT }, OWNER);
+  assert.deepEqual(nes.routes().slice(before), [
+    "GET /earchive/v1/invoices",
+    "GET /earchive/v1/invoices/drafts",
+  ]);
   const rec = await record(r);
-  assert.equal(rec.status, "queued");
-  assert.equal(rec.billed_total, null);
-  advance(MINUTE);
-  await s.invoicing.processBatch();
-  assert.equal(await record(r), null);
-  assert.equal(nes.calls.length, 0);
-  const [alert] = await outboxOf(s, "invoice_unbilled");
-  assert.ok(alert.body.includes("Faturasız tahsilat: 1.500,00 TL"));
+  assert.equal(rec.status, "refunded");
+  assert.equal(rec.last_error, REFUNDED_NOTE);
+  assert.equal(nes.uploads().length, 1);
+  assert.equal((await outboxOf(s, "invoice_refund")).length, 0);
 });
 
-test("tarama kaydı kaçan tam ödenmiş rezervasyonu kuyruğa alır", async (t) => {
-  const { s, book, record, advance } = await setup(t);
+test("tarama kaydı kaçan kart ödemesini kuyruğa alır; nakit ödemeyi ve kaydı olanı almaz", async (t) => {
+  const { s, book, records, record, advance } = await setup(t);
   const r = await book([1]);
-  const partial = await s.adminReserve(
-    {
-      departureId: (await s.workflow.get(r.reference)).departure_id,
-      seats: [2],
-      name: "Kısmi Ödeyen",
-      phone: "05551112233",
-      email: "",
-      passengers: ["Yolcu 2"],
-      paymentMode: "deposit",
-      notes: "",
-      payment: { amount: 45000, method: "cash" },
-    },
-    AGENT,
-  );
+  const cash = await book([2], { method: "cash" });
   // Kuyruğa alma hatası olmuş gibi: kayıt yok.
   await s.db.remove("invoices", {});
   advance(MINUTE);
+  const considered = [],
+    consider = s.invoicing.consider;
+  s.invoicing.consider = (reference, ...rest) => {
+    considered.push(reference);
+    return consider(reference, ...rest);
+  };
   await s.invoicing.sweep();
+  assert.deepEqual(considered, [r.reference]);
   const rec = await record(r);
   assert.equal(rec.status, "queued");
-  assert.equal(await record(partial), null);
+  assert.equal(rec.payment_id, cardOf(r).id);
+  assert.deepEqual(await records(cash), []);
+  // Kaydı olan ödeme için consider çağrılmaz.
+  await s.invoicing.sweep();
+  assert.deepEqual(considered, [r.reference]);
   // Mod kapalıyken tarama kuyruğa almaz.
   await s.db.remove("invoices", {});
   await s.invoicing.saveSettings({ mode: "off", vat: VAT }, OWNER);

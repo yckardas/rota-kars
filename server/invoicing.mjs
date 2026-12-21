@@ -27,6 +27,10 @@ const DRAFT_STALE_MS = 3 * DAY;
 // Faturası kesilmiş (taslakta, kesilmiş ya da elle kesilmiş) kayıtlar: kart iadesi düzeltme ister.
 // Geçişte de yalnız bunlar korunur.
 const BILLED = ["issued", "draft", "manual_issued"];
+// İşlenmeyen, kapanmış kayıtlar: geçişte bırakılan eski kayıt (superseded), tahsilat kaydı
+// bulunamayan (void) ve işlenmeden tamamen iade edilen (refunded) ödeme. Belge kesilmez, işleyici
+// almaz; consider "yoksa ekle" ile yeniden açmaz.
+const CLOSED = ["superseded", "void", "refunded"];
 // Fatura bilgisinin panelden değişmediği durumlar (yükleme izi de kilitler; invoiceInfoLocked).
 const INFO_LOCKED = ["draft", "issued", "manual_issued", "sending"];
 // Fatura kartının aksiyonları, düğme sırasıyla (bkz. actionsFor).
@@ -171,22 +175,9 @@ const readSettings = (body) => {
   return { value, repaired };
 };
 
-/**
- * Faturalanan durumun anahtarı: tutar ve iptal. İşleyici kesilen belgenin anahtarını yazar
- * (ödeme başına kayıtta düzeltme kararı buna bağlı değildir).
- */
-export const invoiceKey = (r) => `${r.total}:${r.status === "cancelled"}`;
-
 /** Faturalanan tahsilat: online (kart) yöntemli ödeme. Nakit, havale ve POS faturalanmaz. */
 const online = (method) => String(method || "").startsWith("online:");
 const billable = (p) => p.kind === "payment" && online(p.method);
-
-// İşleyicinin kuyruk koşulu (invoicing-worker.mjs): iptal ya da düşmüş değil, toplam > 0, tam
-// ödendi.
-const eligible = (r) =>
-  !["cancelled", "expired"].includes(r.status) &&
-  r.total > 0 &&
-  r.net_paid >= r.total;
 
 /**
  * Fatura bilgisi panelden değişmez: fatura NES'e yüklenmeye başlamış (taslak, kesilmiş, elle
@@ -343,7 +334,7 @@ export async function createInvoicing(
       db.col("invoices").updateMany(
         {
           payment_id: { $exists: false },
-          status: { $nin: [...BILLED, "superseded"] },
+          status: { $nin: [...BILLED, ...CLOSED] },
           ...extra,
         },
         [
@@ -420,7 +411,6 @@ export async function createInvoicing(
     number: null,
     signed: null,
     billed_total: null,
-    billed_key: null,
     lines: null,
     buyer: null,
     attempts: 0,
@@ -489,12 +479,11 @@ export async function createInvoicing(
   };
 
   // Kartın, aksiyonların ve PDF'in kaydı (ödeme başına uçlar gelene kadar): rezervasyonun son
-  // geçerli (superseded olmayan) kaydı.
+  // geçerli (kapanmamış: superseded, void, refunded olmayan) kaydı.
   const currentOf = (records) =>
-    records.filter((x) => x.status !== "superseded").at(-1) ?? null;
+    records.filter((x) => !CLOSED.includes(x.status)).at(-1) ?? null;
 
   const api = {
-    invoiceKey,
     recordsFor,
     settings,
     refundState,
@@ -993,8 +982,6 @@ export async function createInvoicing(
       settings,
       consider: (reference, options) => api.consider(reference, options),
       alert,
-      eligible,
-      invoiceKey,
       vatLabels: VAT_LABELS,
     }),
   );
