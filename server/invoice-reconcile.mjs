@@ -29,6 +29,10 @@ const DEFAULT_DAYS = 30;
 const MAX_DAYS = 92;
 const PAGE_SIZE = 100;
 const MAX_PAGES = 20;
+// NES liste uçları tek istekte en fazla 31 günlük aralık kabul eder ("Maksimum tarih aralığı
+// aşıldı", canlıda 2026-12-22). Pencere en çok 30 gün farklı parçalarla istenir (31 günü hem
+// "fark" hem "gün sayısı" yorumunda aşmaz); parça sınırındaki belge iki kez gelirse tek sayılır.
+const NES_SPAN_DAYS = 30;
 const CACHE_MS = 10 * 60 * 1000;
 const MAX_SEARCHES = 50;
 const SEARCH_PARALLEL = 5;
@@ -91,6 +95,22 @@ const byOf = (actor) =>
   actor
     ? { id: actor.id || null, name: actor.name || actor.email || "" }
     : null;
+
+/**
+ * NES liste penceresini (startDate, endDate) en çok NES_SPAN_DAYS gün farklı ardışık parçalara
+ * böler; bir parçanın endDate'i sonrakinin startDate'idir. Tarihsiz pencere tek parçadır.
+ */
+export function spans(startDate, endDate) {
+  if (!startDate || !endDate) return [{ startDate, endDate }];
+  const out = [];
+  for (let from = startDate; from < endDate;) {
+    const next = addDays(from, NES_SPAN_DAYS),
+      to = next < endDate ? next : endDate;
+    out.push({ startDate: from, endDate: to });
+    from = to;
+  }
+  return out.length ? out : [{ startDate, endDate }];
+}
 
 /** Takvimde var olan gün (2026-02-31 değil). */
 export const realDate = (s) => {
@@ -169,24 +189,29 @@ export async function createInvoiceReconcile(
   const fetchList = async (nes, docType, { startDate, endDate, query }) => {
     const signal = AbortSignal.timeout(deadlineMs),
       items = [],
+      seen = new Set(),
       maxPages = query ? 1 : MAX_PAGES;
     let truncated = false;
-    for (let page = 1; ; page++) {
-      const res = await nes.listInvoices(docType, {
-        startDate,
-        endDate,
-        page,
-        pageSize: PAGE_SIZE,
-        query,
-        signal,
-      });
-      items.push(...res.items.map((x) => ({ ...x, docType })));
-      if (page >= res.pages || !res.items.length) break;
-      if (page >= maxPages) {
-        truncated = !query;
-        break;
+    for (const part of spans(startDate, endDate))
+      for (let page = 1; ; page++) {
+        const res = await nes.listInvoices(docType, {
+          ...part,
+          page,
+          pageSize: PAGE_SIZE,
+          query,
+          signal,
+        });
+        for (const x of res.items) {
+          if (x.uuid && seen.has(x.uuid)) continue;
+          if (x.uuid) seen.add(x.uuid);
+          items.push({ ...x, docType });
+        }
+        if (page >= res.pages || !res.items.length) break;
+        if (page >= maxPages) {
+          truncated ||= !query;
+          break;
+        }
       }
-    }
     return { items, truncated };
   };
   const listAll = (nes, docType, window, { fresh, signal }) => {
