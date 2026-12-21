@@ -22,6 +22,8 @@ const VAT = Object.fromEntries(
 );
 const SUPERSEDED_NOTE =
   "Kural değişikliği (2026-12-21) öncesi; NES'e gönderilmedi";
+const NES_CHECK_NOTE =
+  "Kural değişikliği (2026-12-21) öncesi; NES'e yükleme başlamıştı — NES Portal'da kontrol edin";
 
 async function setup(t, envExtra = {}) {
   let now = Date.parse("2026-10-17T06:00:00Z");
@@ -616,23 +618,28 @@ test("geçiş: eski kayıtlar superseded olur, kesilmiş kalır; startsAt ilerle
   const startedAt = now();
   advance(HOUR);
   const rows = [];
-  for (const [seat, status] of [
+  for (const [seat, status, extra = {}] of [
     [1, "failed"],
     [2, "queued"],
     [3, "pre_launch"],
     [4, "issued"],
     [5, "manual_issued"],
     [6, "draft"],
+    // Yüklemesi başlamış (NES'te belgesi olabilir) ya da gönderilmekte olan eski kayıtlar.
+    [7, "failed", { uploaded_at: now() }],
+    [8, "manual", { uploaded_at: now(), doc_type: "earsiv" }],
+    [9, "sending", { lease_until: now() + HOUR, lease_token: "canli-kira" }],
+    [10, "dry", { uploaded_at: null }],
   ]) {
     const r = await book([seat]);
-    rows.push({ r, status });
+    rows.push({ r, status, extra });
   }
   // Eski model: rezervasyon başına kayıt ve (reservation_id, env) benzersiz indeksi.
   await s.db.col("invoices").dropIndex("payment_id_1_env_1");
   await s.db
     .col("invoices")
     .createIndex({ reservation_id: 1, env: 1 }, { unique: true });
-  for (const { r, status } of rows)
+  for (const { r, status, extra } of rows)
     await s.db.insert("invoices", `test:${r.id}`, {
       reservation_id: r.id,
       reference: r.reference,
@@ -642,6 +649,7 @@ test("geçiş: eski kayıtlar superseded olur, kesilmiş kalır; startsAt ilerle
       billed_total: status === "queued" ? null : 150000,
       note: null,
       created_at: now(),
+      ...extra,
     });
   await s.db
     .col("integration_settings")
@@ -651,16 +659,35 @@ test("geçiş: eski kayıtlar superseded olur, kesilmiş kalır; startsAt ilerle
   const migratedAt = now();
   await s.invoicing.migrateToPaymentInvoices(migratedAt);
   const byId = new Map((await invoices()).map((x) => [x.reservation_id, x]));
-  for (const { r, status } of rows) {
+  for (const { r, status, extra } of rows) {
     const rec = byId.get(r.id);
     if (["issued", "manual_issued", "draft"].includes(status)) {
       assert.equal(rec.status, status);
       assert.equal(rec.note, null);
-    } else {
-      assert.equal(rec.status, "superseded", status);
-      assert.equal(rec.note, SUPERSEDED_NOTE);
+      assert.equal(rec.nes_check, undefined);
+      continue;
     }
+    const check = Boolean(extra.uploaded_at) || status === "sending";
+    assert.equal(rec.status, "superseded", status);
+    assert.equal(rec.superseded_from, status);
+    assert.equal(rec.note, check ? NES_CHECK_NOTE : SUPERSEDED_NOTE, status);
+    assert.equal(rec.nes_check, check, status);
+    assert.equal(rec.lease_until, 0);
+    assert.equal(rec.lease_token, null);
   }
+  // NES'te kontrol gerektirenler "Fatura sorunlu" filtresinde kalır; ötekiler düşer.
+  const problems = await s.invoicing.problemIds(
+    await Promise.all(rows.map(({ r }) => s.workflow.get(r.reference))),
+  );
+  assert.deepEqual(
+    rows
+      .filter(({ r }) => problems.has(r.id))
+      .map(({ status }) => status)
+      .sort(),
+    ["failed", "manual", "sending"],
+  );
+  assert.ok(problems.has(rows.find((x) => x.extra.uploaded_at).r.id));
+  assert.ok(!problems.has(rows[0].r.id), "yüklenmemiş eski hata düşer");
   const settings = await s.invoicing.settings();
   assert.ok(migratedAt > startedAt);
   assert.equal(settings.startsAt.test, migratedAt);
@@ -674,6 +701,11 @@ test("geçiş: eski kayıtlar superseded olur, kesilmiş kalır; startsAt ilerle
   await s.invoicing.migrateToPaymentInvoices(now());
   assert.deepEqual(await invoices(), before);
   assert.deepEqual(await s.invoicing.settings(), settings);
+  assert.equal(
+    (await invoices()).filter((x) => x.nes_check === true).length,
+    3,
+    "ikinci çalışma notları ve bayrağı değiştirmez",
+  );
   // Aynı rezervasyonun (eski kesilmiş kaydı olan) iki kart ödemesi ayrı kayıt açar.
   advance();
   const issuedRow = rows.find((x) => x.status === "issued").r;

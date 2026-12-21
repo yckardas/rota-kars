@@ -35,6 +35,10 @@ const ACTIONS = ["retry", "queue", "manual", "corrected", "pdf", "edit_info"];
 const LEGACY_INDEX = "reservation_id_1_env_1";
 const SUPERSEDED_NOTE =
   "Kural değişikliği (2026-12-21) öncesi; NES'e gönderilmedi";
+// Geçişte bırakılan ama NES'e yüklemesi başlamış (ya da gönderilmekte olan) eski kayıt: NES'te
+// belgesi olabilir; "Fatura sorunlu" filtresinde kalır (nes_check).
+const NES_CHECK_NOTE =
+  "Kural değişikliği (2026-12-21) öncesi; NES'e yükleme başlamıştı — NES Portal'da kontrol edin";
 const LAUNCH_HINT = {
   production:
     "Canlı ortama geçildi; faturalamayı başlatmak için ayarları kaydedin.",
@@ -319,7 +323,9 @@ export async function createInvoicing(
    * Ödeme başına faturaya tek seferlik geçiş (kurulumda, ayarlarda migratedAt yoksa):
    *   - eski (reservation_id, env) benzersiz indeksi düşürülür, (payment_id, env) kurulur,
    *   - ödeme kimliği olmayan eski kayıtlardan kesilmemiş olanlar (issued, draft, manual_issued
-   *     dışındakiler) superseded olur: işlenmez, uyarı üretmez,
+   *     dışındakiler) superseded olur: işlenmez, uyarı üretmez. Yüklemesi başlamış ya da
+   *     gönderilmekte olanlar NES'te belgesi olabileceği için nes_check ile işaretlenir ve
+   *     "Fatura sorunlu" filtresinde kalır,
    *   - mod açıksa geçerli ortamın startsAt'ı geçiş anına alınır (kural öncesi kart ödemeleri
    *     faturalanmaz); mod kapalıysa açılış zaten startsAt'ı yazar,
    *   - migratedAt yazılır. İkinci çalışma hiçbir şeyi değiştirmez.
@@ -331,23 +337,34 @@ export async function createInvoicing(
       if (!missingIndex(e)) throw e;
     }
     await paymentIndex();
-    await db.col("invoices").updateMany(
-      {
-        payment_id: { $exists: false },
-        status: { $nin: [...BILLED, "superseded"] },
-      },
-      [
+    // Önce yüklemesi başlamış ya da gönderilmekte olanlar (NES'te belgesi olabilir), sonra
+    // kalanlar; ikinci adım superseded olanlara dokunmaz.
+    const supersede = (extra, note, nesCheck) =>
+      db.col("invoices").updateMany(
         {
-          $set: {
-            superseded_from: "$status",
-            status: "superseded",
-            note: SUPERSEDED_NOTE,
-            lease_until: 0,
-            lease_token: null,
-          },
+          payment_id: { $exists: false },
+          status: { $nin: [...BILLED, "superseded"] },
+          ...extra,
         },
-      ],
+        [
+          {
+            $set: {
+              superseded_from: "$status",
+              status: "superseded",
+              note,
+              nes_check: nesCheck,
+              lease_until: 0,
+              lease_token: null,
+            },
+          },
+        ],
+      );
+    await supersede(
+      { $or: [{ uploaded_at: { $ne: null } }, { status: "sending" }] },
+      NES_CHECK_NOTE,
+      true,
     );
+    await supersede({}, SUPERSEDED_NOTE, false);
     const created = await db.insertIfAbsent(
       "integration_settings",
       SETTINGS_ID,
@@ -808,8 +825,8 @@ export async function createInvoicing(
 
     /**
      * "Fatura sorunlu" filtresi: verilen rezervasyonlardan geçerli ortamda hata (failed), elle
-     * kesilmeli (manual) ya da 3 günden eski taslak kaydı olanlar ve kart iadesi düzeltme
-     * bekleyenler.
+     * kesilmeli (manual), 3 günden eski taslak ya da geçişte NES kontrolü bekleyen (nes_check)
+     * kaydı olanlar ve kart iadesi düzeltme bekleyenler.
      */
     async problemIds(reservations) {
       if (!reservations.length) return new Set();
@@ -831,7 +848,9 @@ export async function createInvoicing(
             return (
               list.some(
                 (x) =>
-                  ["failed", "manual"].includes(x.status) || draftStale(x, now),
+                  ["failed", "manual"].includes(x.status) ||
+                  draftStale(x, now) ||
+                  (x.status === "superseded" && x.nes_check === true),
               ) || refundOf(r, list).pending > 0
             );
           })
