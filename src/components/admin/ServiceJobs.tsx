@@ -1,5 +1,5 @@
 import { CarFront } from "lucide-react";
-import { currency, dateLabel, type ServiceJob } from "../../lib/types";
+import { currency, dateLabel, reminderLabel, type ServiceJob } from "../../lib/types";
 import { telHref } from "../../lib/phone";
 
 const STATUS: Record<string, string> = {
@@ -22,9 +22,12 @@ export function ServiceJobs({
   withDate = false,
   onOpen,
   title = "Transfer ve özel işler",
+  showReminder = false,
 }: {
   jobs: ServiceJob[];
   withDate?: boolean;
+  // Özel işin ekip bildirimi zamanı (online transferde genel ayar yazılır).
+  showReminder?: boolean;
   onOpen?: (reference: string) => void;
   title?: string;
 }) {
@@ -51,6 +54,16 @@ export function ServiceJobs({
                   <strong>{j.type}</strong>
                   {j.title && ` · ${j.title}`}
                   <small>{serviceWhen(j, withDate)}</small>
+                  {showReminder && (
+                    <small className="service-reminder">
+                      Bildirim:{" "}
+                      {j.reminderDays == null
+                        ? "genel ayar"
+                        : j.reminderDays === 0
+                          ? "yok"
+                          : reminderLabel(j.reminderDays)}
+                    </small>
+                  )}
                 </td>
                 <td>
                   {j.route || "—"}

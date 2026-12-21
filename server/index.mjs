@@ -64,6 +64,8 @@ const jobs = setInterval(async () => {
   try {
     await store.cleanup({ force: true });
     await store.workflow.reminders();
+    // Özel iş ve online transferden önce ekibe anlık bildirim (varsayılan 3 gün).
+    await store.serviceReminders.run();
     // Bekleme listesi: yer açılan seferi bekleyenlere haber (e-posta kuyruğuna yazılır).
     await store.interest.notifyOpenings();
     // Talep tarihi satılabilir olunca o tarihe ön kayıt bırakanlara haber.

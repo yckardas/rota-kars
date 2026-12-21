@@ -30,6 +30,7 @@ import { childrenRecord } from "./trip-info.mjs";
 import { priceParty } from "./stay.mjs";
 import { createTransferBookings } from "./transfer-booking.mjs";
 import { createCustomJobs } from "./custom-job.mjs";
+import { createServiceReminders } from "./service-reminders.mjs";
 import {
   createInvoicing,
   invoiceInfoLocked,
@@ -292,6 +293,8 @@ export async function openStore(
     pii,
     updateRequest: (...args) => api.updateRequest(...args),
   });
+  // Özel iş ve online transferden önce ekibe anlık bildirim (server/service-reminders.mjs).
+  const serviceReminders = createServiceReminders(db, { clock, push, localDate });
   const uetds = createUetds(db, {
     env,
     fetchImpl: uetdsFetch,
@@ -320,6 +323,7 @@ export async function openStore(
     workflow,
     transferBookings,
     customJobs,
+    serviceReminders,
     companions,
     uetds,
     invoicing,
