@@ -867,7 +867,9 @@ function ReservationDocuments({
               ) : (
                 <Download size={17} />
               )}
-              {t("Faturayı indir · {no}", { no: invoice.number ?? "" })}
+              {invoice.number
+                ? t("Faturayı indir · {no}", { no: invoice.number })
+                : t("Faturayı indir")}
             </button>
           ))}
           {invoiceError && (

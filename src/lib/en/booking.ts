@@ -400,6 +400,8 @@ export const booking: Record<string, string> = {
     "Tour service contract",
   "Belgeleriniz":
     "Your documents",
+  "Faturayı indir":
+    "Download invoice",
   "Faturayı indir · {no}":
     "Download invoice · {no}",
   "Fatura indirilemedi. Lütfen yeniden deneyin.":
