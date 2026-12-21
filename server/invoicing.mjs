@@ -13,6 +13,7 @@ import { z } from "zod";
 import { AppError } from "./store.mjs";
 import { VAT_KEYS } from "./invoice-amounts.mjs";
 import { invoiceUuid } from "./invoice-ubl.mjs";
+import { openInvoiceInfo } from "./invoice-info.mjs";
 import { createNesClient, NesError, nesConfig } from "./nes.mjs";
 import { business } from "./catalog.mjs";
 import { tl } from "./legal.mjs";
@@ -33,8 +34,13 @@ const BILLED = ["issued", "draft", "manual_issued"];
 const CLOSED = ["superseded", "void", "refunded"];
 // Fatura bilgisinin panelden değişmediği durumlar (yükleme izi de kilitler; invoiceInfoLocked).
 const INFO_LOCKED = ["draft", "issued", "manual_issued", "sending"];
-// Fatura kartının aksiyonları, düğme sırasıyla (bkz. actionsFor).
-const ACTIONS = ["retry", "queue", "manual", "corrected", "pdf", "edit_info"];
+// Fatura satırının (kaydın) aksiyonları, düğme sırasıyla (bkz. rowActions); kartın
+// rezervasyon düzeyindeki aksiyonları ayrıdır (bkz. cardFor).
+const ROW_ACTIONS = ["retry", "queue", "manual", "pdf", "checked"];
+const CARD_ACTIONS = ["corrected", "edit_info"];
+// Faturalar listesinin sayfa boyu ve varsayılan aralığı (son 30 gün).
+const PAGE_SIZE = 50;
+const LIST_DAYS = 30;
 // Geçişte (migrateToPaymentInvoices) düşürülen eski benzersiz indeks: rezervasyon başına kayıt.
 const LEGACY_INDEX = "reservation_id_1_env_1";
 const SUPERSEDED_NOTE =
@@ -64,7 +70,16 @@ const DOCUMENT_EXISTS =
   "NES'te bu ödemenin belgesi var. Belge geçerliyse \"Tekrar dene\" ile eşleştirin; değilse NES Portal'da silip ya da iptal edip yeniden işaretleyin.";
 const CHANGED =
   "Fatura kaydı bu sırada değişti; sayfayı yenileyip yeniden deneyin.";
-const NO_RECORD = "Bu rezervasyonda faturalanacak kart ödemesi kaydı yok.";
+const NOT_FOUND = "Fatura kaydı bulunamadı.";
+// Kapanmış kayıtlar işlenmez: Tekrar dene, Şimdi kes ve Faturası elle kesildi reddedilir
+// (NES kontrolü bekleyen eski kayıt elle kesildi işaretlenebilir; bkz. manualRefusal).
+const CLOSED_REFUSAL = {
+  superseded:
+    "Bu kayıt kural değişikliği (2026-12-21) öncesine ait; NES'e gönderilmez.",
+  void: "Bu kaydın ödemesi bulunamadı; NES'e gönderilmez.",
+  refunded: "Bu ödeme faturalanmadan iade edildi; NES'e gönderilmez.",
+};
+const NOT_CHECKING = "Bu kayıt NES kontrolü beklemiyor.";
 const VAT_LABELS = {
   tour_domestic: "Yurt içi tur",
   tour_abroad: "Yurt dışı tur",
@@ -229,11 +244,19 @@ const retryable = (rec, now) =>
     (rec.status === "queued" && Boolean(rec.last_error)) ||
     (rec.status === "sending" && rec.lease_until <= now));
 
-// "Faturası elle kesildi" engeli: faturalanmış kayıt, gönderilmekte olan kayıt ya da yükleme izli
-// kuyruk kaydı (işleyici NES'teki belgeyi arıyor). Diğer yükleme izli kayıtlar (failed, manual,
-// dry) için ayrıca NES'e bakılır (markManualIssued).
+// NES kontrolü bekleyen eski kayıt: geçişte bırakılmış ama NES'e yüklemesi başlamıştı (nes_check).
+// "Kontrol edildi" ya da "Faturası elle kesildi" ile kapanır.
+const awaitingCheck = (rec) =>
+  rec?.status === "superseded" && rec.nes_check === true;
+
+// "Faturası elle kesildi" engeli: kapanmış kayıt (NES kontrolü bekleyen eski kayıt hariç),
+// faturalanmış kayıt, gönderilmekte olan kayıt ya da yükleme izli kuyruk kaydı (işleyici NES'teki
+// belgeyi arıyor). Diğer yükleme izli kayıtlar (failed, manual, dry) için ayrıca NES'e bakılır
+// (markManualIssued).
 const manualRefusal = (rec) => {
   if (!rec) return null;
+  if (CLOSED.includes(rec.status) && !awaitingCheck(rec))
+    return CLOSED_REFUSAL[rec.status];
   if (BILLED.includes(rec.status)) return ALREADY_BILLED;
   if (rec.status === "sending") return SENDING;
   if (rec.status === "queued" && rec.uploaded_at) return UPLOAD_PENDING;
@@ -252,6 +275,17 @@ const byOf = (actor) =>
   actor
     ? { id: actor.id || null, name: actor.name || actor.email || "" }
     : null;
+
+// Kaydın tutarı: ödemenin tutarı (eski rezervasyon başı kayıtta kesilen tutar).
+const amountOf = (rec) => rec.payment_amount ?? rec.billed_total ?? null;
+// Kalemlerin KDV toplamı (kalemler işleyici hesaplayınca yazılır).
+const vatOf = (lines) =>
+  Array.isArray(lines)
+    ? lines.reduce((n, l) => n + Number(l.vat || 0), 0)
+    : null;
+// Panelin tarih süzgeci Türkiye saatiyle gün başından.
+const dayStart = (ymd) => Date.parse(`${ymd}T00:00:00+03:00`);
+const escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** Bağlantı testindeki NES hatası: yalnız durum ve NES'in (anahtardan temizlenmiş) açıklaması. */
 const nesErrorText = (e) =>
@@ -478,10 +512,83 @@ export async function createInvoicing(
     });
   };
 
-  // Kartın, aksiyonların ve PDF'in kaydı (ödeme başına uçlar gelene kadar): rezervasyonun son
-  // geçerli (kapanmamış: superseded, void, refunded olmayan) kaydı.
-  const currentOf = (records) =>
-    records.filter((x) => !CLOSED.includes(x.status)).at(-1) ?? null;
+  /** Geçerli ortamın kaydı, kayıt kimliğiyle; yoksa (ya da başka ortamınsa) 404. */
+  const recordById = async (id) => {
+    const rec = await db
+      .col("invoices")
+      .findOne({ _id: String(id), env: nesEnv }, db.opts());
+    if (!rec) throw new AppError(404, NOT_FOUND);
+    return rec;
+  };
+
+  // Fatura kartının satırı (kayıt başına; bkz. rowActions).
+  const rowOf = (rec, context) => ({
+    id: rec._id,
+    status: rec.status,
+    doc_type: rec.doc_type ?? null,
+    env: rec.env,
+    number: rec.number ?? null,
+    amount: amountOf(rec),
+    payment_at: rec.payment_at ?? null,
+    issued_at: rec.issued_at ?? null,
+    last_error: rec.last_error ?? null,
+    draft_stale: draftStale(rec, context.now),
+    lines: rec.lines ?? null,
+    note: rec.note ?? null,
+    nes_check: rec.nes_check === true,
+    actions: rowActions(rec, context),
+  });
+
+  // Alıcı: rezervasyonun fatura bilgisi (şirkette unvan), bireyselde rezervasyon sahibinin adı.
+  // Rezervasyon yoksa ya da bilgi okunamazsa işleyicinin belgeye yazdığı alıcı (varsa).
+  const buyerFrom = (rec, r, { detail = false } = {}) => {
+    if (r) {
+      let info = r.invoice_info;
+      try {
+        if (!info || typeof info !== "object")
+          info = openInvoiceInfo(info, pii);
+      } catch {
+        info = null;
+      }
+      if (info?.type === "company")
+        return detail
+          ? {
+              type: "company",
+              name: info.title,
+              taxNo: info.taxNo,
+              taxOffice: info.taxOffice,
+            }
+          : { type: "company", name: info.title };
+      if (info) return { type: "individual", name: r.name ?? "" };
+    }
+    return rec.buyer?.type
+      ? { type: rec.buyer.type, name: rec.buyer.name ?? "" }
+      : null;
+  };
+
+  // Faturalar listesinin satırı.
+  const listRowOf = (rec, r) => ({
+    id: rec._id,
+    issued_at: rec.issued_at ?? null,
+    payment_at: rec.payment_at ?? null,
+    number: rec.number ?? null,
+    reference: rec.reference,
+    buyer: buyerFrom(rec, r),
+    doc_type: rec.doc_type ?? null,
+    amount: amountOf(rec),
+    vat: vatOf(rec.lines),
+    status: rec.status,
+    env: rec.env,
+  });
+
+  const reservationOrNull = async (reference) => {
+    try {
+      return await workflow.get(reference, { fresh: false });
+    } catch (e) {
+      if (e instanceof AppError && e.status === 404) return null;
+      throw e;
+    }
+  };
 
   const api = {
     recordsFor,
@@ -623,31 +730,201 @@ export async function createInvoicing(
       return out;
     },
 
-    /** Rezervasyon detayındaki fatura kartı (geçerli ortamın son kaydı ve iade durumu). */
+    /**
+     * Rezervasyon detayındaki fatura kartı: geçerli ortamın her kaydı bir satır (ödeme anına göre,
+     * eski kayıtlar önce), rezervasyonun kart iadesi durumu ve rezervasyon düzeyindeki aksiyonlar.
+     */
     async cardFor(reference) {
-      const { s, r, rec, records } = await load(reference),
-        now = clock(),
-        startsAt = s.startsAt[nesEnv],
-        refund = refundOf(r, records);
+      const [s, r] = await Promise.all([
+        settings(),
+        workflow.get(reference, { fresh: false }),
+      ]);
+      const records = await recordsFor(r.id),
+        context = { mode: s.mode, startsAt: s.startsAt[nesEnv], now: clock() },
+        { billedOnline, refundedOnline, pending } = refundOf(r, records),
+        offered = new Set();
+      if (pending > 0) offered.add("corrected");
+      if (!records.some(invoiceInfoLocked)) offered.add("edit_info");
       return {
-        status: rec?.status ?? null,
-        doc_type: rec?.doc_type ?? null,
+        invoices: records.map((rec) => rowOf(rec, context)),
+        refund: { billedOnline, refundedOnline, pending },
+        actions: CARD_ACTIONS.filter((a) => offered.has(a)),
+      };
+    },
+
+    /** Kaydın rezervasyon referansı (kayıt kimliğiyle işlemlerden sonra kart için). */
+    async referenceOf(id) {
+      return (await recordById(id)).reference;
+    },
+
+    /**
+     * Faturalar listesi: geçerli ortamın kayıtları, en yeni üstte (tarih: fatura tarihi, yoksa
+     * ödeme anı, o da yoksa kayıt anı). Süzgeçler: tarih aralığı (Türkiye saatiyle gün; varsayılan
+     * son 30 gün), durum (superseded yalnız istenirse), belge türü, arama (referans, fatura no,
+     * alıcı adı ya da belgedeki unvan). Toplamlar süzgece uyan bütün kayıtlar içindir. Tek sorgu
+     * (aggregate) ve sayfanın rezervasyonları için tek toplu okuma yapılır.
+     */
+    async list({
+      from = null,
+      to = null,
+      status = null,
+      doc_type = null,
+      q = "",
+      page = 1,
+    } = {}) {
+      const end = to ? dayStart(to) + DAY : null,
+        start = from ? dayStart(from) : (end ?? clock()) - LIST_DAYS * DAY;
+      const match = {
         env: nesEnv,
-        number: rec?.number ?? null,
-        billed_total: rec?.billed_total ?? null,
-        total: r.total,
-        net_paid: r.net_paid,
-        last_error: rec?.last_error ?? null,
-        needs_correction: refund.pending > 0,
-        refund,
-        draft_stale: draftStale(rec, now),
-        lines: rec?.lines ?? null,
-        issued_at: rec?.issued_at ?? null,
-        actions: actionsFor(rec, records, refund, {
-          mode: s.mode,
-          startsAt,
-          now,
-        }),
+        status: status || { $ne: "superseded" },
+      };
+      if (doc_type) match.doc_type = doc_type;
+      const pipeline = [
+        { $match: match },
+        {
+          $addFields: {
+            _at: {
+              $ifNull: [
+                "$issued_at",
+                { $ifNull: ["$payment_at", "$created_at"] },
+              ],
+            },
+            _amount: { $ifNull: ["$payment_amount", "$billed_total"] },
+            _vat: {
+              $cond: [{ $isArray: "$lines" }, { $sum: "$lines.vat" }, null],
+            },
+          },
+        },
+        {
+          $match: {
+            _at: { $gte: start, ...(end !== null ? { $lt: end } : {}) },
+          },
+        },
+      ];
+      const text = String(q || "")
+        .trim()
+        .slice(0, 80);
+      if (text) {
+        const rx = { $regex: escapeRegex(text), $options: "i" };
+        pipeline.push(
+          {
+            $lookup: {
+              from: "reservations",
+              let: { rid: "$reservation_id" },
+              pipeline: [
+                { $match: { $expr: { $eq: ["$_id", "$$rid"] } } },
+                { $project: { name: 1 } },
+              ],
+              as: "_res",
+            },
+          },
+          {
+            $match: {
+              $or: [
+                { reference: rx },
+                { number: rx },
+                { "buyer.name": rx },
+                { "_res.name": rx },
+              ],
+            },
+          },
+        );
+      }
+      pipeline.push(
+        { $sort: { _at: -1, _id: -1 } },
+        {
+          $facet: {
+            rows: [
+              { $skip: (page - 1) * PAGE_SIZE },
+              { $limit: PAGE_SIZE },
+              { $project: { _res: 0 } },
+            ],
+            total: [
+              {
+                $group: {
+                  _id: null,
+                  count: { $sum: 1 },
+                  amount: { $sum: "$_amount" },
+                  vat: { $sum: "$_vat" },
+                },
+              },
+            ],
+          },
+        },
+      );
+      const [{ rows, total }] = await db
+        .col("invoices")
+        .aggregate(pipeline, db.opts())
+        .toArray();
+      const ids = [...new Set(rows.map((x) => x.reservation_id))],
+        reservations = ids.length
+          ? await db
+              .col("reservations")
+              .find(
+                { _id: { $in: ids } },
+                db.opts({ projection: { name: 1, invoice_info: 1 } }),
+              )
+              .toArray()
+          : [],
+        byId = new Map(reservations.map((r) => [r._id, r]));
+      const sum = total[0] ?? { count: 0, amount: 0, vat: 0 };
+      return {
+        rows: rows.map((rec) =>
+          listRowOf(rec, byId.get(rec.reservation_id) ?? null),
+        ),
+        total: { count: sum.count, amount: sum.amount, vat: sum.vat },
+        page,
+        pages: Math.max(1, Math.ceil(sum.count / PAGE_SIZE)),
+      };
+    },
+
+    /**
+     * Faturalar listesinde satır ayrıntısı: kalemler, alıcı (şirkette unvan, vergi no ve dairesi),
+     * ödeme (yöntem, an, tutar), ETTN (yalnız NES'e yüklemesi başlamış ya da belgesi olan kayıtta),
+     * son hata, not, rezervasyonun kart iadesi durumu ve son "Düzeltildi" kaydı.
+     */
+    async detail(id) {
+      const rec = await recordById(id),
+        r = await reservationOrNull(rec.reference),
+        records = r ? await recordsFor(r.id) : [rec];
+      const entry = r?.ledger?.find((p) => p.id === rec.payment_id) ?? null;
+      const corrected = r
+        ? await db.one(
+            "reservation_audit",
+            { reservation_id: r.id, event: "invoice_refund_corrected" },
+            { sort: { created_at: -1 } },
+          )
+        : null;
+      return {
+        ...listRowOf(rec, r),
+        buyer: buyerFrom(rec, r, { detail: true }),
+        lines: rec.lines ?? null,
+        payment: entry
+          ? { method: entry.method, at: entry.created_at, amount: entry.amount }
+          : rec.payment_id
+            ? {
+                method: null,
+                at: rec.payment_at ?? null,
+                amount: rec.payment_amount ?? null,
+              }
+            : null,
+        uuid: rec.uploaded_at || hasDocument(rec) ? rec.uuid : null,
+        last_error: rec.last_error ?? null,
+        note: rec.note ?? null,
+        nes_check: rec.nes_check === true,
+        pdf: Boolean(config && hasDocument(rec)),
+        correction: r
+          ? {
+              ...refundOf(r, records),
+              last: corrected
+                ? {
+                    note: corrected.details?.note ?? null,
+                    by: corrected.details?.by ?? null,
+                    at: corrected.created_at,
+                  }
+                : null,
+            }
+          : null,
       };
     },
 
@@ -655,14 +932,17 @@ export async function createInvoicing(
      * "Tekrar dene": kayıt yeniden kuyruğa girer, hemen alınır. Deneme sayısı (geri çekilme ve
      * bildirim tekilliği ona bağlı) korunur; 24 saatlik pencere ve mükellef sorgusu sayacı yeniden
      * başlar. Yükleme izi (uploaded_at, belge türü, alıcı etiketi, UUID) korunur: yanıtı kaybolmuş
-     * yükleme işleyicinin NES aramasıyla bulunur, yeniden yüklenmez. Kirası yaşayan kayda dokunulmaz.
+     * yükleme işleyicinin NES aramasıyla bulunur, yeniden yüklenmez. Kirası yaşayan kayda ve
+     * kapanmış kayda dokunulmaz.
      */
-    async retry(reference, actor = null) {
+    async retry(id, actor = null) {
       await tx(async () => {
-        const { s, rec } = await load(reference),
+        const [s, rec] = await Promise.all([settings(), recordById(id)]),
           now = clock();
+        if (CLOSED.includes(rec.status))
+          throw new AppError(409, CLOSED_REFUSAL[rec.status]);
         if (s.mode === "off") throw new AppError(409, MODE_OFF);
-        if (rec?.status === "sending" && rec.lease_until > now)
+        if (rec.status === "sending" && rec.lease_until > now)
           throw new AppError(409, SENDING);
         if (!retryable(rec, now))
           throw new AppError(409, "Bu fatura kaydı yeniden denenemez.");
@@ -690,13 +970,14 @@ export async function createInvoicing(
     },
 
     /** "Şimdi kes": kuru kayıt (anahtar yokken hazırlanmış) kuyruğa girer; yükleme izi korunur. */
-    async queueNow(reference, actor = null) {
+    async queueNow(id, actor = null) {
       await tx(async () => {
-        const { s, rec } = await load(reference),
+        const [s, rec] = await Promise.all([settings(), recordById(id)]),
           now = clock();
+        if (CLOSED.includes(rec.status))
+          throw new AppError(409, CLOSED_REFUSAL[rec.status]);
         if (s.mode === "off") throw new AppError(409, MODE_OFF);
         if (s.startsAt[nesEnv] === null) throw new AppError(409, NOT_STARTED);
-        if (!rec) throw new AppError(409, NO_RECORD);
         if (BILLED.includes(rec.status))
           throw new AppError(409, ALREADY_BILLED);
         if (rec.status !== "dry")
@@ -726,28 +1007,29 @@ export async function createInvoicing(
 
     /**
      * "Faturası elle kesildi": muhasebecinin NES Portal'da kestiği faturanın numarası yazılır;
-     * kayıt manual_issued olur ve bir daha otomatik kesilmez. Faturalanmış kayıtta ve
+     * kayıt manual_issued olur ve bir daha otomatik kesilmez. Kapanmış, faturalanmış ve
      * gönderilmekte olan kayıtta yapılamaz. Yüklemesi başlamış kayıtta NES'te bu kaydın belgesi
      * olabilir (yanıtı kaybolmuş yükleme): işaret yalnız NES belgenin olmadığını, iptal edildiğini
      * ya da imzalanamadığını söylerse konur; NES'e sorulamazsa önce NES Portal'da kontrol edilmesi
-     * istenir.
+     * istenir. NES kontrolü bekleyen eski kayıt (nes_check) işleyiciye hiç girmez: personel NES
+     * Portal'a bakıp numarayı yazar (belge NES'te olabilir; NES'e sorulmaz) ve kontrol kapanır.
      */
-    async markManualIssued(reference, { number, note = "" }, actor = null) {
-      const checked = await load(reference);
-      if (!checked.rec) throw new AppError(409, NO_RECORD);
-      const refusal = manualRefusal(checked.rec);
+    async markManualIssued(id, { number, note = "" }, actor = null) {
+      const first = await recordById(id);
+      const refusal = manualRefusal(first);
       if (refusal) throw new AppError(409, refusal);
-      if (checked.rec.uploaded_at) await assertNoLiveDocument(checked.rec);
+      if (first.uploaded_at && !awaitingCheck(first))
+        await assertNoLiveDocument(first);
       await tx(async () => {
         const rec = await db
             .col("invoices")
-            .findOne({ _id: checked.rec._id }, db.opts()),
+            .findOne({ _id: first._id }, db.opts()),
           now = clock();
         if (!rec) throw new AppError(409, CHANGED);
         const again = manualRefusal(rec);
         if (again) throw new AppError(409, again);
         // NES'te doğrulanan yükleme izi değiştiyse yeniden bakılmalı.
-        if (rec.uploaded_at && rec.uploaded_at !== checked.rec.uploaded_at)
+        if (rec.uploaded_at && rec.uploaded_at !== first.uploaded_at)
           throw new AppError(409, CHANGED);
         const changed = await db.update(
           "invoices",
@@ -766,9 +1048,43 @@ export async function createInvoicing(
             lease_until: 0,
             lease_token: null,
             manual_by: byOf(actor),
+            ...(awaitingCheck(rec)
+              ? { nes_check: false, checked_at: now, checked_by: byOf(actor) }
+              : {}),
           },
         );
         if (!changed) throw new AppError(409, CHANGED);
+      });
+    },
+
+    /**
+     * "Kontrol edildi": geçişte bırakılan ama NES'e yüklemesi başlamış eski kaydın NES Portal'da
+     * kontrol edildiği işaretlenir. Kayıt superseded kalır, "Fatura sorunlu" filtresinden düşer;
+     * denetim kaydı (invoice_nes_checked) yazılır.
+     */
+    async markChecked(id, actor = null) {
+      await tx(async () => {
+        const rec = await recordById(id),
+          now = clock();
+        if (rec.nes_check !== true) throw new AppError(409, NOT_CHECKING);
+        const changed = await db.update(
+          "invoices",
+          { _id: rec._id, status: rec.status, nes_check: true },
+          { nes_check: false, checked_at: now, checked_by: byOf(actor) },
+        );
+        if (!changed) throw new AppError(409, CHANGED);
+        const auditId = randomUUID();
+        await db.insert("reservation_audit", auditId, {
+          id: auditId,
+          reservation_id: rec.reservation_id,
+          event: "invoice_nes_checked",
+          details: {
+            invoice_id: rec._id,
+            status: rec.status,
+            by: byOf(actor),
+          },
+          created_at: now,
+        });
       });
     },
 
@@ -848,24 +1164,29 @@ export async function createInvoicing(
     },
 
     /**
-     * Fatura PDF'i NES'ten çekilir (saklanmaz, anahtar tarayıcıya gitmez). Panel NES'teki son
-     * belgeyi (taslak ya da kesilmiş) alır; müşteri yalnız canlıda kesilip imzalanmış son faturayı.
+     * Fatura PDF'i NES'ten çekilir (saklanmaz, anahtar tarayıcıya gitmez), kayıt kimliğiyle.
+     * Panel NES'te belgesi olan (taslak ya da kesilmiş) kaydın PDF'ini alır; müşteri yalnız kendi
+     * rezervasyonunun canlıda kesilip imzalanmış faturasını (customer: rezervasyon). Kayıt yoksa,
+     * başka ortamın ya da başka rezervasyonunsa 404. Döner: { pdf, name } (dosya adı için).
      */
-    async pdf(reference, { customer = false } = {}) {
-      const r = await workflow.get(reference, { fresh: false }),
-        records = await recordsFor(r.id);
+    async pdf(id, { customer = null } = {}) {
+      const rec = await db
+        .col("invoices")
+        .findOne({ _id: String(id || ""), env: nesEnv }, db.opts());
       // Anahtar yokken müşteri yapılandırma hatası görmez: fatura hazır değil sayılır.
-      const rec = customer
-        ? config
-          ? records.filter((x) => customerReady(x, nesEnv)).at(-1)
-          : null
-        : records.filter(hasDocument).at(-1);
-      if (!rec)
+      const ok = customer
+        ? Boolean(
+            config &&
+            rec?.reservation_id === customer.id &&
+            customerReady(rec, nesEnv),
+          )
+        : hasDocument(rec);
+      if (!ok)
         throw new AppError(
           404,
           customer
             ? "Bu rezervasyonun faturası henüz hazır değil."
-            : "Bu rezervasyonun NES'te faturası yok.",
+            : "Bu kaydın NES'te faturası yok.",
         );
       const nes = client();
       if (!nes)
@@ -874,14 +1195,17 @@ export async function createInvoicing(
           "NES anahtarı tanımlı değil; fatura PDF'i alınamıyor.",
         );
       try {
-        return await nes.pdf(rec.uuid, rec.doc_type || "earsiv");
+        return {
+          pdf: await nes.pdf(rec.uuid, rec.doc_type || "earsiv"),
+          name: rec.number || rec.reference,
+        };
       } catch (e) {
         if (!(e instanceof NesError)) throw e;
         console.error(
           JSON.stringify({
             level: "error",
             job: "invoicing",
-            reference: r.reference,
+            reference: rec.reference,
             step: "pdf",
             error: e.name,
             message: String(e.message || "").slice(0, 300),
@@ -895,20 +1219,23 @@ export async function createInvoicing(
     },
 
     /**
-     * Müşteri belgesindeki fatura özeti: indirilebilir mi (NES anahtarı tanımlı, canlıda kesilmiş
-     * ve imzalanmış) ve son faturanın numarası. Okunamazsa indirilemez sayılır ve loglanır;
-     * rezervasyon belgesi yine döner.
+     * Müşteri belgesindeki faturalar: NES anahtarı tanımlıyken canlıda kesilmiş ve imzalanmış her
+     * kayıt (ödeme anına göre). Okunamazsa liste boş döner ve loglanır; rezervasyon belgesi yine
+     * döner.
      */
     async customerSummary(r) {
       try {
-        const rec = config
-          ? (await recordsFor(r.id))
-              .filter((x) => customerReady(x, nesEnv))
-              .at(-1)
-          : null;
-        return rec
-          ? { available: true, number: rec.number ?? null }
-          : { available: false, number: null };
+        const records = config ? await recordsFor(r.id) : [];
+        return {
+          invoices: records
+            .filter((x) => customerReady(x, nesEnv))
+            .map((x) => ({
+              id: x._id,
+              number: x.number ?? null,
+              amount: amountOf(x),
+              issued_at: x.issued_at ?? null,
+            })),
+        };
       } catch (e) {
         console.error(
           JSON.stringify({
@@ -920,18 +1247,9 @@ export async function createInvoicing(
             message: String(e?.message || "").slice(0, 300),
           }),
         );
-        return { available: false, number: null };
+        return { invoices: [] };
       }
     },
-  };
-
-  const load = async (reference) => {
-    const [s, r] = await Promise.all([
-      settings(),
-      workflow.get(reference, { fresh: false }),
-    ]);
-    const records = await recordsFor(r.id);
-    return { s, r, records, rec: currentOf(records) };
   };
 
   // Yüklemesi başlamış kaydın NES'te yaşayan belgesi (taslak, imza bekleyen ya da kesilmiş) var mı.
@@ -949,25 +1267,24 @@ export async function createInvoicing(
       throw new AppError(409, DOCUMENT_EXISTS);
   };
 
-  // Kartın aksiyonları (panelde yalnız bunların düğmesi görünür):
-  //   retry      "Tekrar dene": failed, manual ve takılı kayıt (bkz. retryable); mod açıkken.
-  //   queue      "Şimdi kes": dry kayıt; mod açık ve bu ortamda faturalama başlatılmışken.
-  //   manual     "Faturası elle kesildi": faturalanmamış kayıt varken (bkz. manualRefusal).
-  //              Yükleme izli kayıtta sunucu önce NES'e bakar.
-  //   corrected  "Düzeltildi": kart iadesi düzeltme beklerken.
-  //   pdf        NES'te belge varken (taslak ya da kesilmiş) ve anahtar tanımlıyken.
-  //   edit_info  "Fatura bilgisini düzenle": hiçbir kaydın fatura bilgisi kilitli değilken
-  //              (invoiceInfoLocked).
-  const actionsFor = (rec, records, refund, { mode, startsAt, now }) => {
+  // Fatura satırının (kaydın) aksiyonları (panelde yalnız bunların düğmesi görünür):
+  //   retry    "Tekrar dene": failed, manual ve takılı kayıt (bkz. retryable); mod açıkken.
+  //   queue    "Şimdi kes": dry kayıt; mod açık ve bu ortamda faturalama başlatılmışken.
+  //   manual   "Faturası elle kesildi": faturalanmamış, kapanmamış kayıt ya da NES kontrolü
+  //            bekleyen eski kayıt (bkz. manualRefusal). Yükleme izli kayıtta sunucu önce NES'e
+  //            bakar.
+  //   pdf      NES'te belge varken (taslak ya da kesilmiş) ve anahtar tanımlıyken.
+  //   checked  "Kontrol edildi": NES kontrolü bekleyen eski kayıt (nes_check).
+  // Rezervasyon düzeyindeki "Düzeltildi" ve "Fatura bilgisini düzenle" cardFor'dadır.
+  const rowActions = (rec, { mode, startsAt, now }) => {
     const on = mode !== "off",
       offered = new Set();
     if (on && retryable(rec, now)) offered.add("retry");
-    if (on && startsAt !== null && rec?.status === "dry") offered.add("queue");
-    if (rec && !manualRefusal(rec)) offered.add("manual");
-    if (refund.pending > 0) offered.add("corrected");
+    if (on && startsAt !== null && rec.status === "dry") offered.add("queue");
+    if (!manualRefusal(rec)) offered.add("manual");
     if (config && hasDocument(rec)) offered.add("pdf");
-    if (!records.some(invoiceInfoLocked)) offered.add("edit_info");
-    return ACTIONS.filter((a) => offered.has(a));
+    if (rec.nes_check === true) offered.add("checked");
+    return ROW_ACTIONS.filter((a) => offered.has(a));
   };
   // consider her çağrıda api'den okunur (testler yerine sahte koyabilir).
   return Object.assign(
