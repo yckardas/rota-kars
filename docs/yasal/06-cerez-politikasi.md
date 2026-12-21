@@ -11,7 +11,7 @@ Sitede `META_PIXEL_ID` tanımlanınca çerez bandı ("Reddet" / "Kabul et", eşi
 
 ## 2026-12-21: Google Ads dönüşüm etiketi
 
-`GOOGLE_ADS_ID` ve `GOOGLE_ADS_LABELS` tanımlanınca aynı çerez bandı ve onay Google Ads etiketi için de geçerli olur; çerez politikası (_gcl_aw, _gcl_au, _gcl_gb ve Google'ın üçüncü taraf çerezleri), aydınlatma metni (veri kategorisi, açık rıza amacı, aktarım tablosundaki Google satırı) ve açık rıza bölümü kendiliğinden genişler. Google'a yalnız dönüşüm anında (ödeme, talep/ön rezervasyon, WhatsApp/telefon tıklaması) sayfa adresi, tutar, rezervasyon numarasının tek yönlü özeti, reklam tıklama kimliği, IP ve tarayıcı bilgisi gider; sayfa görüntüleme, yeniden pazarlama ve gelişmiş dönüşümler (e-posta/telefon) yok.
+`GOOGLE_ADS_ID` ve `GOOGLE_ADS_LABELS` tanımlanınca aynı çerez bandı ve onay Google Ads etiketi için de geçerli olur; çerez politikası (_gcl_aw, _gcl_au, _gcl_gb ve Google'ın üçüncü taraf çerezleri), aydınlatma metni (veri kategorisi, açık rıza amacı, aktarım tablosundaki Google satırı) ve açık rıza bölümü kendiliğinden genişler. Google'a dönüşüm anında (ödeme, talep/ön rezervasyon, WhatsApp/telefon tıklaması) sayfa adresi, tutar, rezervasyon numarasının tek yönlü özeti, reklam tıklama kimliği, IP ve tarayıcı bilgisi gider; etiket yüklenirken de (onaylı ziyarette her tam sayfa yüklemesinde bir kez) açık sayfanın adresi ve başlığı gider (`ccm/collect`, canlıda 2026-12-21'de görüldü); sayfa görüntüleme, yeniden pazarlama ve gelişmiş dönüşümler (e-posta/telefon) yok.
 
 **Avukata sorulacak:** Meta için yazılan yurt dışı aktarım sorusu Google LLC (ABD) için de geçerli: aktarım yalnız açık rızaya dayandırılabilir mi, Google Ads Veri İşleme Şartları'nda KVKK standart sözleşmesi var mı, Kurul'a bildirim gerekir mi?
 
