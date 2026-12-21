@@ -1217,16 +1217,56 @@
 .rk-admin .modal .cancel-dialog {
   padding: 18px 22px 22px;
 }
-/* Toplu Excel yolcu listesi penceresi */
-.rk-admin .passenger-export > * + * {
-  margin-top: 14px;
+/* Yolcu listeleri sekmesi */
+.rk-admin .passenger-lists > p.muted {
+  max-width: 72ch;
+  margin: 0 0 14px;
 }
-.rk-admin .passenger-export > p {
+.rk-admin .passenger-lists .status-filters {
+  margin-bottom: 12px;
+}
+.rk-admin .passenger-lists-bulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+  margin: 4px 0 12px;
+}
+.rk-admin .passenger-lists-bulk .checkbox-label {
   margin: 0;
 }
-.rk-admin .passenger-export .desk-toolbar,
-.rk-admin .passenger-export .desk-toolbar-actions {
-  margin-bottom: 0;
+.rk-admin .passenger-lists-table td:first-child,
+.rk-admin .passenger-lists-table th:first-child {
+  width: 36px;
+}
+.rk-admin .passenger-lists-table tr.is-picked td {
+  background: var(--ochre-wash);
+}
+.rk-admin .passenger-lists-table td:nth-child(2) {
+  white-space: nowrap;
+}
+.rk-admin .passenger-lists-table .list-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rk-admin .passenger-lists-table .list-files .btn {
+  padding: 5px 10px;
+  font-size: 0.85rem;
+  min-height: 0;
+}
+.rk-admin .passenger-lists-table .list-missing {
+  margin-top: 4px;
+}
+.rk-admin .passenger-lists-table .list-missing {
+  display: inline-block;
+  margin: 0 6px 4px 0;
+  padding: 1px 8px;
+  border-radius: 3px;
+  background: var(--ochre-wash);
+  color: var(--ochre);
+  font-size: 0.85em;
+  white-space: nowrap;
 }
 .rk-admin .cancel-dialog .choice-row {
   display: grid;

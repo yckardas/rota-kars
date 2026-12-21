@@ -60,6 +60,8 @@ export type Tour = {
   minNoticeHours?: number;
   // Oda dağılımı ve çocuk fiyatı (panelden; bkz. lib/stay.ts).
   rooms?: RoomsConfig;
+  // Konaklamalı tur: sitede her yolcunun doğum tarihi zorunlu (sunucu hesaplar).
+  birthDateRequired?: boolean;
   childPrice?: ChildPriceConfig;
   // Gruba özel tur: listelenmez, yalnız bağlantıyla açılır.
   privateTour?: PrivateTourConfig;
@@ -267,6 +269,8 @@ export type PassengerDetail = {
   nationality: string;
   idNumber: string;
   gender: "K" | "E";
+  // YYYY-AA-GG; konaklamalı turda zorunlu, diğerlerinde isteğe bağlı.
+  birthDate?: string;
 };
 // Panelden yapılan manuel indirim (server/discounts.mjs). Tutar kuruş; yüzde girildiyse bilgi amaçlı.
 export type ManualDiscount = {

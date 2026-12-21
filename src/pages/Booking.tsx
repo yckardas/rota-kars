@@ -129,6 +129,8 @@ type IdForm = {
   nationality: string;
   idNumber: string;
   gender: "" | "K" | "E";
+  // YYYY-AA-GG (konaklamalı turda zorunlu).
+  birthDate?: string;
   // Üyenin kayıtlı yol arkadaşı seçildiyse; bilgiler sunucuda doldurulur.
   companionId?: string;
   // Üye bu yolcuyu yol arkadaşlarına kaydetmek istiyor.
@@ -714,11 +716,13 @@ export function Booking({ catalog }: { catalog: Catalog }) {
         passengers: passengers.slice(0, count),
         passengerDetails: selected.map((_, i) => {
           const p = ids[i] || emptyId;
-          if (p.companionId) return { companionId: p.companionId };
+          if (p.companionId)
+            return { companionId: p.companionId, ...(p.birthDate ? { birthDate: p.birthDate } : {}) };
           return {
             nationality: p.nationality,
             idNumber: p.idNumber,
             gender: p.gender,
+            ...(p.birthDate ? { birthDate: p.birthDate } : {}),
           };
         }),
         paymentMode: mode,
@@ -1459,7 +1463,22 @@ export function Booking({ catalog }: { catalog: Catalog }) {
                           </p>
                         );
                       })()
-                    ) : (
+                    ) : null}
+                    {p.companionId && tour?.birthDateRequired && (                    <label className="field birth-date-field">
+                      {t("Doğum tarihi")}
+                      {!tour?.birthDateRequired && <small className="muted"> {t("(isteğe bağlı)")}</small>}
+                      <input
+                        type="date"
+                        value={p.birthDate || ""}
+                        min="1900-01-01"
+                        max={new Date().toISOString().slice(0, 10)}
+                        onChange={(e) => set({ birthDate: e.target.value })}
+                        required={Boolean(tour?.birthDateRequired)}
+                        autoComplete="bday"
+                      />
+                    </label>
+                    )}
+                    {p.companionId ? null : (
                       <>
                     <label className="field">
                       {t("Ad soyad")}
@@ -1547,6 +1566,19 @@ export function Booking({ catalog }: { catalog: Catalog }) {
                         </div>
                       </div>
                     </div>
+                    <label className="field birth-date-field">
+                      {t("Doğum tarihi")}
+                      {!tour?.birthDateRequired && <small className="muted"> {t("(isteğe bağlı)")}</small>}
+                      <input
+                        type="date"
+                        value={p.birthDate || ""}
+                        min="1900-01-01"
+                        max={new Date().toISOString().slice(0, 10)}
+                        onChange={(e) => set({ birthDate: e.target.value })}
+                        required={Boolean(tour?.birthDateRequired)}
+                        autoComplete="bday"
+                      />
+                    </label>
                     {member && (
                       <label className="checkbox-label companion-save">
                         <input

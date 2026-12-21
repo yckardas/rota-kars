@@ -83,6 +83,8 @@ export const booking: Record<string, string> = {
     "Share the passengers' names and how we can reach you.",
   "{n}. yolcu": "Passenger {n}",
   "Kayıtlı yol arkadaşım": "Saved travel companion",
+  "Doğum tarihi": "Date of birth",
+  "(isteğe bağlı)": "(optional)",
   "Yeni yolcu bilgisi gireceğim": "I'll enter a new passenger",
   "kayıtlı bilgileri kullanılacak": "saved details will be used",
   "Ad soyad": "Full name",

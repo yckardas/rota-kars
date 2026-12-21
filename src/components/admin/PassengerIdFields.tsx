@@ -9,11 +9,13 @@ export type IdDraft = {
   nationality: string;
   idNumber: string;
   gender: "" | "K" | "E";
+  // YYYY-AA-GG; panelde her zaman isteğe bağlı.
+  birthDate: string;
 };
-export const emptyId: IdDraft = { nationality: "TR", idNumber: "", gender: "" };
+export const emptyId: IdDraft = { nationality: "TR", idNumber: "", gender: "", birthDate: "" };
 export const draftFrom = (p?: PassengerDetail | null): IdDraft =>
   p
-    ? { nationality: p.nationality, idNumber: p.idNumber, gender: p.gender }
+    ? { nationality: p.nationality, idNumber: p.idNumber, gender: p.gender, birthDate: p.birthDate || "" }
     : emptyId;
 // Numara boşsa kimlik girilmemiş sayılır (null).
 export const detailFrom = (d: IdDraft): PassengerDetail | null =>
@@ -22,6 +24,7 @@ export const detailFrom = (d: IdDraft): PassengerDetail | null =>
         nationality: d.nationality,
         idNumber: d.idNumber.trim(),
         gender: d.gender as "K" | "E",
+        ...(d.birthDate ? { birthDate: d.birthDate } : {}),
       }
     : null;
 // Gönderimden önce okunur hata: yarım ya da geçersiz kimlik.
@@ -87,6 +90,16 @@ export function PassengerIdFields({
           minLength={tr ? 11 : 5}
           pattern={tr ? "[1-9][0-9]{10}" : "[A-Za-z0-9 ]{5,20}"}
           autoComplete="off"
+        />
+      </label>
+      <label className="field">
+        Doğum tarihi <small className="muted">(isteğe bağlı)</small>
+        <input
+          type="date"
+          value={value.birthDate}
+          min="1900-01-01"
+          max={new Date().toISOString().slice(0, 10)}
+          onChange={(e) => set({ birthDate: e.target.value })}
         />
       </label>
       <div className="field" role="radiogroup" aria-label="Cinsiyet">

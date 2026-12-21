@@ -5,6 +5,7 @@ import {
   DailyReport,
   NotificationManager,
 } from "../components/OperationsDesk";
+import { PassengerLists } from "../components/admin/PassengerLists";
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
@@ -15,6 +16,7 @@ import {
   BedDouble,
   MessageSquareText,
   ClipboardCheck,
+  FileSpreadsheet,
   Instagram,
   Bus,
   Users,
@@ -86,6 +88,7 @@ const ALL_TABS = [
   ["departures", "Sefer planı", CalendarDays, "Operasyon"],
   ["services", "Transfer ve özel işler", CarFront, "Operasyon"],
   ["daily", "Günlük operasyon", ClipboardCheck, "Operasyon"],
+  ["passengers", "Yolcu listeleri", FileSpreadsheet, "Operasyon"],
   ["requests", "Gelen talepler", Inbox, "Operasyon"],
   ["interest", "Bekleme ve ön kayıt", BellRing, "Operasyon"],
   ["finance", "Finans", Wallet, "Satış"],
@@ -555,6 +558,7 @@ function AdminPanel({
           />
         )}
         {tab === "campaigns" && <CampaignManager key={key("camp")} catalog={catalog} />}
+        {tab === "passengers" && <PassengerLists key={key("pax")} catalog={catalog} />}
         {tab === "daily" && (
           <DailyReport
             key={key("daily")}
