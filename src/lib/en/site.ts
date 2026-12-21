@@ -649,13 +649,17 @@ export const site: Record<string, string> = {
     "Privacy notice",
   "Çerez politikası":
     "Cookie policy",
-  // Çerez onay bandı (Meta Pikseli)
+  // Çerez onay bandı (Meta Pikseli / Google Ads)
   "Çerez tercihleri":
     "Cookie settings",
   "Çerez tercihiniz":
     "Your cookie choice",
   "Sitenin çalışması için gereken zorunlu çerezler her zaman açık. İzin verirseniz Facebook ve Instagram reklamlarımızın sonuç verip vermediğini ölçmek için Meta Pikseli çerezlerini de kullanırız; bu durumda gezdiğiniz sayfalar, incelediğiniz turlar, rezervasyon tutarı ve tarayıcı bilgileriniz yurt dışındaki Meta’ya aktarılır.":
     "Strictly necessary cookies that keep the site working are always on. If you allow it, we also use Meta Pixel cookies to measure whether our Facebook and Instagram ads work; the pages you visit, the tours you view, the booking amount and your browser details are then transferred to Meta outside Türkiye.",
+  "Sitenin çalışması için gereken zorunlu çerezler her zaman açık. İzin verirseniz Facebook, Instagram ve Google reklamlarımızın sonuç verip vermediğini ölçmek için Meta Pikseli ve Google Ads çerezlerini de kullanırız; bu durumda gezdiğiniz sayfalar, incelediğiniz turlar, rezervasyon tutarı ve tarayıcı bilgileriniz yurt dışındaki Meta’ya ve Google’a aktarılır.":
+    "Strictly necessary cookies that keep the site working are always on. If you allow it, we also use Meta Pixel and Google Ads cookies to measure whether our Facebook, Instagram and Google ads work; the pages you visit, the tours you view, the booking amount and your browser details are then transferred to Meta and Google outside Türkiye.",
+  "Sitenin çalışması için gereken zorunlu çerezler her zaman açık. İzin verirseniz Google reklamlarımızın sonuç verip vermediğini ölçmek için Google Ads çerezlerini de kullanırız; bu durumda rezervasyon, talep ve iletişim tıklamalarınız, tutarı, ilgili sayfanın adresi ve tarayıcı bilgileriniz yurt dışındaki Google’a aktarılır.":
+    "Strictly necessary cookies that keep the site working are always on. If you allow it, we also use Google Ads cookies to measure whether our Google ads work; your bookings, enquiries and contact clicks, their amount, the page address and your browser details are then transferred to Google outside Türkiye.",
   Reddet:
     "Reject",
   "Kabul et":

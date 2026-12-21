@@ -193,6 +193,13 @@ export type Catalog = {
   turnstileSiteKey?: string | null;
   // Meta Pikseli kimliği (sunucuda META_PIXEL_ID); yoksa piksel ve çerez bandı kapalı.
   metaPixelId?: string | null;
+  // Google Ads dönüşüm etiketi (sunucuda GOOGLE_ADS_ID + GOOGLE_ADS_LABELS); yoksa kapalı.
+  googleAds?: GoogleAdsConfig | null;
+};
+export type GoogleAdsConversion = "purchase" | "lead" | "contact";
+export type GoogleAdsConfig = {
+  id: string;
+  labels: Partial<Record<GoogleAdsConversion, string>>;
 };
 export type Departure = {
   id: string;

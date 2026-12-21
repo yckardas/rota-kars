@@ -899,22 +899,30 @@ function legalRows(b: Catalog["business"], t: (s: string, v?: Record<string, str
 // sözleşmenin kişiye özel hâli server/legal.mjs'te üretilir. Bağlayıcı metin Türkçedir.
 // Eski bağlantılar (#kvkk, #iptal, #haklar, #uyelik, #asistan) korunur.
 const LEGAL_UPDATED = "16 Kasım 2026";
-// Meta Pikseli açıkken (META_PIXEL_ID) çerez politikası ve aydınlatma metni genişler.
+// Meta Pikseli (META_PIXEL_ID) veya Google Ads etiketi (GOOGLE_ADS_ID) açıkken çerez
+// politikası ve aydınlatma metni genişler.
 const PIXEL_LEGAL_UPDATED = "15 Aralık 2026";
+const GOOGLE_ADS_LEGAL_UPDATED = "21 Aralık 2026";
 export function Information({ catalog }: { catalog: Catalog }) {
   const demo = Boolean(catalog.demo),
     b = catalog.business,
-    // Reklam ölçümü (Meta Pikseli) yalnız kimlik tanımlıyken anlatılır.
-    ads = Boolean(catalog.metaPixelId),
+    // Reklam ölçümü (Meta Pikseli, Google Ads) yalnız kimlik tanımlıyken anlatılır.
+    meta = Boolean(catalog.metaPixelId),
+    google = Boolean(catalog.googleAds),
+    ads = meta || google,
+    // Metinlerde araçların ve reklam kanallarının adı.
+    adTools = meta && google ? "Meta Pikseli ve Google Ads" : meta ? "Meta Pikseli" : "Google Ads",
+    adNetworks = meta && google ? "Facebook, Instagram ve Google" : meta ? "Facebook ve Instagram" : "Google",
+    adRecipients = meta && google ? "Meta’ya ve Google’a" : meta ? "Meta’ya" : "Google’a",
     { lang } = useLang();
   return (
     <article className="container legal-page section">
       <h1>Yasal bilgilendirme</h1>
       <p className="legal-updated">
-        Son güncelleme: {ads ? PIXEL_LEGAL_UPDATED : LEGAL_UPDATED} ·{" "}
+        Son güncelleme: {google ? GOOGLE_ADS_LEGAL_UPDATED : ads ? PIXEL_LEGAL_UPDATED : LEGAL_UPDATED} ·{" "}
         {b.legalName}
       </p>
-      {lang === "en" && <LegalSummaryEn ads={ads} />}
+      {lang === "en" && <LegalSummaryEn meta={meta} google={google} />}
       {demo && (
         <div className="info-note legal-review-note" role="note">
           <p>
@@ -994,8 +1002,11 @@ export function Information({ catalog }: { catalog: Catalog }) {
               <strong>Reklam ölçümü (yalnız çerez onayı verirseniz):</strong>{" "}
               gezdiğiniz sayfaların adresi, incelediğiniz turlar, başlattığınız
               rezervasyonun ve ödemenin tutarı, IP adresi, tarayıcı ve cihaz
-              bilgisi, Meta çerez kimlikleri (_fbp, _fbc). Ad, e-posta, telefon
-              ve kimlik bilgileriniz bu kapsamda gönderilmez.
+              bilgisi
+              {meta && ", Meta çerez kimlikleri (_fbp, _fbc)"}
+              {google && ", Google reklam tıklama kimliği (gclid) ve Google çerez kimlikleri (_gcl_aw, _gcl_au)"}.
+              Ad, e-posta, telefon ve kimlik bilgileriniz bu kapsamda
+              gönderilmez.
             </li>
           )}
         </ul>
@@ -1067,8 +1078,7 @@ export function Information({ catalog }: { catalog: Catalog }) {
             hakkında e-posta ve SMS gönderimi (6563 sayılı Kanun kapsamında
             ticari elektronik ileti onayı){ads ? ", " : " ve "}yapay zekâ
             asistanı için yurt dışına aktarım
-            {ads &&
-              " ve Facebook ile Instagram reklamlarımızın etkisinin Meta Pikseli çerezleriyle ölçülmesi"}
+            {ads && ` ve ${adNetworks} reklamlarımızın etkisinin ${adTools} çerezleriyle ölçülmesi`}
             . Açık rıza isteğe bağlıdır; vermemeniz hizmetten yararlanmanızı
             engellemez ve dilediğiniz zaman geri alabilirsiniz.
           </li>
@@ -1137,6 +1147,7 @@ export function Information({ catalog }: { catalog: Catalog }) {
                 <td>
                   Harita (yalnız “Haritayı göster”e bastığınızda), Google ile
                   giriş, ekip telefonlarına anlık bildirim (Firebase)
+                  {google && "; yalnız çerez onayı verirseniz reklam ölçümü (Google Ads)"}
                 </td>
                 <td>ABD</td>
               </tr>
@@ -1145,10 +1156,10 @@ export function Information({ catalog }: { catalog: Catalog }) {
                 <td>
                   Instagram gönderisi (yalnız bir gönderiyi açtığınızda),
                   Facebook ile giriş
-                  {ads &&
+                  {meta &&
                     "; yalnız çerez onayı verirseniz reklam ölçümü (Meta Pikseli)"}
                 </td>
-                <td>{ads ? "İrlanda / ABD" : "ABD"}</td>
+                <td>{meta ? "İrlanda / ABD" : "ABD"}</td>
               </tr>
               <tr>
                 <td>E-posta sağlayıcısı</td>
@@ -1252,8 +1263,8 @@ export function Information({ catalog }: { catalog: Catalog }) {
         {ads ? (
           <p>
             Sitemiz zorunlu çerez ve depolamanın yanında,{" "}
-            <strong>yalnız onay verirseniz</strong> reklam ölçümü için Meta
-            Pikseli çerezlerini kullanır. Profilleme veya ziyaretçi istatistiği
+            <strong>yalnız onay verirseniz</strong> reklam ölçümü için{" "}
+            {adTools} çerezlerini kullanır. Profilleme veya ziyaretçi istatistiği
             (analitik) için başka bir çerez kullanmayız. Zorunlu çerezler
             sitenin çalışması için gerekli olduğundan onayınız aranmadan
             kullanılır; tarayıcınızdan engellerseniz giriş ve rezervasyon gibi
@@ -1365,6 +1376,8 @@ export function Information({ catalog }: { catalog: Catalog }) {
                   </tr>
                 </thead>
                 <tbody>
+                  {meta && (
+                    <>
                   <tr>
                     <td>_fbp</td>
                     <td>Çerez, birinci taraf (Meta Pikseli)</td>
@@ -1389,22 +1402,74 @@ export function Information({ catalog }: { catalog: Catalog }) {
                     </td>
                     <td>Meta’nın politikasına göre</td>
                   </tr>
+                    </>
+                  )}
+                  {google && (
+                    <>
+                      <tr>
+                        <td>_gcl_aw</td>
+                        <td>Çerez, birinci taraf (Google Ads)</td>
+                        <td>
+                          Siteye tıkladığınız Google reklamını (gclid) rezervasyon,
+                          talep veya iletişim tıklamasıyla eşleştirmek
+                        </td>
+                        <td>90 gün</td>
+                      </tr>
+                      <tr>
+                        <td>_gcl_au</td>
+                        <td>Çerez, birinci taraf (Google Ads)</td>
+                        <td>Tarayıcınızı Google’ın dönüşüm ölçümünde ayırt etmek</td>
+                        <td>90 gün</td>
+                      </tr>
+                      <tr>
+                        <td>_gcl_gb</td>
+                        <td>Çerez, birinci taraf (Google Ads)</td>
+                        <td>iPhone / iPad’de tıklanan Google reklamını (gbraid) eşleştirmek</td>
+                        <td>90 gün</td>
+                      </tr>
+                      <tr>
+                        <td>Google çerezleri</td>
+                        <td>Çerez, üçüncü taraf (google.com, doubleclick.net)</td>
+                        <td>Google hesabınız tarayıcıda açıksa Google’ın kendi ölçümü</td>
+                        <td>Google’ın politikasına göre</td>
+                      </tr>
+                    </>
+                  )}
                 </tbody>
               </table>
             </div>
             <p>
               Bu çerezler <strong>yalnız ilk ziyaretinizde açılan banttaki “Kabul
               et” seçeneğiyle</strong> (KVKK md. 5/1, açık rıza) devreye girer;
-              “Reddet” derseniz veya seçim yapmazsanız Meta’ya hiçbir istek
-              gönderilmez. Onay verirseniz Meta Platforms Ireland Ltd.’ye
-              (İrlanda) gezdiğiniz sayfaların adresi, incelediğiniz turlar,
-              rezervasyon ve ödeme tutarı, IP adresi ile tarayıcı ve cihaz
-              bilgileri aktarılır; Meta bu verileri ABD’deki sunucularında da
-              işleyebilir. Aktarım KVKK md. 9 kapsamında yapılır. Bilet, ödeme
-              ve parola bağlantıları gibi adresinde kişisel anahtar bulunan
-              sayfalarda hiçbir ölçüm yapılmaz; ad, e-posta, telefon ve kimlik
-              bilgileriniz Meta’ya gönderilmez. Meta bu verileri kendi
-              politikasına göre ayrıca işleyebilir.
+              “Reddet” derseniz veya seçim yapmazsanız {adRecipients} hiçbir
+              istek gönderilmez.
+              {meta && (
+                <>
+                  {" "}
+                  Onay verirseniz Meta Platforms Ireland Ltd.’ye (İrlanda)
+                  gezdiğiniz sayfaların adresi, incelediğiniz turlar,
+                  rezervasyon ve ödeme tutarı, IP adresi ile tarayıcı ve cihaz
+                  bilgileri aktarılır; Meta bu verileri ABD’deki sunucularında
+                  da işleyebilir.
+                </>
+              )}
+              {google && (
+                <>
+                  {" "}
+                  Onay verirseniz Google LLC’ye (ABD) yalnız rezervasyon (ödeme),
+                  talep / ön rezervasyon ve WhatsApp ya da telefon tıklaması
+                  olduğunda o sayfanın adresi, rezervasyon tutarı, rezervasyon
+                  numaranızdan türetilmiş tek yönlü bir kod, tıkladığınız Google
+                  reklamının kimliği, IP adresi ile tarayıcı ve cihaz bilgileri
+                  aktarılır. Gezdiğiniz diğer sayfalar Google’a bildirilmez ve
+                  kişiselleştirilmiş reklam (yeniden pazarlama) için kullanılmaz.
+                </>
+              )}{" "}
+              Aktarım KVKK md. 9 kapsamında yapılır. Bilet, ödeme ve parola
+              bağlantıları gibi adresinde kişisel anahtar bulunan sayfalarda
+              hiçbir ölçüm yapılmaz; ad, e-posta, telefon ve kimlik bilgileriniz{" "}
+              {adRecipients} gönderilmez. {meta && google ? "Meta ve Google" : meta ? "Meta" : "Google"} bu
+              verileri kendi politikasına göre ayrıca işleyebilir.
             </p>
             <p>
               Seçiminizi istediğiniz zaman sayfanın altındaki “Çerez
@@ -1416,8 +1481,9 @@ export function Information({ catalog }: { catalog: Catalog }) {
               >
                 buradan
               </button>{" "}
-              değiştirebilirsiniz. Onayı geri aldığınızda ölçüm durur ve _fbp ile
-              _fbc çerezleri tarayıcınızdan silinir.
+              değiştirebilirsiniz. Onayı geri aldığınızda ölçüm durur ve{" "}
+              {meta && google ? "_fbp, _fbc ve _gcl_ ile başlayan" : meta ? "_fbp ile _fbc" : "_gcl_ ile başlayan"}{" "}
+              çerezler tarayıcınızdan silinir.
             </p>
           </>
         )}
@@ -1631,15 +1697,17 @@ export function Information({ catalog }: { catalog: Catalog }) {
         </p>
         {ads && (
           <>
-            <h3>Reklam ölçüm çerezleri (Meta Pikseli)</h3>
+            <h3>Reklam ölçüm çerezleri ({adTools})</h3>
             <p>
               Sitemizi ilk açtığınızda görünen çerez bandında “Kabul et”i
-              seçerseniz, Facebook ve Instagram reklamlarımızın siteye kaç
-              ziyaret, talep ve rezervasyon getirdiğini ölçmek amacıyla Meta
-              Pikseli çerezlerinin kullanılmasına ve{" "}
-              <a href="#cerez">Çerez politikası</a>nda sayılan verilerin Meta
-              Platforms Ireland Ltd.’ye (İrlanda; veriler ABD’de de işlenebilir)
-              aktarılmasına açık rıza vermiş olursunuz. ABD için Kişisel Verileri
+              seçerseniz, {adNetworks} reklamlarımızın siteye kaç ziyaret, talep
+              ve rezervasyon getirdiğini ölçmek amacıyla {adTools} çerezlerinin
+              kullanılmasına ve{" "}
+              <a href="#cerez">Çerez politikası</a>nda sayılan verilerin{" "}
+              {meta && "Meta Platforms Ireland Ltd.’ye (İrlanda; veriler ABD’de de işlenebilir)"}
+              {meta && google && " ve "}
+              {google && "Google LLC’ye (ABD)"} aktarılmasına açık rıza vermiş
+              olursunuz. ABD için Kişisel Verileri
               Koruma Kurulu’nun yeterlilik kararı yoktur. Bu onay isteğe
               bağlıdır, rezervasyon veya hizmet şartı değildir; “Reddet” seçeneği
               “Kabul et” kadar kolaydır ve onayınızı sayfanın altındaki “Çerez
@@ -1735,7 +1803,8 @@ export function Information({ catalog }: { catalog: Catalog }) {
   );
 }
 // İngilizce sürümde bağlayıcı Türkçe metnin önünde kısa özet.
-function LegalSummaryEn({ ads }: { ads: boolean }) {
+function LegalSummaryEn({ meta, google }: { meta: boolean; google: boolean }) {
+  const tools = meta && google ? "Meta Pixel and Google Ads" : meta ? "Meta Pixel" : "Google Ads";
   return (
     <section className="legal-summary-en" lang="en" aria-label="English summary">
       <p>
@@ -1754,8 +1823,8 @@ function LegalSummaryEn({ ads }: { ads: boolean }) {
         </li>
         <li>
           <strong>Cookies:</strong>{" "}
-          {ads
-            ? "strictly necessary cookies, plus Meta Pixel advertising-measurement cookies only if you accept them in the cookie banner (you can change this any time under “Cookie settings” at the bottom of the page). No analytics."
+          {meta || google
+            ? `strictly necessary cookies, plus ${tools} advertising-measurement cookies only if you accept them in the cookie banner (you can change this any time under “Cookie settings” at the bottom of the page). No analytics.`
             : "only strictly necessary cookies; no advertising or analytics."}{" "}
           Google Maps and Instagram load only when you ask for them.
         </li>

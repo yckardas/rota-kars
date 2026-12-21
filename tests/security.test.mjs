@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { createApp } from "../server/app.mjs";
+import { createApp, parseGoogleAds } from "../server/app.mjs";
 import { openStore } from "../server/store.mjs";
 
 // Güvenlik regresyon testleri: kimlik, yetki, CSRF, enjeksiyon, kaba kuvvet ve başlıklar.
@@ -201,6 +201,44 @@ test("security: Meta Pixel domains are allowed only when a pixel id is set", asy
   assert.match(csp, /form-action 'self' https:\/\/www\.facebook\.com;/);
   // Başka hiçbir yönerge genişlemez.
   assert.match(csp, /default-src 'self';/);
+  assert.match(csp, /object-src 'none'/);
+});
+
+test("security: Google Ads tag is configured only with a valid id and labels", async (t) => {
+  assert.equal(parseGoogleAds("", "purchase:abcdefgh"), null);
+  assert.equal(parseGoogleAds("AW-123<script>", "purchase:abcdefgh"), null);
+  assert.equal(parseGoogleAds("AW-18392742521", ""), null);
+  assert.equal(parseGoogleAds("AW-18392742521", "other:abcdefgh,purchase:bad label"), null);
+  assert.deepEqual(
+    parseGoogleAds(
+      " AW-18392742521 ",
+      "purchase:lrGhCPPg-tAdEPn0q8JE, lead:8zDHCPbg-tAdEPn0q8JE,contact:-PozCL-GhdEdEPn0q8JE,x:yyyyyyyy",
+    ),
+    {
+      id: "AW-18392742521",
+      labels: { purchase: "lrGhCPPg-tAdEPn0q8JE", lead: "8zDHCPbg-tAdEPn0q8JE", contact: "-PozCL-GhdEdEPn0q8JE" },
+    },
+  );
+
+  const off = await fixture(t, { NODE_ENV: "production" });
+  const plain = await off.call("/api/catalog");
+  assert.equal(plain.json.googleAds, null);
+  assert.doesNotMatch(plain.headers.get("content-security-policy") || "", /googletagmanager|doubleclick/);
+
+  const on = await fixture(t, {
+    NODE_ENV: "production",
+    GOOGLE_ADS_ID: "AW-18392742521",
+    GOOGLE_ADS_LABELS: "purchase:lrGhCPPg-tAdEPn0q8JE",
+  });
+  const r = await on.call("/api/catalog");
+  assert.deepEqual(r.json.googleAds, { id: "AW-18392742521", labels: { purchase: "lrGhCPPg-tAdEPn0q8JE" } });
+  const csp = r.headers.get("content-security-policy") || "";
+  assert.match(csp, /script-src [^;]*https:\/\/www\.googletagmanager\.com/);
+  assert.match(csp, /connect-src [^;]*https:\/\/www\.google\.com/);
+  assert.match(csp, /frame-src [^;]*https:\/\/td\.doubleclick\.net/);
+  // Meta tanımlı değilken Facebook alan adları eklenmez; form-action genişlemez.
+  assert.doesNotMatch(csp, /facebook/);
+  assert.match(csp, /form-action 'self';/);
   assert.match(csp, /object-src 'none'/);
 });
 

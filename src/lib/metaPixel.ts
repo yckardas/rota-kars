@@ -9,6 +9,15 @@
 import { useSyncExternalStore } from "react";
 import { stripLang } from "./i18n";
 import { isNativeApp } from "./native";
+import {
+  configureGoogleAds,
+  googleAdsEnabled,
+  googleConversion,
+  grantGoogleAds,
+  loadGoogleAds,
+  revokeGoogleAds,
+} from "./googleAds";
+import type { GoogleAdsConfig, GoogleAdsConversion } from "./types";
 
 type Fbq = ((...args: unknown[]) => void) & {
   callMethod?: (...args: unknown[]) => void;
@@ -65,8 +74,11 @@ function readStored(): { choice: ConsentChoice; at: number } | null {
 export const readConsent = (): ConsentChoice | null =>
   readStored()?.choice ?? memoryChoice;
 
-// Piksel bu sitede kullanılıyor mu (kimlik tanımlı, yönetici uygulaması değil)?
-export const pixelEnabled = () => Boolean(pixelId) && !isNativeApp();
+// Reklam ölçümü bu sitede kullanılıyor mu (Meta Pikseli veya Google Ads etiketi
+// tanımlı, yönetici uygulaması değil)? Çerez bandı buna göre görünür.
+export const metaPixelActive = () => Boolean(pixelId);
+export const pixelEnabled = () =>
+  (Boolean(pixelId) || googleAdsEnabled()) && !isNativeApp();
 const canTrack = () => pixelEnabled() && readConsent() === "granted";
 
 function load() {
@@ -106,11 +118,23 @@ function clearMetaCookies() {
       document.cookie = `${name}=; Max-Age=0; path=/${domain}`;
 }
 
-export function configureMetaPixel(id: string | null | undefined) {
+// Katalogdaki reklam ölçümü ayarı: Meta Pikseli kimliği ve Google Ads etiketi. Her
+// çizimde çağrılır; yalnız ayar değişince bir şey yapar.
+let configKey = "";
+export function configureMetaPixel(
+  id: string | null | undefined,
+  googleAds?: GoogleAdsConfig | null,
+) {
   const next = id && /^\d{6,20}$/.test(id) ? id : null;
-  if (next === pixelId) return;
+  const key = JSON.stringify([next, googleAds ?? null]);
+  if (key === configKey) return;
+  configKey = key;
   pixelId = next;
-  if (canTrack()) load();
+  configureGoogleAds(googleAds);
+  if (canTrack()) {
+    load();
+    loadGoogleAds();
+  }
   // Çizim sırasında çağrılır: dinleyiciler (çerez bandı) çizim bittikten sonra uyarılır.
   queueMicrotask(notify);
 }
@@ -129,10 +153,12 @@ export function setConsent(choice: ConsentChoice) {
   if (choice === "granted") {
     if (loaded) fbq?.("consent", "grant");
     else load();
+    grantGoogleAds();
     pageView(location.pathname);
   } else {
     if (loaded) fbq?.("consent", "revoke");
     clearMetaCookies();
+    revokeGoogleAds();
   }
   reopened = false;
   notify();
@@ -168,6 +194,13 @@ const subscribe = (fn: () => void) => {
 export const useCookieConsent = () =>
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
+// Google Ads'te dönüşüm sayılan Meta olayları.
+const GOOGLE_CONVERSIONS: Partial<Record<string, GoogleAdsConversion>> = {
+  Purchase: "purchase",
+  Lead: "lead",
+  Contact: "contact",
+};
+
 function send(
   method: "track" | "trackCustom",
   event: string,
@@ -176,6 +209,10 @@ function send(
 ) {
   if (!canTrack()) return;
   if (isPrivatePath(location.pathname)) return;
+  const google = GOOGLE_CONVERSIONS[event];
+  if (google)
+    googleConversion(google, { value: data?.value, transactionId: eventID });
+  if (!pixelId) return;
   load();
   // Sitede tutarlar kuruş; Meta TL bekler.
   const payload =

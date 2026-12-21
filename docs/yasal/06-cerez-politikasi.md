@@ -9,6 +9,12 @@ Sitede `META_PIXEL_ID` tanımlanınca çerez bandı ("Reddet" / "Kabul et", eşi
 
 **Avukata sorulacak:** Piksel verisi Meta Platforms Ireland Ltd.'ye gider ve ABD'de de işlenebilir. Çerezin kendisi açık rızaya (md. 5/1) dayanıyor; ancak 2024 değişikliğinden sonra **sürekli yurt dışı aktarım yalnız açık rızaya dayandırılamaz** (bkz. 04-kvkk-aydinlatma-metni.md, madde 3). Meta'nın iş araçları şartlarında KVKK standart sözleşmesi olup olmadığı ve Kurul'a 5 iş günü içinde bildirim gerekip gerekmediği netleştirilmeli. Site metni aktarımı "KVKK md. 9 kapsamında" diye anıyor, hukuki dayanağı ayrıca belirtmiyor.
 
+## 2026-12-21: Google Ads dönüşüm etiketi
+
+`GOOGLE_ADS_ID` ve `GOOGLE_ADS_LABELS` tanımlanınca aynı çerez bandı ve onay Google Ads etiketi için de geçerli olur; çerez politikası (_gcl_aw, _gcl_au, _gcl_gb ve Google'ın üçüncü taraf çerezleri), aydınlatma metni (veri kategorisi, açık rıza amacı, aktarım tablosundaki Google satırı) ve açık rıza bölümü kendiliğinden genişler. Google'a yalnız dönüşüm anında (ödeme, talep/ön rezervasyon, WhatsApp/telefon tıklaması) sayfa adresi, tutar, rezervasyon numarasının tek yönlü özeti, reklam tıklama kimliği, IP ve tarayıcı bilgisi gider; sayfa görüntüleme, yeniden pazarlama ve gelişmiş dönüşümler (e-posta/telefon) yok.
+
+**Avukata sorulacak:** Meta için yazılan yurt dışı aktarım sorusu Google LLC (ABD) için de geçerli: aktarım yalnız açık rızaya dayandırılabilir mi, Google Ads Veri İşleme Şartları'nda KVKK standart sözleşmesi var mı, Kurul'a bildirim gerekir mi?
+
 ## Bugünkü durum ve bulgu
 
 Mevcut /bilgilendirme metni: *"Yalnızca oturumunuzu sürdürmek için zorunlu oturum çerezleri kullanılır; reklam veya izleme çerezi kullanılmaz."*

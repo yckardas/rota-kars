@@ -141,11 +141,12 @@ function App() {
     [shown],
   );
   configureTurnstile(catalog?.turnstileSiteKey);
-  // Meta Pikseli: yönetim paneli dışında, yalnız çerez onayı verilmişse çalışır.
+  // Meta Pikseli ve Google Ads etiketi: yönetim paneli dışında, yalnız çerez onayı
+  // verilmişse çalışır.
   // Çizim sırasında ayarlanır (Turnstile gibi): sayfaların kendi olayları (ör. tur
   // sayfasının ViewContent'i) bu bileşenin efektlerinden önce çalışır.
   const adminPage = location.pathname === "/yonetim";
-  if (!adminPage) configureMetaPixel(catalog?.metaPixelId);
+  if (!adminPage) configureMetaPixel(catalog?.metaPixelId, catalog?.googleAds);
   useEffect(() => {
     if (!adminPage) listenForContactClicks();
   }, [adminPage]);
