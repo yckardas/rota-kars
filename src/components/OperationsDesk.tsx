@@ -822,6 +822,8 @@ const AUDIT_LABELS: Record<string, string> = {
   manual_discount_added: "İndirim uygulandı",
   manual_discount_removed: "İndirim geri alındı",
   custom_job_updated: "Özel iş güncellendi",
+  invoice_refund_corrected: "Kart iadesinin faturası NES Portal'da düzeltildi",
+  invoice_nes_checked: "Kural öncesi fatura kaydı NES Portal'da kontrol edildi",
 };
 // Kupon özeti: "%10 · Şans çarkı" / "150 ₺ · Arkadaş daveti".
 const couponLabel = (r: Reservation) => {
@@ -1812,6 +1814,10 @@ function BookingControls({
                       {typeof a.details?.fee === "number" && a.details.fee > 0 && ` · kesinti ${currency(a.details.fee)}`}
                       {a.event.startsWith("manual_discount") && typeof a.details?.reason === "string" && ` · ${a.details.reason}`}
                       {a.event.startsWith("manual_discount") &&
+                        typeof (a.details?.by as { name?: string } | null)?.name === "string" &&
+                        ` · yapan: ${(a.details.by as { name: string }).name}`}
+                      {a.event === "invoice_refund_corrected" && typeof a.details?.note === "string" && ` · ${a.details.note}`}
+                      {a.event.startsWith("invoice_") &&
                         typeof (a.details?.by as { name?: string } | null)?.name === "string" &&
                         ` · yapan: ${(a.details.by as { name: string }).name}`}
                       {low && ` · kapora altı (tahsilat ${currency(low.paid)}, kapora ${currency(low.deposit)})`}

@@ -1,7 +1,19 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { FileText, LoaderCircle } from "lucide-react";
+import { FileText, LoaderCircle, TriangleAlert } from "lucide-react";
 import { api, post } from "../../lib/api";
-import { currency, type Reservation } from "../../lib/types";
+import { tlText } from "../../lib/money";
+import {
+  INVOICE_CLOSED,
+  INVOICE_DOC,
+  invoicePath,
+  invoiceStamp,
+  invoiceStatusLabel,
+  invoiceStatusTone,
+  type InvoiceCardData,
+  type InvoiceRow,
+  type InvoiceRowAction,
+  type Reservation,
+} from "../../lib/types";
 import {
   invoiceBody,
   invoiceFromRecord,
@@ -11,47 +23,15 @@ import { InvoiceFields } from "../InvoiceFields";
 import { Modal } from "../Modal";
 import { useFeedback } from "./feedback";
 
-type Action = "retry" | "queue" | "manual" | "corrected" | "pdf" | "edit_info";
-export type InvoiceCardData = {
-  status: string | null;
-  doc_type: string | null;
-  env: "test" | "production";
-  number: string | null;
-  billed_total: number | null;
-  total: number;
-  net_paid: number;
-  last_error: string | null;
-  needs_correction: boolean;
-  unbilled: boolean;
-  draft_stale: boolean;
-  // Duraklamadan dönüşte "Açılıştan önce" sayıldı ("Şimdi kes" ile kesilebilir).
-  paused: boolean;
-  lines: { name?: string; total?: number }[] | null;
-  correction: { total?: number } | null;
-  issued_at: number | null;
-  actions: Action[];
-};
-
-const STATUS: Record<string, string> = {
-  queued: "Sırada",
-  sending: "Sırada",
-  dry: "Kuru (anahtar yok)",
-  draft: "Taslak, NES'te onay bekliyor",
-  issued: "Kesildi",
-  failed: "Hata",
-  manual: "Elle kesilmeli",
-  manual_issued: "Elle kesildi",
-  pre_launch: "Açılıştan önce",
-};
-// Sunucunun belge türleri (invoices.doc_type).
-const DOC: Record<string, string> = { efatura: "e-Fatura", earsiv: "e-Arşiv" };
 const RETRY_WARNING =
   "Bu işlem NES'e yeni bir fatura gönderebilir. NES Portal'da belgenin durumunu kontrol ettiniz mi?";
-const PAUSED_WARNING =
-  "Bu rezervasyonun faturası duraklama sırasında elle kesilmediyse devam edin.";
+const CHECKED_WARNING =
+  "Bu kayıt kural değişikliğinden önce NES'e yüklenmeye başlamıştı. NES Portal'da belgeyi arayıp durumunu kontrol ettiniz mi? Belge kesildiyse bunun yerine \"Faturası elle kesildi\" ile numarasını girin.";
 
-// Rezervasyonun otomatik fatura durumu ve aksiyonları (sunucu `actions` ile hangilerinin
-// geçerli olduğunu söyler). Dry-run notu UetdsPanel ile aynı düzendedir.
+// Rezervasyonun fatura kartı: her online kart ödemesi bir satırdır (tutar, ödeme tarihi, durum,
+// numara, son hata ve o kaydın işlemleri). Sunucu hangi işlemlerin geçerli olduğunu satırın ve
+// kartın `actions` listesiyle söyler. İade uyarısı ve "Fatura bilgisini düzenle" rezervasyon
+// düzeyindedir. Dry-run notu UetdsPanel ile aynı düzendedir.
 export function InvoiceCard({
   reference,
   info,
@@ -66,10 +46,14 @@ export function InvoiceCard({
     [mode, setMode] = useState<string | null>(null),
     // Bilinmiyorsa (bağlantı okunamadı) null: anahtar yok varsayılmaz.
     [configured, setConfigured] = useState<boolean | null>(null),
-    [busy, setBusy] = useState<Action | "">(""),
-    [dialog, setDialog] = useState<"manual" | "corrected" | "info" | null>(
-      null,
-    ),
+    // İşlemdeki satır ve işlem: "<kayıt>:<işlem>".
+    [busy, setBusy] = useState(""),
+    [dialog, setDialog] = useState<
+      | { kind: "manual"; row: InvoiceRow }
+      | { kind: "corrected" }
+      | { kind: "info" }
+      | null
+    >(null),
     base = "/admin/reservations/" + encodeURIComponent(reference);
   const load = useCallback(
     () =>
@@ -90,10 +74,14 @@ export function InvoiceCard({
       .catch(() => {});
   }, [load]);
 
-  async function run(action: "retry" | "queue", body: object = {}) {
-    setBusy(action);
+  async function run(row: InvoiceRow, action: "retry" | "queue" | "checked") {
+    setBusy(row.id + ":" + action);
     try {
-      setCard(await post<InvoiceCardData>(`${base}/invoice/${action}`, body));
+      setCard(
+        await post<InvoiceCardData>(`${invoicePath(row.id)}/${action}`, {}),
+      );
+      if (action === "checked")
+        feedback.ok("Kayıt NES Portal'da kontrol edildi olarak işaretlendi.");
       await onChange?.();
     } catch (e) {
       feedback.error(e);
@@ -103,7 +91,7 @@ export function InvoiceCard({
     }
   }
   // Taslak modda belge NES'te onay bekler; diğer modlarda (ya da mod okunamadıysa) sorulur.
-  async function retry() {
+  async function retry(row: InvoiceRow) {
     if (
       mode !== "draft" &&
       !(await feedback.confirm({
@@ -114,80 +102,56 @@ export function InvoiceCard({
       }))
     )
       return;
-    await run("retry");
+    await run(row, "retry");
   }
-  // Duraklama kaydı: faturası elle kesilmiş olabilir; personel teyit eder.
-  async function queue() {
+  async function checked(row: InvoiceRow) {
     if (
-      card?.status === "pre_launch" &&
       !(await feedback.confirm({
-        title: "Fatura kesilsin mi?",
-        body: PAUSED_WARNING,
-        confirmLabel: "Şimdi kes",
-        danger: true,
+        title: "NES Portal'da kontrol edildi mi?",
+        body: CHECKED_WARNING,
+        confirmLabel: "Kontrol edildi",
       }))
     )
       return;
-    await run("queue");
+    await run(row, "checked");
   }
 
   if (!card) return null;
-  const has = (a: Action) => card.actions.includes(a);
-  const dry = card.status === "dry" && configured === false;
-  const label = card.needs_correction
-    ? "Düzeltme gerekli"
-    : card.status
-      ? STATUS[card.status] || card.status
-      : card.unbilled
-        ? "Faturasız tahsilat"
-        : null;
-  // Kartta gösterecek bir şey ve yapılacak bir iş yoksa (ör. henüz ödeme yok) hiç görünmez.
-  if (!label && !card.actions.some((a) => a !== "edit_info")) return null;
-  const tag =
-    card.status === "issued" || card.status === "manual_issued"
-      ? "status-confirmed"
-      : card.status === "failed" ||
-          card.status === "manual" ||
-          card.needs_correction ||
-          card.unbilled
-        ? "status-cancelled"
-        : "";
-  const billed = card.billed_total;
+  const rows = card.invoices,
+    refund = card.refund,
+    canCorrect = card.actions.includes("corrected"),
+    canEditInfo = card.actions.includes("edit_info");
+  // Kartta gösterecek bir şey yoksa (ör. henüz kart ödemesi yok) hiç görünmez.
+  if (!rows.length && !(refund.pending > 0)) return null;
+  const dry = configured === false && rows.some((x) => x.status === "dry");
+  const test = rows.some((x) => x.env === "test");
 
   return (
     <section className="invoice-card" aria-label="Fatura">
       <h3>
-        <FileText size={16} aria-hidden="true" /> Fatura
+        <FileText size={16} aria-hidden="true" /> Fatura{" "}
+        {test && <span className="status-tag">Test ortamı</span>}
       </h3>
-      <p>
-        {label && <span className={"status-tag " + tag}>{label}</span>}{" "}
-        {card.env === "test" && <span className="status-tag">Test ortamı</span>}{" "}
-        {card.doc_type && DOC[card.doc_type] && (
-          <span className="muted">{DOC[card.doc_type]}</span>
-        )}
-        {card.number && <span className="muted"> · No: {card.number}</span>}
-      </p>
-      {card.draft_stale && (
-        <p className="row-note">NES'te uzun süredir onay bekliyor.</p>
-      )}
-      {billed !== null && (
-        <p className="row-note">
-          Faturalanan: {currency(billed)} · Rezervasyon toplamı:{" "}
-          {currency(card.total)}
-          {card.needs_correction &&
-            " · Tutar faturadan farklı; fatura düzeltilmeli."}
-        </p>
-      )}
-      {card.paused && (
-        <p className="row-note">
-          Fatura modu kapalıyken tam ödendi ya da sırada bekliyordu; faturasının
-          elle kesildiği varsayıldı. Kesilmediyse "Şimdi kes"i kullanın.
-        </p>
-      )}
-      {card.unbilled && !card.status && (
-        <p className="row-note">
-          Bu rezervasyonda tahsilat var ama fatura kesilmedi.
-        </p>
+      {refund.pending > 0 && (
+        <div className="admin-banner invoice-refund" role="alert">
+          <TriangleAlert size={18} aria-hidden="true" />
+          <div>
+            <p>
+              Faturası kesilmiş kart ödemesinden {tlText(refund.pending)} iade
+              edildi. İade/iptal faturasını NES Portal'da düzenleyin, sonra
+              Düzeltildi'ye basın.
+            </p>
+            {canCorrect && (
+              <button
+                className="btn btn-small"
+                type="button"
+                onClick={() => setDialog({ kind: "corrected" })}
+              >
+                Düzeltildi
+              </button>
+            )}
+          </div>
+        </div>
       )}
       {dry && (
         <p className="row-note">
@@ -195,84 +159,40 @@ export function InvoiceCard({
           hazırlandı, gönderilmedi.
         </p>
       )}
-      <div className="desk-action-buttons">
-        {card.status === "manual" && has("manual") && (
+      {rows.length > 0 && (
+        <ul className="invoice-rows">
+          {rows.map((row) => (
+            <InvoiceRowItem
+              key={row.id}
+              row={row}
+              busy={busy}
+              dry={configured === false}
+              onRetry={() => retry(row)}
+              onQueue={() => run(row, "queue")}
+              onChecked={() => checked(row)}
+              onManual={() => setDialog({ kind: "manual", row })}
+            />
+          ))}
+        </ul>
+      )}
+      {canEditInfo && (
+        <div className="desk-action-buttons">
           <button
-            className="btn btn-small"
+            className="btn btn-small btn-outline"
             type="button"
-            onClick={() => setDialog("manual")}
-          >
-            Faturası elle kesildi
-          </button>
-        )}
-        {has("retry") && (
-          <button
-            className="btn btn-small"
-            type="button"
-            disabled={Boolean(busy)}
-            onClick={retry}
-          >
-            {busy === "retry" && <LoaderCircle className="spin" size={14} />}{" "}
-            Tekrar dene
-          </button>
-        )}
-        {has("queue") && !dry && (
-          <button
-            className="btn btn-small"
-            type="button"
-            disabled={Boolean(busy)}
-            onClick={queue}
-          >
-            {busy === "queue" && <LoaderCircle className="spin" size={14} />}{" "}
-            Şimdi kes
-          </button>
-        )}
-        {card.status !== "manual" && has("manual") && (
-          <button
-            className="btn btn-small"
-            type="button"
-            onClick={() => setDialog("manual")}
-          >
-            Faturası elle kesildi
-          </button>
-        )}
-        {has("corrected") && (
-          <button
-            className="btn btn-small"
-            type="button"
-            onClick={() => setDialog("corrected")}
-          >
-            Düzeltildi
-          </button>
-        )}
-        {has("pdf") && (
-          <a
-            className="btn btn-small"
-            href={`/api${base}/invoice.pdf`}
-            target="_blank"
-            rel="noreferrer"
-          >
-            PDF
-          </a>
-        )}
-        {has("edit_info") && (
-          <button
-            className="btn btn-small"
-            type="button"
-            onClick={() => setDialog("info")}
+            onClick={() => setDialog({ kind: "info" })}
           >
             Fatura bilgisini düzenle
           </button>
-        )}
-      </div>
-      {card.last_error && (
-        <p className="error" role="alert">
-          {card.last_error}
-        </p>
+        </div>
       )}
-      {dialog === "manual" || dialog === "corrected" ? (
+      {dialog?.kind === "manual" || dialog?.kind === "corrected" ? (
         <NoteDialog
-          kind={dialog}
+          target={
+            dialog.kind === "manual"
+              ? { kind: "manual", id: dialog.row.id }
+              : { kind: "corrected", reference }
+          }
           reference={reference}
           onClose={() => setDialog(null)}
           onDone={async (next) => {
@@ -280,7 +200,7 @@ export function InvoiceCard({
             await onChange?.();
           }}
         />
-      ) : dialog === "info" ? (
+      ) : dialog?.kind === "info" ? (
         <InfoDialog
           reference={reference}
           info={info}
@@ -295,14 +215,129 @@ export function InvoiceCard({
   );
 }
 
-// "Faturası elle kesildi" (numara zorunlu) ve "Düzeltildi" (not zorunlu).
+// Bir kart ödemesinin fatura satırı ve o kaydın işlemleri.
+function InvoiceRowItem({
+  row,
+  busy,
+  dry,
+  onRetry,
+  onQueue,
+  onChecked,
+  onManual,
+}: {
+  row: InvoiceRow;
+  busy: string;
+  dry: boolean;
+  onRetry: () => void;
+  onQueue: () => void;
+  onChecked: () => void;
+  onManual: () => void;
+}) {
+  const has = (a: InvoiceRowAction) => row.actions.includes(a),
+    closed = INVOICE_CLOSED.includes(row.status),
+    spinning = (a: string) =>
+      busy === row.id + ":" + a && <LoaderCircle className="spin" size={14} />;
+  const manualButton = has("manual") && (
+    <button className="btn btn-small" type="button" onClick={onManual}>
+      Faturası elle kesildi
+    </button>
+  );
+  return (
+    <li>
+      <p>
+        <strong>
+          {row.amount !== null ? tlText(row.amount) : "Tutar yok"}
+        </strong>{" "}
+        <span className={"status-tag " + invoiceStatusTone(row)}>
+          {invoiceStatusLabel(row)}
+        </span>
+      </p>
+      <p className="muted">
+        {[
+          row.payment_at
+            ? "Ödeme: " + invoiceStamp(row.payment_at)
+            : "Eski kayıt (rezervasyon başına)",
+          row.issued_at ? "Kesim: " + invoiceStamp(row.issued_at) : "",
+          row.doc_type ? INVOICE_DOC[row.doc_type] : "",
+          row.number ? "No: " + row.number : "",
+        ]
+          .filter(Boolean)
+          .join(" · ")}
+      </p>
+      {row.draft_stale && (
+        <p className="row-note">NES'te uzun süredir onay bekliyor.</p>
+      )}
+      {row.note && row.status !== "superseded" && (
+        <p className="muted">Not: {row.note}</p>
+      )}
+      {row.last_error &&
+        (closed ? (
+          <p className="muted">{row.last_error}</p>
+        ) : (
+          <p className="error" role="alert">
+            {row.last_error}
+          </p>
+        ))}
+      {row.actions.length > 0 && (
+        <div className="desk-action-buttons">
+          {row.status === "manual" && manualButton}
+          {has("retry") && (
+            <button
+              className="btn btn-small"
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={onRetry}
+            >
+              {spinning("retry")} Tekrar dene
+            </button>
+          )}
+          {has("queue") && !dry && (
+            <button
+              className="btn btn-small"
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={onQueue}
+            >
+              {spinning("queue")} Şimdi kes
+            </button>
+          )}
+          {has("checked") && (
+            <button
+              className="btn btn-small"
+              type="button"
+              disabled={Boolean(busy)}
+              onClick={onChecked}
+            >
+              {spinning("checked")} Kontrol edildi
+            </button>
+          )}
+          {row.status !== "manual" && manualButton}
+          {has("pdf") && (
+            <a
+              className="btn btn-small btn-outline"
+              href={"/api" + invoicePath(row.id) + "/pdf"}
+              target="_blank"
+              rel="noreferrer"
+            >
+              PDF
+            </a>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
+
+// "Faturası elle kesildi" (kayıt başına; numara zorunlu) ve "Düzeltildi" (rezervasyon
+// düzeyinde kart iadesi; not zorunlu).
 function NoteDialog({
-  kind,
+  target,
   reference,
   onClose,
   onDone,
 }: {
-  kind: "manual" | "corrected";
+  target:
+    { kind: "manual"; id: string } | { kind: "corrected"; reference: string };
   reference: string;
   onClose: () => void;
   onDone: (card: InvoiceCardData) => Promise<void>;
@@ -312,18 +347,22 @@ function NoteDialog({
     [note, setNote] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const manual = kind === "manual";
+  const manual = target.kind === "manual";
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setBusy(true);
     setError("");
     try {
-      const card = await post<InvoiceCardData>(
-        `/admin/reservations/${encodeURIComponent(reference)}/invoice/${kind}`,
-        manual
-          ? { number: number.trim(), note: note.trim() }
-          : { note: note.trim() },
-      );
+      const card =
+        target.kind === "manual"
+          ? await post<InvoiceCardData>(`${invoicePath(target.id)}/manual`, {
+              number: number.trim(),
+              note: note.trim(),
+            })
+          : await post<InvoiceCardData>(
+              `/admin/reservations/${encodeURIComponent(target.reference)}/invoice/corrected`,
+              { note: note.trim() },
+            );
       feedback.ok(
         manual
           ? "Fatura elle kesildi olarak işaretlendi."
@@ -349,8 +388,8 @@ function NoteDialog({
       <form className="admin-editor" onSubmit={submit}>
         <p className="muted">
           {manual
-            ? "Faturayı NES Portal'dan ya da başka yoldan kestiyseniz numarasını yazın; otomatik fatura bu rezervasyon için durur."
-            : "Faturayı NES Portal'da düzelttiyseniz (iade faturası ya da yeni belge) kısaca ne yaptığınızı yazın."}
+            ? "Bu ödemenin faturasını NES Portal'dan ya da başka yoldan kestiyseniz numarasını yazın; bu ödeme için otomatik fatura durur."
+            : "İade/iptal faturasını NES Portal'da düzenlediyseniz kısaca ne yaptığınızı yazın."}
         </p>
         {manual && (
           <label className="field">

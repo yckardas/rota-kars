@@ -471,3 +471,171 @@ export const ARTICLE_CATEGORIES: Record<Article["category"], string> = {
 // Seferin varsayılan buluşma bilgisi (sunucudaki server/departures.mjs ile aynı).
 export const DEFAULT_PICKUP =
   "Kars merkezde ev, otel ve yakın noktalardan alıp bırakma";
+
+// Otomatik fatura (server/invoicing.mjs): kayıt ödeme başınadır. Tutarlar kuruştur.
+export type InvoiceStatus =
+  | "queued"
+  | "sending"
+  | "dry"
+  | "draft"
+  | "issued"
+  | "manual"
+  | "failed"
+  | "manual_issued"
+  | "superseded"
+  | "void"
+  | "refunded"
+  | "pre_launch";
+export type InvoiceDocType = "earsiv" | "efatura";
+// Kalem: matrah (net), KDV oranı ve KDV; ödemeye oranla bölünmüş tutarlar.
+export type InvoiceLine = {
+  name?: string;
+  rate?: number;
+  net?: number;
+  vat?: number;
+  gross?: number;
+  discount?: number;
+};
+export type InvoiceRowAction = "retry" | "queue" | "manual" | "pdf" | "checked";
+// Rezervasyon kartındaki fatura satırı (bir kart ödemesi).
+export type InvoiceRow = {
+  id: string;
+  status: InvoiceStatus;
+  doc_type: InvoiceDocType | null;
+  env: "test" | "production";
+  number: string | null;
+  amount: number | null;
+  payment_at: number | null;
+  issued_at: number | null;
+  last_error: string | null;
+  draft_stale: boolean;
+  lines: InvoiceLine[] | null;
+  note: string | null;
+  // Kural öncesi eski kayıt NES'e yüklenmeye başlamıştı: NES Portal'da kontrol bekler.
+  nes_check: boolean;
+  actions: InvoiceRowAction[];
+};
+export type InvoiceRefund = {
+  billedOnline: number;
+  refundedOnline: number;
+  // Düzeltme bekleyen iade ("Düzeltildi" ile kapanır).
+  pending: number;
+};
+export type InvoiceCardData = {
+  invoices: InvoiceRow[];
+  refund: InvoiceRefund;
+  actions: ("corrected" | "edit_info")[];
+};
+export type InvoiceBuyer = {
+  type: "company" | "individual";
+  name: string;
+  taxNo?: string;
+  taxOffice?: string;
+};
+// Faturalar listesinin satırı (GET /api/admin/invoices).
+export type InvoiceListRow = {
+  id: string;
+  issued_at: number | null;
+  payment_at: number | null;
+  number: string | null;
+  reference: string;
+  buyer: InvoiceBuyer | null;
+  doc_type: InvoiceDocType | null;
+  amount: number | null;
+  vat: number | null;
+  status: InvoiceStatus;
+  env: "test" | "production";
+};
+export type InvoiceList = {
+  rows: InvoiceListRow[];
+  // Süzgece uyan bütün kayıtların toplamı (yalnız bu sayfanın değil).
+  total: { count: number; amount: number; vat: number };
+  page: number;
+  pages: number;
+};
+// Satır ayrıntısı (GET /api/admin/invoices/:id).
+export type InvoiceDetail = InvoiceListRow & {
+  lines: InvoiceLine[] | null;
+  payment: {
+    method: string | null;
+    at: number | null;
+    amount: number | null;
+  } | null;
+  uuid: string | null;
+  last_error: string | null;
+  note: string | null;
+  nes_check: boolean;
+  pdf: boolean;
+  correction:
+    | (InvoiceRefund & {
+        acknowledged: number;
+        last: {
+          note: string | null;
+          by: { name?: string } | null;
+          at: number;
+        } | null;
+      })
+    | null;
+};
+// Panelde fatura durumlarının adları.
+export const INVOICE_STATUS: Record<InvoiceStatus, string> = {
+  queued: "Sırada",
+  sending: "Sırada",
+  dry: "Kuru (anahtar yok)",
+  draft: "Taslak, NES'te onay bekliyor",
+  issued: "Kesildi",
+  failed: "Hata",
+  manual: "Elle kesilmeli",
+  manual_issued: "Elle kesildi",
+  superseded: "Kural öncesi (gönderilmedi)",
+  void: "Ödeme kaydı yok",
+  refunded: "Faturalanmadan iade edildi",
+  pre_launch: "Açılıştan önce",
+};
+export const INVOICE_DOC: Record<InvoiceDocType, string> = {
+  efatura: "e-Fatura",
+  earsiv: "e-Arşiv",
+};
+// Kapanmış kayıtlar: NES'e gönderilmez, işlem yapılmaz (NES kontrolü bekleyen eski kayıt hariç).
+export const INVOICE_CLOSED: InvoiceStatus[] = [
+  "superseded",
+  "void",
+  "refunded",
+];
+export const invoiceStatusLabel = (x: {
+  status: InvoiceStatus;
+  nes_check?: boolean;
+}) =>
+  x.status === "superseded" && x.nes_check
+    ? "Kural öncesi — NES Portal'da kontrol edin"
+    : INVOICE_STATUS[x.status] || x.status;
+// Durum etiketinin rengi (.status-tag): kesilen yeşil, ilgilenilmesi gereken kırmızı, kapanan gri,
+// süreçte olan (sırada, taslak, kuru) varsayılan hardal.
+export const invoiceStatusTone = (x: {
+  status: InvoiceStatus;
+  nes_check?: boolean;
+}) =>
+  x.status === "issued" || x.status === "manual_issued"
+    ? "status-confirmed"
+    : x.status === "failed" ||
+        x.status === "manual" ||
+        (x.status === "superseded" && x.nes_check)
+      ? "status-alert"
+      : INVOICE_CLOSED.includes(x.status)
+        ? "inactive"
+        : "";
+// Fatura kaydının panel yolu (işlemler ve PDF kayıt kimliğiyle çalışır).
+export const invoicePath = (id: string) =>
+  "/admin/invoices/" + encodeURIComponent(id);
+// Fatura ve ödeme anı (İstanbul saatiyle): "21 Ara 2026 14:05".
+export const invoiceStamp = (ms: number | null | undefined) =>
+  ms
+    ? new Date(ms).toLocaleString("tr-TR", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Europe/Istanbul",
+      })
+    : "";
