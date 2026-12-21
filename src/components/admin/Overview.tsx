@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   AlarmClock,
   CalendarDays,
+  CarFront,
   LoaderCircle,
   Plus,
   QrCode,
@@ -9,7 +10,7 @@ import {
   Users,
 } from "lucide-react";
 import { api } from "../../lib/api";
-import { currency, dateLabel } from "../../lib/types";
+import { currency, dateLabel, type ServiceJob } from "../../lib/types";
 import { PassengerList } from "./MobileApp";
 import { TicketScanner } from "./TicketScanner";
 import { SeatCourse } from "./SeatCourse";
@@ -26,6 +27,8 @@ type OverviewData = {
     capacity: number;
     active: boolean;
   }[];
+  // Bugünkü özel transfer, kiralık araç ve online transferler (seferi yok).
+  todayServices: ServiceJob[];
   pending: {
     count: number;
     items: {
@@ -46,6 +49,12 @@ type OverviewData = {
   staffing?: { id: string; tourName: string; date: string; startTime: string; booked: number; missing: string[] }[];
 };
 
+const JOB_STATUS: Record<string, string> = {
+  pending_agency: "Onay bekliyor",
+  confirmed: "Onaylı",
+  completed: "Tamamlandı",
+  no_show: "Gelmedi",
+};
 const timeLeft = (at: number) => {
   const ms = at - Date.now();
   if (ms <= 0) return "süresi doldu";
@@ -86,6 +95,13 @@ export function Overview({
         <LoaderCircle className="spin" size={16} /> Özet yükleniyor…
       </p>
     );
+  // Seferler ve sefersiz işler tek listede saat sırasıyla; çok günlü işin sonraki günlerinde
+  // saat yerine "Sürüyor" yazar.
+  const jobs = data.todayServices || [],
+    todayRows = [
+      ...data.todayDepartures.map((d) => ({ at: d.startTime, departure: d, job: null })),
+      ...jobs.map((j) => ({ at: j.date === data.today ? j.time : "00:00", departure: null, job: j })),
+    ].sort((a, b) => a.at.localeCompare(b.at));
   const urgent = data.pending.items.filter((p) => p.expiresAt - Date.now() < 6 * 3600000).length;
   return (
     <div className="overview">
@@ -151,9 +167,30 @@ export function Overview({
 
       <section className="overview-section">
         <h2>Bugün kalkan seferler · {dateLabel(data.today)}</h2>
-        {data.todayDepartures.length === 0 && <p className="muted">Bugün sefer yok.</p>}
+        {todayRows.length === 0 && <p className="muted">Bugün sefer yok.</p>}
         <ul className="overview-list departures-today">
-          {data.todayDepartures.map((d) => (
+          {todayRows.map(({ departure: d, job: j }) =>
+            j ? (
+              <li key={j.id} className="service-today">
+                {j.date === data.today ? <time>{j.time}</time> : <time className="ongoing">Sürüyor</time>}
+                <span>
+                  <strong>
+                    <CarFront size={15} aria-hidden="true" /> {j.type}
+                    {j.title ? ` · ${j.title}` : ""}
+                  </strong>
+                  <small>
+                    {[j.route, `${j.pax} kişi`, j.vehicle, j.name].filter(Boolean).join(" · ")}
+                  </small>
+                </span>
+                <span className="course-cell">
+                  <span className={"status-tag status-" + j.status}>{JOB_STATUS[j.status] || j.status}</span>
+                  {Boolean(j.balanceDue) && <small>Kalan {currency(j.balanceDue || 0)}</small>}
+                </span>
+                <button className="btn btn-outline btn-small" onClick={() => go("reservations", { ref: j.reference })}>
+                  Aç
+                </button>
+              </li>
+            ) : d ? (
             <li key={d.id}>
               <time>{d.startTime}</time>
               <span>
@@ -172,7 +209,8 @@ export function Overview({
                 <Users size={15} /> Yolcular
               </button>
             </li>
-          ))}
+            ) : null,
+          )}
         </ul>
       </section>
 

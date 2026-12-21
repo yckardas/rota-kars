@@ -1494,3 +1494,21 @@ test("operasyon: özel işler günlük operasyonda ve sefer planı ucunda; çok 
   assert.ok(guide.services.every((x) => !("balanceDue" in x)));
   assert.equal((await call(`/admin/services?from=${before}&to=${end}`)).status, 403);
 });
+
+test("Özet: bugünkü özel işler 'Bugün kalkan seferler'de, başka günün işi yok", async (t) => {
+  const { call, now } = await fixture(t);
+  // Bugün (başlangıçtan 3 saat sonra) bir özel transfer, üç gün sonra bir başkası.
+  const today = await create(
+    call,
+    job(now(), { startDate: at(now(), 3).date, startTime: at(now(), 3).time }),
+  );
+  await create(call, job(now(), { name: "Başka Gün" }));
+  const overview = await call("/admin/overview");
+  assert.equal(overview.status, 200, JSON.stringify(overview.json));
+  assert.deepEqual(
+    overview.json.todayServices.map((x) => x.reference),
+    [today.reference],
+  );
+  assert.equal(overview.json.todayServices[0].type, "Özel transfer");
+  assert.equal(overview.json.todayServices[0].time, at(now(), 3).time);
+});

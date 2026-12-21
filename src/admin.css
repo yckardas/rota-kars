@@ -931,6 +931,17 @@
     grid-template-areas: "time info course act";
   }
 }
+.rk-admin .departures-today .service-today strong svg {
+  vertical-align: -2px;
+  color: var(--ochre);
+}
+.rk-admin .departures-today time.ongoing {
+  font-size: 13px;
+  color: var(--ochre);
+}
+.rk-admin .departures-today .service-today .course-cell small {
+  color: var(--muted);
+}
 .rk-admin .departures-today time {
   font-size: 18px;
   font-weight: 600;

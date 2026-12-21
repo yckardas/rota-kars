@@ -887,6 +887,8 @@ export async function openStore(
             capacity: seatsOf(d),
             active: Boolean(d.active),
           })),
+        // Bugünkü sefersiz işler (özel transfer, kiralık araç, online transfer bacağı).
+        todayServices: await workflow.services({ from: today, to: today }),
         // Bugün ve yarın yolcusu olan, rehberi veya plakası atanmamış seferler.
         // Yolcu sayısı gerçek rezervasyonlardan (ödeme ekranındaki geçici tutma sayılmaz);
         // online satışa kapatılmış ama yolcusu olan sefer de kalkacağı için uyarılır.
