@@ -1299,6 +1299,8 @@ export async function createInvoicing(
       client,
       config,
       settings,
+      // Kontrol isteğinin toplam NES süresi (varsayılan 45 sn; testler kısaltır).
+      deadlineMs: Number(env.NES_RECONCILE_DEADLINE_MS) || undefined,
     }),
     createInvoicingWorker(db, {
       clock,

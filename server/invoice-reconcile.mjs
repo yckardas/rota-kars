@@ -7,13 +7,16 @@
 //   pending  aday yok,
 //   unsure   birden çok aday var.
 // Nakit, havale ve POS listelenmez; faturalanmadan iade edilen (refunded) ve ödemesi bulunamayan
-// (void) kayıtların ödemeleri de. Kendi otomatik faturalarımızın ETTN'leri hiçbir zaman elle
-// kesilmiş aday sayılmaz. NES listeleri belge türü ve aralık başına 10 dakika bellekte tutulur.
+// (void) kayıtların ödemeleri de. Aday ya da eşleşme olamayanlar: kendi otomatik faturalarımızın
+// ETTN'leri, hatalı, reddedilmiş, iptal, iade türündeki ve dövizli belgeler (nes.saleInvoice) ve
+// başka ödemeye onaylanmış belgeler. Bir belge birden çok ödemeyle eşleşirse o ödemelerin hepsi
+// "Emin değilim"e düşer. NES listeleri belge türü ve aralık başına 10 dakika bellekte tutulur,
+// aynı anda istenen liste tek NES çağrısıyla paylaşılır; istek tümüyle ~45 saniyeyle sınırlı.
 // Rotalar invoicing-api.mjs'te; bu modül invoicing.mjs'teki nesneye eklenir.
 import { randomUUID } from "node:crypto";
 import { AppError } from "./store.mjs";
 import { openInvoiceInfo } from "./invoice-info.mjs";
-import { NesError } from "./nes.mjs";
+import { NesError, saleInvoice } from "./nes.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
 const TR_OFFSET = 3 * 60 * 60 * 1000;
@@ -30,6 +33,9 @@ const AFTER_DAYS = 45;
 const AUTO = ["issued", "draft", "manual_issued"];
 const EXCLUDED = ["refunded", "void"];
 const DOC_TYPES = ["earsiv", "efatura"];
+// Kontrol isteğinin toplam süre sınırı ve "Yeniden karşılaştır"ın (refresh) en sık aralığı.
+const DEADLINE_MS = 45 * 1000;
+const REFRESH_MS = 30 * 1000;
 
 const NO_KEY = "NES anahtarı tanımlı değil";
 const BAD_DATE = "Tarih geçerli bir gün olmalı (YYYY-AA-GG).";
@@ -40,6 +46,33 @@ const NES_FAILED =
 const NES_LOOKUP_FAILED =
   "Fatura NES'te sorgulanamadı. Birazdan yeniden deneyin.";
 const PDF_FAILED = "Fatura PDF'i NES'ten alınamadı. Birazdan yeniden deneyin.";
+const TOO_SLOW =
+  "NES yanıtı çok uzun sürdü; daha kısa bir tarih aralığıyla tekrar deneyin.";
+const TAKEN = "Bu fatura başka bir ödemeyle eşleştirilmiş.";
+const NOT_SALE =
+  "Bu fatura NES'te geçerli bir satış faturası değil (iptal, hatalı, reddedilmiş, iade ya da dövizli).";
+
+// İsteğin süre sınırı doldu.
+class DeadlineError extends Error {}
+// Söz, sinyal kesilince DeadlineError ile reddedilir (söz kendi işini sürdürür).
+const within = (promise, signal) =>
+  new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(new DeadlineError());
+    const onAbort = () => reject(new DeadlineError());
+    signal.addEventListener("abort", onAbort, { once: true });
+    promise.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(e);
+      },
+    );
+  });
+const duplicateKey = (e) =>
+  e?.code === 11000 || /E11000/.test(String(e?.message || ""));
 
 const online = (method) => String(method || "").startsWith("online:");
 // Türkiye saatiyle gün (YYYY-AA-GG) ve gün başı.
@@ -60,13 +93,18 @@ export const realDate = (s) => {
   return !Number.isNaN(ms) && new Date(ms).toISOString().slice(0, 10) === s;
 };
 
+// Türkçe harflerin ASCII karşılığı (NES'te "AYSE" yazılmış olabilir).
+const FOLD = { Ş: "S", Ğ: "G", Ü: "U", Ö: "O", Ç: "C", İ: "I" };
+
 /**
- * Alıcı adının karşılaştırma biçimi: Türkçe büyük harf, noktalama ve simgeler boşluk, boşluklar
- * teke indirilir ("Kuzey Turizm A.Ş." → "KUZEY TURİZM A Ş"). Şirket ekleri silinmez.
+ * Alıcı adının karşılaştırma biçimi: Türkçe büyük harf, Türkçe harfler ASCII'ye katlanır,
+ * noktalama ve simgeler boşluk, boşluklar teke indirilir ("Kuzey Turizm A.Ş." → "KUZEY TURIZM
+ * A S"). Şirket ekleri silinmez.
  */
 export const normalizeName = (s) =>
   String(s || "")
     .toLocaleUpperCase("tr")
+    .replace(/[ŞĞÜÖÇİ]/g, (c) => FOLD[c])
     .replace(/[^\p{L}\p{N}\s]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
@@ -99,19 +137,32 @@ const logNes = (step, e) =>
 
 export async function createInvoiceReconcile(
   db,
-  { clock, tx, pii, nesEnv, client, config, settings },
+  {
+    clock,
+    tx,
+    pii,
+    nesEnv,
+    client,
+    config,
+    settings,
+    deadlineMs = DEADLINE_MS,
+  },
 ) {
-  // Ödeme başına tek onaylı eşleşme.
-  await db.index("invoice_matches", { payment_id: 1 }, { unique: true });
+  // Ödeme başına tek onaylı eşleşme; bir NES belgesi de tek ödemeye onaylanır.
+  await Promise.all([
+    db.index("invoice_matches", { payment_id: 1 }, { unique: true }),
+    db.index("invoice_matches", { env: 1, nes_uuid: 1 }, { unique: true }),
+  ]);
 
-  // (belge türü, aralık, arama) → { at, value }; 10 dakika geçerli.
-  const cache = new Map();
-  const listAll = async (nes, docType, { startDate, endDate, query }) => {
-    const key = [docType, startDate, endDate, query || ""].join("|"),
-      now = clock(),
-      hit = cache.get(key);
-    if (hit && now - hit.at < CACHE_MS) return hit.value;
-    const items = [],
+  // (belge türü, aralık, arama) → { at, value }; 10 dakika geçerli. Süren çekimler anahtar başına
+  // paylaşılır (iki yönetici aynı anda açınca NES'e tek çağrı gider); çekimin kendi süre sınırı
+  // vardır, bekleyen her istek ayrıca kendi sınırıyla bekler.
+  const cache = new Map(),
+    inflight = new Map();
+  let lastRefresh = -Infinity;
+  const fetchList = async (nes, docType, { startDate, endDate, query }) => {
+    const signal = AbortSignal.timeout(deadlineMs),
+      items = [],
       maxPages = query ? 1 : MAX_PAGES;
     let truncated = false;
     for (let page = 1; ; page++) {
@@ -121,6 +172,7 @@ export async function createInvoiceReconcile(
         page,
         pageSize: PAGE_SIZE,
         query,
+        signal,
       });
       items.push(...res.items.map((x) => ({ ...x, docType })));
       if (page >= res.pages || !res.items.length) break;
@@ -129,10 +181,35 @@ export async function createInvoiceReconcile(
         break;
       }
     }
-    for (const [k, v] of cache) if (now - v.at >= CACHE_MS) cache.delete(k);
-    const value = { items, truncated };
-    cache.set(key, { at: now, value });
-    return value;
+    return { items, truncated };
+  };
+  const listAll = (nes, docType, window, { fresh, signal }) => {
+    const key = [
+        docType,
+        window.startDate,
+        window.endDate,
+        window.query || "",
+      ].join("|"),
+      now = clock(),
+      hit = cache.get(key);
+    if (!fresh && hit && now - hit.at < CACHE_MS)
+      return Promise.resolve(hit.value);
+    let running = inflight.get(key);
+    if (!running) {
+      running = fetchList(nes, docType, window);
+      inflight.set(key, running);
+      running.then(
+        (value) => {
+          inflight.delete(key);
+          const at = clock();
+          for (const [k, v] of cache)
+            if (at - v.at >= CACHE_MS) cache.delete(k);
+          cache.set(key, { at, value });
+        },
+        () => inflight.delete(key),
+      );
+    }
+    return within(running, signal);
   };
 
   // Rezervasyonun fatura alıcısı: şirkette unvan, değilse rezervasyon sahibi. Eşleşmede ikisi de
@@ -181,10 +258,14 @@ export async function createInvoiceReconcile(
      * "issued" grubu auto + matched'tir. Satır: `{ payment_id, reference, amount, payment_at,
      * buyer, state, invoice, matches }`.
      */
-    async reconcile({ from, to } = {}) {
+    async reconcile({ from, to, refresh = false } = {}) {
       const range = reconcileRange({ from, to }, clock());
       const nes = client();
       if (!nes) throw new AppError(409, NO_KEY);
+      const signal = AbortSignal.timeout(deadlineMs);
+      // "Yeniden karşılaştır": önbellek atlanır, süreç başına 30 saniyede bir.
+      const fresh = Boolean(refresh) && clock() - lastRefresh >= REFRESH_MS;
+      if (fresh) lastRefresh = clock();
       const payments = await db.find(
         "payment_ledger",
         {
@@ -251,7 +332,7 @@ export async function createInvoiceReconcile(
       const usable = (doc, paymentId) => {
         const id = doc.uuid.toLowerCase();
         return (
-          !doc.canceled &&
+          saleInvoice(doc) &&
           !ownUuids.has(id) &&
           (!takenBy.has(id) || takenBy.get(id) === paymentId)
         );
@@ -300,23 +381,36 @@ export async function createInvoiceReconcile(
               confidence: "confirmed",
             },
           ];
-        } else open.push({ row, p, r, names });
+        } else
+          open.push({
+            row,
+            p,
+            names,
+            amounts: new Set(
+              [Number(p.amount), Number(r?.total)].filter(Number.isFinite),
+            ),
+            candidates: [],
+            found: [],
+          });
       }
 
       let truncated = false,
         searchLimited = false;
       if (open.length) {
         // Elle kesilen fatura ödemeden 3 gün önce ile 45 gün sonra arasında olabilir: NES
-        // aralığı buna göre genişletilir (bugünden ileri gitmez).
+        // aralığı buna göre genişletilir (bugünden ileri gitmez). NES şeması endDate'in günü
+        // kapsayıp kapsamadığını söylemez; yalın gün 00:00 sayılırsa son gün düşer, bu yüzden
+        // son günün ertesi gönderilir.
         const today = ymdOf(clock()),
           late = addDays(range.to, AFTER_DAYS),
           window = {
             startDate: addDays(range.from, -BEFORE_DAYS),
-            endDate: late < today ? late : today,
+            endDate: addDays(late < today ? late : today, 1),
           };
+        const options = { fresh, signal };
         try {
           const lists = await Promise.all(
-            DOC_TYPES.map((t) => listAll(nes, t, window)),
+            DOC_TYPES.map((t) => listAll(nes, t, window, options)),
           );
           truncated = lists.some((x) => x.truncated);
           const docs = [
@@ -326,10 +420,7 @@ export async function createInvoiceReconcile(
           ];
           const searches = [];
           for (const item of open) {
-            const { row, p, r, names } = item;
-            const amounts = new Set(
-              [Number(p.amount), Number(r?.total)].filter(Number.isFinite),
-            );
+            const { row, p, names, amounts } = item;
             const payDay = dayNo(ymdOf(p.created_at));
             item.candidates = docs.filter((d) => {
               if (!usable(d, p.id) || !d.issueDate) return false;
@@ -350,12 +441,18 @@ export async function createInvoiceReconcile(
           // adaylı ödemeler, istek başına en çok 50 ödeme.
           searchLimited = searches.length > MAX_SEARCHES;
           const batch = searches.slice(0, MAX_SEARCHES);
-          for (let i = 0; i < batch.length; i += SEARCH_PARALLEL)
+          for (let i = 0; i < batch.length; i += SEARCH_PARALLEL) {
+            if (signal.aborted) throw new DeadlineError();
             await Promise.all(
               batch.slice(i, i + SEARCH_PARALLEL).map(async (item) => {
                 const found = await Promise.all(
                   DOC_TYPES.map((t) =>
-                    listAll(nes, t, { ...window, query: item.row.reference }),
+                    listAll(
+                      nes,
+                      t,
+                      { ...window, query: item.row.reference },
+                      options,
+                    ),
                   ),
                 );
                 item.found = [
@@ -368,24 +465,52 @@ export async function createInvoiceReconcile(
                 ];
               }),
             );
+          }
         } catch (e) {
+          if (e instanceof DeadlineError || signal.aborted) {
+            logNes("reconcile_deadline", e);
+            throw new AppError(502, TOO_SLOW);
+          }
           if (!(e instanceof NesError)) throw e;
           logNes("reconcile", e);
           throw new AppError(502, NES_FAILED);
         }
-        for (const { row, candidates, found = [] } of open) {
+        // Ödemenin bütün adayları (önce sezgisel, sonra referans), belge başına bir kez.
+        const allOf = (item, first = []) => {
+          const seen = new Set();
+          return [
+            ...first,
+            ...item.candidates.map((d) => matchOf(d, "heuristic")),
+            ...item.found.map((d) => matchOf(d, "reference")),
+          ].filter((m) => !seen.has(m.uuid) && seen.add(m.uuid));
+        };
+        for (const item of open) {
+          const { row, found, amounts } = item;
           if (row.state === "matched") continue;
-          if (found.length === 1) {
+          // Referansla bulunan tek belge yalnız tutarı ödemeyi ya da rezervasyon toplamını
+          // tutuyorsa eşleşmedir (ör. kaporaya kesilen fatura bakiyeyi kapsamaz).
+          if (found.length === 1 && amounts.has(found[0].payable)) {
             row.state = "matched";
             row.matches = [matchOf(found[0], "reference")];
-          } else if (candidates.length > 1) {
+          } else if (item.candidates.length + found.length > 0) {
             row.state = "unsure";
-            row.matches = candidates.map((d) => matchOf(d, "heuristic"));
-          } else if (found.length > 1) {
-            row.state = "unsure";
-            row.matches = found.map((d) => matchOf(d, "reference"));
+            row.matches = allOf(item);
           }
         }
+        // Bir belge birden çok ödemeyi "Kesildi" yapamaz: o ödemelerin hepsi "Emin değilim"e
+        // düşer (onaylanmış eşleşmeler zaten öbür ödemelerden çıkarılmıştır).
+        const claims = new Map();
+        for (const item of open)
+          if (item.row.state === "matched") {
+            const id = item.row.matches[0].uuid;
+            claims.set(id, [...(claims.get(id) || []), item]);
+          }
+        for (const items of claims.values())
+          if (items.length > 1)
+            for (const item of items) {
+              item.row.state = "unsure";
+              item.row.matches = allOf(item, item.row.matches);
+            }
       }
 
       const groups = {
@@ -396,6 +521,7 @@ export async function createInvoiceReconcile(
       return {
         from: range.from,
         to: range.to,
+        refreshed: fresh,
         truncated,
         search_limited: searchLimited,
         counts: {
@@ -434,16 +560,22 @@ export async function createInvoiceReconcile(
         (m) =>
           String(m.nes_uuid).toLowerCase() === uuid && m.payment_id !== p.id,
       );
-      if (taken)
-        throw new AppError(409, "Bu fatura başka bir ödemeyle eşleştirilmiş.");
-      let found = null,
-        docType = null;
+      if (taken) throw new AppError(409, TAKEN);
+      // Belge Kontrol listesiyle aynı yoldan (ETTN süzgeçli liste, iptaller dahil) bulunur ve
+      // aynı kuralla (saleInvoice) değerlendirilir. Taslaklar listede yoktur: bulunamadı.
+      let found = null;
       try {
         for (const t of DOC_TYPES) {
-          const res = await nes.find(uuid, t);
-          if (res.state !== "missing") {
-            found = res;
-            docType = t;
+          const { items } = await nes.listInvoices(t, {
+            uuid,
+            includeCanceled: true,
+            page: 1,
+            pageSize: 1,
+            signal: AbortSignal.timeout(deadlineMs),
+          });
+          found = items.find((x) => x.uuid.toLowerCase() === uuid);
+          if (found) {
+            found = { ...found, docType: t };
             break;
           }
         }
@@ -453,11 +585,8 @@ export async function createInvoiceReconcile(
         throw new AppError(502, NES_LOOKUP_FAILED);
       }
       if (!found) throw new AppError(404, "Bu fatura NES'te bulunamadı.");
-      if (!["issued", "pending"].includes(found.state))
-        throw new AppError(
-          409,
-          "Bu fatura NES'te kesilmiş görünmüyor (iptal, taslak ya da hatalı).",
-        );
+      if (!saleInvoice(found)) throw new AppError(409, NOT_SALE);
+      const docType = found.docType;
       const match = {
         payment_id: p.id,
         env: nesEnv,
@@ -470,23 +599,29 @@ export async function createInvoiceReconcile(
         by: byOf(actor),
         at: clock(),
       };
-      await tx(async () => {
-        await db.upsert("invoice_matches", p.id, match);
-        const id = randomUUID();
-        await db.insert("reservation_audit", id, {
-          id,
-          reservation_id: p.reservation_id,
-          event: "invoice_match_confirmed",
-          details: {
-            payment_id: p.id,
-            nes_uuid: uuid,
-            number: match.number,
-            doc_type: docType,
-            by: match.by,
-          },
-          created_at: match.at,
+      try {
+        await tx(async () => {
+          await db.upsert("invoice_matches", p.id, match);
+          const id = randomUUID();
+          await db.insert("reservation_audit", id, {
+            id,
+            reservation_id: p.reservation_id,
+            event: "invoice_match_confirmed",
+            details: {
+              payment_id: p.id,
+              nes_uuid: uuid,
+              number: match.number,
+              doc_type: docType,
+              by: match.by,
+            },
+            created_at: match.at,
+          });
         });
-      });
+      } catch (e) {
+        // Aynı belge eşzamanlı olarak başka ödemeye onaylandı ((env, nes_uuid) benzersiz).
+        if (duplicateKey(e)) throw new AppError(409, TAKEN);
+        throw e;
+      }
       return {
         payment_id: p.id,
         nes_uuid: uuid,

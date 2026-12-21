@@ -591,6 +591,9 @@ export function InvoiceReconcile() {
     [error, setError] = useState(""),
     [busy, setBusy] = useState(""),
     [reload, setReload] = useState(0),
+    [throttled, setThrottled] = useState(false),
+    // "Yeniden karşılaştır": sıradaki istek NES listesini önbellekten değil yeniden çeker.
+    refresh = useRef(false),
     seq = useRef(0);
   useEffect(() => {
     if (from && to && from > to) {
@@ -603,12 +606,18 @@ export function InvoiceReconcile() {
     const params = new URLSearchParams();
     if (from) params.set("from", from);
     if (to) params.set("to", to);
+    const fresh = refresh.current;
+    refresh.current = false;
+    if (fresh) params.set("refresh", "1");
     const n = ++seq.current;
     setLoading(true);
     setError("");
+    setThrottled(false);
     api<ReconcileData>("/admin/invoices/reconcile?" + params)
       .then((d) => {
-        if (n === seq.current) setData(d);
+        if (n !== seq.current) return;
+        setData(d);
+        setThrottled(fresh && !d.refreshed);
       })
       .catch((e) => {
         if (n !== seq.current) return;
@@ -734,17 +743,14 @@ export function InvoiceReconcile() {
     return (
       <li key={row.payment_id}>
         {paymentLine(row)}
-        <p className="muted">
-          {row.matches.length} aday fatura
-          {row.matches.some((m) => m.confidence === "heuristic")
-            ? " (ad + tutar + tarih eşleşmesi)"
-            : ""}
-          :
-        </p>
+        <p className="muted">{row.matches.length} aday fatura:</p>
         <ul className="invoice-rows">
           {row.matches.map((m) => (
             <li key={m.uuid}>
-              <p>{matchLine(m)}</p>
+              <p>
+                {matchLine(m)}
+                <small className="muted"> · {MATCH_NOTE[m.confidence]}</small>
+              </p>
               <div className="desk-action-buttons">
                 <button
                   type="button"
@@ -808,7 +814,10 @@ export function InvoiceReconcile() {
             type="button"
             className="btn btn-small btn-outline"
             disabled={loading}
-            onClick={() => setReload((x) => x + 1)}
+            onClick={() => {
+              refresh.current = true;
+              setReload((x) => x + 1);
+            }}
           >
             Yeniden karşılaştır
           </button>
@@ -829,6 +838,12 @@ export function InvoiceReconcile() {
         <p className="muted" aria-live="polite">
           <LoaderCircle className="spin" size={16} /> NES'teki faturalar
           karşılaştırılıyor…
+        </p>
+      )}
+      {throttled && (
+        <p className="muted" role="status">
+          NES listesi az önce yenilendi; yeni faturalar için 30 saniye sonra
+          yeniden deneyin.
         </p>
       )}
       {data && (

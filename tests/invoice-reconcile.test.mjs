@@ -34,7 +34,10 @@ const json = (status, body) =>
 /**
  * Bellek içi NES faturaları: `add(docType, doc)` ile belge eklenir (`text` NES'in serbest metin
  * aramasında bulunan içeriktir, ör. nottaki rezervasyon referansı). Liste uçları tarih (belge
- * tarihi), arama ve uuid süzgeciyle sayfalı döner; PDF ucu her belge için PDF verir.
+ * tarihi), arama ve uuid süzgeciyle sayfalı döner; PDF ucu her belge için PDF verir. Yalın gün
+ * `endDate` o günün 00:00'ı sayılır (son gün hariç). Belgenin durum alanları (`status`,
+ * `outgoingStatus`, `recordStatus`, `documentAnswer`, `typeCode`, `currency`) verilebilir;
+ * `leaky` iptal belgesi iptal süzgecine rağmen listede gelir.
  */
 function fakeNes() {
   const docs = { earsiv: [], efatura: [] },
@@ -75,8 +78,13 @@ function fakeNes() {
     documentNumber: d.number,
     payableAmount: d.payable / 100,
     isCanceled: d.canceled,
-    archiveDocumentStatus: "Signed",
-    outgoingStatus: "EnvelopeHasBeenTransferredToReceiverSuccessfully",
+    archiveDocumentStatus: d.status ?? "Signed",
+    outgoingStatus:
+      d.outgoingStatus ?? "EnvelopeHasBeenTransferredToReceiverSuccessfully",
+    recordStatus: d.recordStatus ?? "Succeed",
+    documentAnswer: d.documentAnswer ?? "None",
+    invoiceTypeCode: d.typeCode ?? "SATIS",
+    documentCurrencyCode: d.currency ?? "TRY",
     accountingCustomerParty: {
       partyIdentification: d.buyerId || "11111111111",
       partyName: d.partyName || "",
@@ -100,8 +108,8 @@ function fakeNes() {
           (!p.uuid || d.id === p.uuid) &&
           (!p.query || d.text.includes(p.query)) &&
           (!p.startDate || d.issueDate >= p.startDate) &&
-          (!p.endDate || d.issueDate <= p.endDate) &&
-          (p.includeCanceledDocuments !== "false" || !d.canceled),
+          (!p.endDate || d.issueDate < p.endDate) &&
+          (p.includeCanceledDocuments !== "false" || !d.canceled || d.leaky),
       );
       const size = Number(p.pageSize) || 10,
         page = Number(p.page) || 1;
@@ -138,12 +146,12 @@ function fakeNes() {
     calls.push(call);
     const real = () => handle(url);
     const next = always[call.route];
-    return next ? next(real, call) : real();
+    return next ? next(real, call, init) : real();
   };
   return nes;
 }
 
-async function fixture(t, { key = true } = {}) {
+async function fixture(t, { key = true, extraEnv = {} } = {}) {
   let now = Date.parse(`${TODAY}T06:00:00Z`);
   const nes = fakeNes();
   const env = {
@@ -153,6 +161,7 @@ async function fixture(t, { key = true } = {}) {
       AGENCY_EMAIL: "ekip@rotakars.test",
       NES_ENV: "test",
       ...(key ? { NES_API_KEY: KEY } : {}),
+      ...extraEnv,
     },
     store = await openStore(":memory:", {
       clock: () => now,
@@ -667,5 +676,218 @@ test("NES PDF'i: belge türü ve ETTN doğrulanır; rehber hiçbir Kontrol ucuna
     (await download(`/admin/invoices/nes/earchive/${uuid}/pdf`, { as: guide }))
       .status,
     403,
+  );
+});
+
+test("referans araması tutarı tutmayan belgeyi kabul etmez: kaporaya kesilen fatura bakiye ödemesini Kesildi yapmaz", async (t) => {
+  const { nes, book, pay, reconcile, rowOf } = await fixture(t);
+  const r = await book("Deniz Arslan");
+  const deposit = await pay(r, 50000),
+    balance = await pay(r, 100000);
+  const d = nes.add("earsiv", {
+    partyName: "DENİZ ARSLAN",
+    payable: 50000,
+    text: `Kapora ${r.reference}`,
+  });
+  const res = await reconcile();
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const rd = rowOf(res, deposit.id);
+  assert.equal(rd.state, "matched");
+  assert.equal(rd.matches[0].uuid, d.id);
+  const rb = rowOf(res, balance.id);
+  assert.equal(rb.state, "unsure");
+  assert.deepEqual(
+    rb.matches.map((m) => [m.uuid, m.confidence]),
+    [[d.id, "reference"]],
+  );
+  assert.deepEqual(res.json.counts, { issued: 1, pending: 0, unsure: 1 });
+});
+
+test("bir NES belgesi iki ödemeyi Kesildi yapmaz: ikisi de Emin değilim; onaylanan eşleşme belgeyi diğerinden alır", async (t) => {
+  const { nes, book, pay, reconcile, rowOf, call } = await fixture(t);
+  const a = await book("Ayşe Yılmaz"),
+    b = await book("Ayşe Yılmaz");
+  const pa = await pay(a, 50000),
+    pb = await pay(b, 50000);
+  const d = nes.add("earsiv", { partyName: "AYŞE YILMAZ", payable: 50000 });
+  const res = await reconcile();
+  for (const p of [pa, pb]) {
+    const row = rowOf(res, p.id);
+    assert.equal(row.state, "unsure", p.id);
+    assert.ok(row.matches.some((m) => m.uuid === d.id));
+  }
+  // Ortak belge referansla bulunursa da aynı kural geçerli.
+  const c = await book("Can Ece"),
+    e = await book("Efe Su");
+  const pc = await pay(c, 20000),
+    pe = await pay(e, 20000);
+  nes.add("earsiv", {
+    partyName: "Toplu Fatura",
+    payable: 20000,
+    text: `${c.reference} ${e.reference}`,
+  });
+  const res2 = await reconcile("refresh=1");
+  assert.equal(rowOf(res2, pc.id).state, "unsure");
+  assert.equal(rowOf(res2, pe.id).state, "unsure");
+
+  const ok = await call("/admin/invoices/reconcile/confirm", {
+    paymentId: pa.id,
+    nesUuid: d.id,
+  });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const after = await reconcile();
+  assert.equal(rowOf(after, pa.id).state, "matched");
+  assert.equal(rowOf(after, pa.id).matches[0].confidence, "confirmed");
+  const rb = rowOf(after, pb.id);
+  assert.equal(rb.state, "pending");
+  assert.deepEqual(rb.matches, []);
+});
+
+test("hatalı, reddedilen, iptal, iade ve dövizli belgeler aday ya da eşleşme olmaz; onayda da reddedilir", async (t) => {
+  const { nes, book, pay, reconcile, rowOf, call } = await fixture(t);
+  const r = await book("Mehmet Demir");
+  const p = await pay(r, 50000);
+  const base = {
+    partyName: "MEHMET DEMİR",
+    payable: 50000,
+    text: r.reference,
+  };
+  const bad = [
+    nes.add("earsiv", { ...base, status: "Error" }),
+    nes.add("earsiv", { ...base, status: "XmlParseError" }),
+    nes.add("earsiv", { ...base, canceled: true, leaky: true }),
+    nes.add("earsiv", { ...base, typeCode: "IADE" }),
+    nes.add("earsiv", { ...base, typeCode: "TEVKIFATIADE" }),
+    nes.add("earsiv", { ...base, currency: "USD" }),
+    nes.add("efatura", { ...base, documentAnswer: "Rejected" }),
+    nes.add("efatura", {
+      ...base,
+      outgoingStatus: "ErrorHasBeenDetectedInEnvelopeByGib",
+    }),
+    nes.add("efatura", {
+      ...base,
+      recordStatus: "Error",
+      outgoingStatus: "Waiting",
+    }),
+  ];
+  const res = await reconcile();
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const row = rowOf(res, p.id);
+  assert.equal(row.state, "pending");
+  assert.deepEqual(row.matches, []);
+  assert.ok(nes.searches().length > 0, "referans araması da yapıldı");
+  for (const d of bad) {
+    const out = await call("/admin/invoices/reconcile/confirm", {
+      paymentId: p.id,
+      nesUuid: d.id,
+    });
+    assert.equal(out.status, 409, d.id);
+    assert.ok(out.json.message);
+  }
+  // Süreçteki (imza bekleyen) belge aday olabilir.
+  const waiting = nes.add("earsiv", { ...base, status: "WaitingSign" });
+  const res2 = await reconcile("refresh=1");
+  assert.equal(rowOf(res2, p.id).state, "matched");
+  assert.equal(rowOf(res2, p.id).matches[0].uuid, waiting.id);
+});
+
+test("ad karşılaştırması Türkçe harfleri ASCII'ye katlar (AYSE = Ayşe, ALI = Ali)", async (t) => {
+  const { nes, book, pay, reconcile, rowOf } = await fixture(t);
+  const pa = await pay(await book("Ayşe Yılmaz"), 50000),
+    pb = await pay(await book("Ali Çağlar Öztürk"), 30000);
+  nes.add("earsiv", { partyName: "AYSE YILMAZ", payable: 50000 });
+  nes.add("earsiv", {
+    firstName: "ALI CAGLAR",
+    familyName: "OZTURK",
+    payable: 30000,
+  });
+  const res = await reconcile();
+  assert.equal(rowOf(res, pa.id).state, "matched");
+  assert.equal(rowOf(res, pb.id).state, "matched");
+});
+
+test("NES penceresinin son günü dahil: endDate son günün ertesi; refresh=1 önbelleği atlar, 30 saniyede bir", async (t) => {
+  const { nes, book, pay, reconcile, rowOf, advance } = await fixture(t);
+  const p = await pay(await book("Ayşe Yılmaz"), 50000);
+  const d = nes.add("earsiv", { partyName: "Ayşe Yılmaz", payable: 50000 });
+  const res = await reconcile();
+  assert.equal(rowOf(res, p.id).matches[0]?.uuid, d.id, "bugünkü belge");
+  const [first] = nes.lists("earsiv");
+  assert.equal(first.params.startDate, "2026-09-14");
+  assert.equal(first.params.endDate, "2026-10-18");
+  assert.equal(res.json.refreshed, false);
+
+  const n = () => nes.lists("earsiv").length;
+  const before = n();
+  const fresh = await reconcile("refresh=1");
+  assert.equal(fresh.json.refreshed, true);
+  assert.equal(n(), before + 1);
+  const again = await reconcile("refresh=1");
+  assert.equal(again.json.refreshed, false, "30 saniye dolmadı");
+  assert.equal(n(), before + 1);
+  advance(31000);
+  assert.equal((await reconcile("refresh=1")).json.refreshed, true);
+  assert.equal(n(), before + 2);
+  assert.equal((await reconcile("refresh=x")).status, 400);
+});
+
+test("NES süre sınırı: istek tümüyle sınırı aşarsa 502 ve Türkçe mesaj; eşzamanlı istekler aynı listeyi paylaşır", async (t) => {
+  const { nes, book, pay, reconcile } = await fixture(t, {
+    extraEnv: { NES_RECONCILE_DEADLINE_MS: "400" },
+  });
+  await pay(await book("Ayşe Yılmaz"), 50000);
+  // Önce gecikmeli ama sınır içinde yanıt: iki eşzamanlı istek NES'e tek liste çağrısı yapar.
+  nes.always("GET /earchive/v1/invoices", async (real, c) => {
+    if (!c.params.query) await new Promise((r) => setTimeout(r, 150));
+    return real();
+  });
+  const [a, b] = await Promise.all([reconcile(), reconcile()]);
+  assert.equal(a.status, 200, JSON.stringify(a.json));
+  assert.equal(b.status, 200, JSON.stringify(b.json));
+  assert.equal(nes.lists("earsiv").length, 1);
+
+  // Yanıt vermeyen NES: sınırda kesilir.
+  nes.always(
+    "GET /earchive/v1/invoices",
+    (_real, _c, init) =>
+      new Promise((_res, rej) =>
+        init.signal.addEventListener("abort", () => rej(new Error("abort"))),
+      ),
+  );
+  const started = Date.now();
+  const slow = await reconcile("from=2026-10-02&to=2026-10-17");
+  assert.equal(slow.status, 502);
+  assert.equal(
+    slow.json.message,
+    "NES yanıtı çok uzun sürdü; daha kısa bir tarih aralığıyla tekrar deneyin.",
+  );
+  assert.ok(Date.now() - started < 5000);
+});
+
+test("aynı NES belgesi eşzamanlı iki onayda tek ödemeye yazılır: ikincisi 409", async (t) => {
+  const { store, nes, book, pay, call } = await fixture(t);
+  const pa = await pay(await book("Zeynep Kaya"), 30000),
+    pb = await pay(await book("Zeynep Kaya"), 30000);
+  const d = nes.add("earsiv", { partyName: "Zeynep Kaya", payable: 30000 });
+  const indexes = await store.db.col("invoice_matches").indexes();
+  assert.ok(
+    indexes.some((i) => i.unique && i.key.env === 1 && i.key.nes_uuid === 1),
+    JSON.stringify(indexes),
+  );
+  const confirm = (p) =>
+    call("/admin/invoices/reconcile/confirm", {
+      paymentId: p.id,
+      nesUuid: d.id,
+    });
+  const out = await Promise.all([confirm(pa), confirm(pb)]);
+  assert.deepEqual(out.map((x) => x.status).sort(), [200, 409]);
+  const lost = out.find((x) => x.status === 409);
+  assert.equal(
+    lost.json.message,
+    "Bu fatura başka bir ödemeyle eşleştirilmiş.",
+  );
+  assert.equal(
+    (await store.db.find("invoice_matches", { nes_uuid: d.id })).length,
+    1,
   );
 });

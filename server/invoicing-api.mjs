@@ -53,9 +53,14 @@ const listInput = z
 // Kontrol aralığı: gerçek takvim günü (2026-02-31 reddedilir); varsayılan ve 92 gün sınırı
 // invoice-reconcile.mjs'te.
 const calendarDay = ymd.refine(realDate, "Tarih takvimde yok.");
+// refresh=1: "Yeniden karşılaştır", NES listesi önbellekten değil yeniden çekilir (30 sn'de bir).
 const reconcileInput = z.object({
   from: calendarDay.optional(),
   to: calendarDay.optional(),
+  refresh: z
+    .enum(["0", "1"])
+    .optional()
+    .transform((v) => v === "1"),
 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const nesUuid = z.string().trim().regex(UUID, "Geçerli bir ETTN girin.");

@@ -1,6 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createNesClient, NesError, nesConfig, scrub } from "../server/nes.mjs";
+import {
+  createNesClient,
+  NesError,
+  nesConfig,
+  saleInvoice,
+  scrub,
+} from "../server/nes.mjs";
 
 const cfg = {
   apiKey: "secret-key-123",
@@ -566,6 +572,9 @@ test("listInvoices: e-Arşiv listesi NES şemasındaki parametrelerle; öğeler 
           documentNumber: "RKA2026000000007",
           payableAmount: 1234.56,
           isCanceled: false,
+          archiveDocumentStatus: "Signed",
+          invoiceTypeCode: "SATIS",
+          documentCurrencyCode: "TRY",
           accountingCustomerParty: party({
             partyIdentification: "9876543209",
             partyName: "Kuzey Turizm A.Ş.",
@@ -620,6 +629,9 @@ test("listInvoices: e-Arşiv listesi NES şemasındaki parametrelerle; öğeler 
         buyerName: "Kuzey Turizm A.Ş.",
         buyerId: "9876543209",
         canceled: false,
+        state: "issued",
+        typeCode: "SATIS",
+        currency: "TRY",
       },
       {
         uuid: "22222222-2222-4222-8222-222222222222",
@@ -630,6 +642,9 @@ test("listInvoices: e-Arşiv listesi NES şemasındaki parametrelerle; öğeler 
         buyerName: "Ayşe Yılmaz",
         buyerId: "11111111111",
         canceled: true,
+        state: "canceled",
+        typeCode: null,
+        currency: null,
       },
     ],
   });
@@ -672,4 +687,116 @@ test("listInvoices: e-Fatura giden listesi; boş sayfa; okunamayan yanıt geçic
   );
   assert.equal(denied.status, 401);
   assert.ok(!denied.message.includes("secret-key-123"));
+});
+
+test("listInvoices durumu find() gibi eşler; saleInvoice yalnız kesilmiş ya da süreçteki TRY satış faturasını kabul eder; uuid ile arama iptalleri de getirir", async () => {
+  const doc = (id, extra) => ({
+    id,
+    issueDate: "2026-10-18T00:00:00",
+    documentNumber: "N" + id,
+    payableAmount: 10,
+    accountingCustomerParty: {
+      partyIdentification: "1",
+      partyName: "A",
+      firstName: "",
+      familyName: "",
+    },
+    ...extra,
+  });
+  const states = async (docType, data) =>
+    (
+      await client(() =>
+        json(200, { page: 1, pageSize: 100, totalCount: data.length, data }),
+      ).nes.listInvoices(docType, { page: 1, pageSize: 100 })
+    ).items.map((x) => [x.uuid, x.state]);
+  assert.deepEqual(
+    await states("earsiv", [
+      doc("a1", { archiveDocumentStatus: "Signed" }),
+      doc("a2", { archiveDocumentStatus: "WaitingSign" }),
+      doc("a3", { archiveDocumentStatus: "Error" }),
+      doc("a4", { archiveDocumentStatus: "XmlParseError" }),
+      doc("a5", { archiveDocumentStatus: "Signed", isCanceled: true }),
+    ]),
+    [
+      ["a1", "issued"],
+      ["a2", "pending"],
+      ["a3", "failed"],
+      ["a4", "failed"],
+      ["a5", "canceled"],
+    ],
+  );
+  const delivered = "EnvelopeHasBeenTransferredToReceiverSuccessfully";
+  assert.deepEqual(
+    await states("efatura", [
+      doc("e1", { outgoingStatus: delivered, recordStatus: "Succeed" }),
+      doc("e2", { outgoingStatus: "WaitingToBeSend" }),
+      doc("e3", { outgoingStatus: "ErrorHasBeenDetectedInEnvelopeByGib" }),
+      doc("e4", { outgoingStatus: "Waiting", recordStatus: "Error" }),
+      doc("e5", { outgoingStatus: delivered, documentAnswer: "Rejected" }),
+      doc("e6", { outgoingStatus: delivered, documentAnswer: "Accepted" }),
+    ]),
+    [
+      ["e1", "issued"],
+      ["e2", "pending"],
+      ["e3", "failed"],
+      ["e4", "failed"],
+      ["e5", "rejected"],
+      ["e6", "issued"],
+    ],
+  );
+  const item = (extra) => ({
+    state: "issued",
+    typeCode: "SATIS",
+    currency: "TRY",
+    canceled: false,
+    ...extra,
+  });
+  assert.equal(saleInvoice(item()), true);
+  assert.equal(saleInvoice(item({ state: "pending" })), true);
+  assert.equal(saleInvoice(item({ typeCode: null, currency: null })), true);
+  for (const bad of [
+    { state: "failed" },
+    { state: "rejected" },
+    { state: "canceled" },
+    { canceled: true },
+    { typeCode: "IADE" },
+    { typeCode: "TEVKIFATIADE" },
+    { typeCode: "YTBIADE" },
+    { currency: "USD" },
+  ])
+    assert.equal(saleInvoice(item(bad)), false, JSON.stringify(bad));
+  const { nes, calls } = client(() =>
+    json(200, { page: 1, pageSize: 1, totalCount: 0, data: [] }),
+  );
+  await nes.listInvoices("earsiv", {
+    uuid: "11111111-1111-4111-8111-111111111111",
+    includeCanceled: true,
+    page: 1,
+    pageSize: 1,
+  });
+  const url = new URL(calls[0].url);
+  assert.equal(
+    url.searchParams.get("uuid"),
+    "11111111-1111-4111-8111-111111111111",
+  );
+  assert.equal(url.searchParams.get("includeCanceledDocuments"), "true");
+});
+
+test("listInvoices istek dışından gelen sinyalle iptal edilebilir", async () => {
+  const { nes } = client(
+    (_url, init) =>
+      new Promise((_res, rej) =>
+        init.signal.addEventListener("abort", () => rej(new Error("abort"))),
+      ),
+  );
+  const ctrl = new AbortController();
+  const pending = nes.listInvoices("earsiv", {
+    page: 1,
+    pageSize: 100,
+    signal: ctrl.signal,
+  });
+  ctrl.abort();
+  const e = await caught(pending);
+  assert.ok(e instanceof NesError);
+  assert.equal(e.code, "network");
 });

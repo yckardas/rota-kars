@@ -618,6 +618,8 @@ export type ReconcileRow = {
 export type ReconcileData = {
   from: string;
   to: string;
+  // refresh=1 istendi ve NES listesi yeniden çekildi (süreç başına 30 saniyede bir).
+  refreshed: boolean;
   // NES listesi sayfa sınırına takıldı: bazı faturalar karşılaştırılmadı.
   truncated: boolean;
   // Referans araması 50 ödemeyle sınırlandı.
