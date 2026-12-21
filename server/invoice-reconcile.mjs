@@ -1,11 +1,15 @@
 // Faturalar bölümünün "Kontrol" görünümü: NES'teki kesilmiş faturalar (NES Portal'dan elle
 // kesilenler dahil) online kart ödemeleriyle eşleştirilir. Her ödemenin durumu:
-//   auto     ödemenin kendi otomatik faturası var (issued, draft, manual_issued) ya da kural
+//   auto     ödemenin kendi otomatik faturası var (issued, manual_issued) ya da kural
 //            değişikliğinden önceki rezervasyon başı kesilmiş kayıt onu kapsıyor,
 //   matched  NES'te elle kesilmiş tek fatura bulundu: referans aramasıyla (reference), ad + tutar
 //            + tarihle (heuristic) ya da panelde onaylandı (confirmed),
-//   pending  aday yok,
-//   unsure   birden çok aday var.
+//   pending  aday yok; ya da kendi taslağımız NES Portal onayı bekliyor (draft: true; taslak
+//            Kesildi sayılmaz),
+//   unsure   emin olunamayan aday var; nedeni `reason`: amount_mismatch (referansla bulunan tek
+//            belgenin tutarı ne ödemeyi ne rezervasyon toplamını tutuyor), multiple_candidates,
+//            shared_document (belge başka ödemeyle de eşleşiyor), other_payment_same_amount (aynı
+//            kişinin aynı tutarda nakit/havale ödemesi var: belge onun faturası olabilir).
 // Nakit, havale ve POS listelenmez; faturalanmadan iade edilen (refunded) ve ödemesi bulunamayan
 // (void) kayıtların ödemeleri de. Aday ya da eşleşme olamayanlar: kendi otomatik faturalarımızın
 // ETTN'leri, hatalı, reddedilmiş, iptal, iade türündeki ve dövizli belgeler (nes.saleInvoice) ve
@@ -17,6 +21,7 @@ import { randomUUID } from "node:crypto";
 import { AppError } from "./store.mjs";
 import { openInvoiceInfo } from "./invoice-info.mjs";
 import { NesError, saleInvoice } from "./nes.mjs";
+import { tl } from "./legal.mjs";
 
 const DAY = 24 * 60 * 60 * 1000;
 const TR_OFFSET = 3 * 60 * 60 * 1000;
@@ -30,6 +35,7 @@ const SEARCH_PARALLEL = 5;
 // Sezgisel eşleşmede fatura tarihi ödeme gününden en çok 3 gün önce, 45 gün sonra olabilir.
 const BEFORE_DAYS = 3;
 const AFTER_DAYS = 45;
+// Kendi kaydımız: issued ve manual_issued Kesildi; draft NES Portal onayı bekler (Bekliyor).
 const AUTO = ["issued", "draft", "manual_issued"];
 const EXCLUDED = ["refunded", "void"];
 const DOC_TYPES = ["earsiv", "efatura"];
@@ -256,7 +262,9 @@ export async function createInvoiceReconcile(
      * Aralıktaki online kart ödemelerinin fatura durumu. Döner: `{ from, to, truncated,
      * search_limited, counts: { issued, pending, unsure }, groups: { issued, pending, unsure } }`;
      * "issued" grubu auto + matched'tir. Satır: `{ payment_id, reference, amount, payment_at,
-     * buyer, state, invoice, matches }`.
+     * buyer, state, reason, draft, refunded, reservation_total, invoice, matches }`; refunded
+     * rezervasyonun kartla iade edilen toplamıdır (faturası bekleyen ödemenin parası dönmüş
+     * olabilir).
      */
     async reconcile({ from, to, refresh = false } = {}) {
       const range = reconcileRange({ from, to }, clock());
@@ -279,7 +287,7 @@ export async function createInvoiceReconcile(
         { sort: { created_at: -1 } },
       );
       const resIds = [...new Set(payments.map((p) => p.reservation_id))];
-      const [reservations, records, own, confirmed, current] =
+      const [reservations, records, own, confirmed, current, refunds] =
         await Promise.all([
           resIds.length
             ? db
@@ -309,7 +317,20 @@ export async function createInvoiceReconcile(
           db.find("invoices", { env: nesEnv }, { projection: { uuid: 1 } }),
           db.find("invoice_matches", { env: nesEnv }),
           settings(),
+          resIds.length
+            ? db.find("payment_ledger", {
+                kind: "refund",
+                reservation_id: { $in: resIds },
+              })
+            : [],
         ]);
+      const refundedBy = new Map();
+      for (const x of refunds)
+        if (online(x.method))
+          refundedBy.set(
+            x.reservation_id,
+            (refundedBy.get(x.reservation_id) || 0) + Number(x.amount),
+          );
       const resById = new Map(reservations.map((r) => [r._id, r])),
         recByPayment = new Map(
           records.filter((x) => x.payment_id).map((x) => [x.payment_id, x]),
@@ -352,6 +373,10 @@ export async function createInvoiceReconcile(
           payment_at: p.created_at,
           buyer,
           state: "pending",
+          reason: null,
+          draft: false,
+          refunded: refundedBy.get(p.reservation_id) || 0,
+          reservation_total: Number.isSafeInteger(r?.total) ? r.total : null,
           invoice: null,
           matches: [],
         };
@@ -365,7 +390,12 @@ export async function createInvoiceReconcile(
         );
         const auto = rec && AUTO.includes(rec.status) ? rec : legacy;
         const match = matchByPayment.get(p.id);
-        if (auto) {
+        if (auto?.status === "draft") {
+          // Taslak NES Portal'da onaylanmadan kesilmiş sayılmaz: Bekliyor'da kalır, NES'te elle
+          // kesilmiş aday aranmaz (taslağın kendisi bizim belgemizdir).
+          row.draft = true;
+          row.invoice = invoiceOf(auto);
+        } else if (auto) {
           row.state = "auto";
           row.invoice = invoiceOf(auto);
         } else if (match) {
@@ -408,6 +438,52 @@ export async function createInvoiceReconcile(
             endDate: addDays(late < today ? late : today, 1),
           };
         const options = { fresh, signal };
+        // Aynı kişinin nakit, havale ya da POS ödemeleri: aynı tutardaki belge onların faturası
+        // olabilir. Rezervasyonların hepsi ve NES penceresine düşebilecek (belge tarihinden 45 gün
+        // önce ile 3 gün sonra arası) başka rezervasyonların ödemeleri.
+        const span = (BEFORE_DAYS + AFTER_DAYS) * DAY;
+        const others = (
+          await db.find("payment_ledger", {
+            kind: "payment",
+            $or: [
+              { reservation_id: { $in: resIds } },
+              {
+                created_at: {
+                  $gte: dayStart(range.from) - span,
+                  $lt: dayStart(range.to) + DAY + span,
+                },
+              },
+            ],
+          })
+        ).filter((q) => !online(q.method));
+        const missing = [
+          ...new Set(others.map((q) => q.reservation_id)),
+        ].filter((id) => !resById.has(id));
+        const namesByRes = new Map(
+          reservations.map((r) => [r._id, buyerOf(r).names]),
+        );
+        if (missing.length)
+          for (const r of await db
+            .col("reservations")
+            .find(
+              { _id: { $in: missing } },
+              db.opts({ projection: { name: 1, invoice_info: 1 } }),
+            )
+            .toArray())
+            namesByRes.set(r._id, buyerOf(r).names);
+        // Belge, ödemenin rezervasyonundaki (ya da sezgiselde aynı adlı başka rezervasyondaki,
+        // tarih penceresinde) aynı tutarlı kart dışı ödemenin faturası olabilir mi.
+        const otherPaid = (d, p, { sameReservationOnly = false } = {}) =>
+          others.some((q) => {
+            if (Number(q.amount) !== d.payable) return false;
+            if (q.reservation_id === p.reservation_id) return true;
+            if (sameReservationOnly || !d.issueDate) return false;
+            const names = namesByRes.get(q.reservation_id) || [];
+            if (!names.includes(normalizeName(d.buyerName))) return false;
+            const gap =
+              dayNo(d.issueDate.slice(0, 10)) - dayNo(ymdOf(q.created_at));
+            return gap >= -BEFORE_DAYS && gap <= AFTER_DAYS;
+          });
         try {
           const lists = await Promise.all(
             DOC_TYPES.map((t) => listAll(nes, t, window, options)),
@@ -432,7 +508,9 @@ export async function createInvoiceReconcile(
                 gap <= AFTER_DAYS
               );
             });
-            if (item.candidates.length === 1) {
+            item.otherSame =
+              item.candidates.length === 1 && otherPaid(item.candidates[0], p);
+            if (item.candidates.length === 1 && !item.otherSame) {
               row.state = "matched";
               row.matches = [matchOf(item.candidates[0], "heuristic")];
             } else if (row.reference) searches.push(item);
@@ -488,13 +566,24 @@ export async function createInvoiceReconcile(
           const { row, found, amounts } = item;
           if (row.state === "matched") continue;
           // Referansla bulunan tek belge yalnız tutarı ödemeyi ya da rezervasyon toplamını
-          // tutuyorsa eşleşmedir (ör. kaporaya kesilen fatura bakiyeyi kapsamaz).
-          if (found.length === 1 && amounts.has(found[0].payable)) {
+          // tutuyorsa ve aynı rezervasyonun aynı tutarda kart dışı ödemesi yoksa eşleşmedir (ör.
+          // kaporaya kesilen fatura bakiyeyi kapsamaz; nakit ödemenin faturası kart ödemesini).
+          const exact = found.length === 1 && amounts.has(found[0].payable),
+            refOther =
+              exact &&
+              otherPaid(found[0], item.p, { sameReservationOnly: true });
+          if (exact && !refOther) {
             row.state = "matched";
             row.matches = [matchOf(found[0], "reference")];
           } else if (item.candidates.length + found.length > 0) {
             row.state = "unsure";
             row.matches = allOf(item);
+            row.reason =
+              row.matches.length > 1
+                ? "multiple_candidates"
+                : item.otherSame || refOther
+                  ? "other_payment_same_amount"
+                  : "amount_mismatch";
           }
         }
         // Bir belge birden çok ödemeyi "Kesildi" yapamaz: o ödemelerin hepsi "Emin değilim"e
@@ -509,6 +598,7 @@ export async function createInvoiceReconcile(
           if (items.length > 1)
             for (const item of items) {
               item.row.state = "unsure";
+              item.row.reason = "shared_document";
               item.row.matches = allOf(item, item.row.matches);
             }
       }
@@ -536,11 +626,18 @@ export async function createInvoiceReconcile(
     /**
      * "Bu fatura": online kart ödemesinin NES'te elle kesilmiş faturası onaylanır. Ödeme online
      * kart ödemesi olmalı; belge NES'te kesilmiş (iptal, taslak ya da hatalı değil), kendi
-     * otomatik faturalarımızdan biri değil ve başka ödemeye onaylanmamış olmalı. Ödeme başına tek
-     * eşleşme yazılır (yeniden onay üzerine yazar) ve rezervasyonun denetim kaydına
+     * otomatik faturalarımızdan biri değil ve başka ödemeye onaylanmamış olmalı. Belgenin tutarı
+     * ne ödemeyi ne rezervasyon toplamını tutuyorsa yalnız acceptMismatch ile (panelde ayrıca
+     * onaylanınca) eşleştirilir; eşleşmeye ve denetim kaydına amount_mismatch yazılır. Ödeme
+     * başına tek eşleşme yazılır (yeniden onay üzerine yazar) ve rezervasyonun denetim kaydına
      * invoice_match_confirmed düşer.
      */
-    async confirmMatch(paymentId, nesUuid, actor = null) {
+    async confirmMatch(
+      paymentId,
+      nesUuid,
+      actor = null,
+      { acceptMismatch = false } = {},
+    ) {
       const nes = client();
       if (!nes) throw new AppError(409, NO_KEY);
       const p = await db.one("payment_ledger", { id: String(paymentId) });
@@ -586,6 +683,16 @@ export async function createInvoiceReconcile(
       }
       if (!found) throw new AppError(404, "Bu fatura NES'te bulunamadı.");
       if (!saleInvoice(found)) throw new AppError(409, NOT_SALE);
+      const r = await db.one("reservations", { _id: p.reservation_id });
+      const amounts = new Set(
+        [Number(p.amount), Number(r?.total)].filter(Number.isFinite),
+      );
+      const mismatch = !amounts.has(found.payable);
+      if (mismatch && !acceptMismatch)
+        throw new AppError(
+          409,
+          `Faturanın tutarı (${found.payable == null ? "bilinmiyor" : tl(found.payable)}) ödemeden (${tl(p.amount)}) farklı. Yine de eşleştirmek için onaylayın.`,
+        );
       const docType = found.docType;
       const match = {
         payment_id: p.id,
@@ -595,6 +702,7 @@ export async function createInvoiceReconcile(
         doc_type: docType,
         number: found.number ?? null,
         payable: found.payable ?? null,
+        amount_mismatch: mismatch,
         confidence: "confirmed",
         by: byOf(actor),
         at: clock(),
@@ -612,6 +720,7 @@ export async function createInvoiceReconcile(
               nes_uuid: uuid,
               number: match.number,
               doc_type: docType,
+              amount_mismatch: mismatch,
               by: match.by,
             },
             created_at: match.at,

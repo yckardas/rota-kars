@@ -1519,3 +1519,34 @@ test("belge serisi okunamazsa (yetki) fatura failed olur, yükleme yapılmaz", a
   assert.match(rec.last_error, /NES belge serileri okunamadı/);
   assert.equal(nes.uploads().length, 0);
 });
+
+test("eski (payment_id'siz) taslak NES'te silinince manual olur; bildirim Tekrar dene demez", async (t) => {
+  const { s, book, now, advance, problems } = await setup(t);
+  const r = await book([1], { method: "cash" });
+  await s.db.insert("invoices", `test:${r.id}`, {
+    reservation_id: r.id,
+    reference: r.reference,
+    env: "test",
+    uuid: invoiceUuid(r.id, "test"),
+    status: "draft",
+    doc_type: "earsiv",
+    number: null,
+    signed: null,
+    billed_total: 150000,
+    attempts: 1,
+    uploaded_at: now(),
+    issued_at: now(),
+    checked_at: null,
+    lease_until: 0,
+    lease_token: null,
+    created_at: now(),
+  });
+  advance(10 * MINUTE);
+  await s.invoicing.pollOpenDocuments();
+  const rec = await s.db.one("invoices", { _id: `test:${r.id}` });
+  assert.equal(rec.status, "manual");
+  const alerts = await problems();
+  assert.equal(alerts.length, 1);
+  assert.ok(!alerts[0].body.includes("Tekrar dene"), alerts[0].body);
+  assert.ok(alerts[0].body.includes("Faturası elle kesildi"), alerts[0].body);
+});

@@ -1232,6 +1232,8 @@ test("Faturalar listesi: geçerli ortam, süzgeçler, arama, sayfalama ve toplam
     amount: 135000,
     vat: 22500,
   });
+  // Kesilen faturaların toplamı yalnız issued ve manual_issued (taslaklar sayılmaz).
+  assert.deepEqual(res.json.billed, { count: 1, amount: 45000, vat: 7500 });
   assert.equal(res.json.page, 1);
   assert.equal(res.json.pages, 1);
   assert.doesNotMatch(JSON.stringify(res.json), /9876543209/);
@@ -1242,6 +1244,9 @@ test("Faturalar listesi: geçerli ortam, süzgeçler, arama, sayfalama ve toplam
     [idOf(a1)],
   );
   assert.deepEqual(res.json.total, { count: 1, amount: 45000, vat: 7500 });
+  assert.deepEqual(res.json.billed, { count: 1, amount: 45000, vat: 7500 });
+  res = await list("?status=draft");
+  assert.deepEqual(res.json.billed, { count: 0, amount: 0, vat: 0 });
   res = await list("?status=superseded");
   assert.deepEqual(
     res.json.rows.map((x) => [x.id, x.amount, x.vat]),
@@ -1275,6 +1280,12 @@ test("Faturalar listesi: geçerli ortam, süzgeçler, arama, sayfalama ve toplam
   assert.equal((await list("?from=2026-10-10&to=2026-10-01")).status, 400);
   assert.equal((await list("?status=sil")).status, 400);
   assert.equal((await list("?from=17.10.2026")).status, 400);
+  // Takvimde olmayan gün 400 (2026-02-31).
+  for (const q of ["?from=2026-02-31", "?to=2026-13-01", "?from=2026-02-29"]) {
+    const bad = await list(q);
+    assert.equal(bad.status, 400, q);
+    assert.ok(bad.json.message, q);
+  }
   // Sayfalama: 50'lik sayfalar; sayfa başına tek sorgu ve tek toplu rezervasyon okuması.
   const many = [];
   for (let n = 0; n < 52; n++) {
@@ -1312,6 +1323,7 @@ test("Faturalar listesi: geçerli ortam, süzgeçler, arama, sayfalama ve toplam
     amount: 135000 + 52000,
     vat: 22500,
   });
+  assert.deepEqual(res.json.billed, { count: 1, amount: 45000, vat: 7500 });
   assert.equal(res.json.pages, 2);
   assert.deepEqual(used.sort(), ["invoices", "reservations"]);
   res = await list("?page=2");
@@ -1605,4 +1617,73 @@ test("müşteri PDF'i kayıt kimliğiyle: test ortamında 404, canlıda her imza
   assert.equal(failed.status, 502);
   assert.match(failed.json.message, /NES'ten alınamadı/);
   assert.doesNotMatch(JSON.stringify(failed.json), /SECRET/);
+});
+
+test("eski (payment_id'siz) kayıt: Tekrar dene ve Şimdi kes sunulmaz, 409; elle kesildi kesilen tutarı korur", async (t) => {
+  const { act, row, book, legacy, save, record, nes } = await fixture(t);
+  await save("draft");
+  const LEGACY_REFUSAL =
+    "Eski kayıt; NES'e yeniden gönderilmez — elle kesip işaretleyin";
+  const a = await book([1]),
+    b = await book([2]);
+  // Yoklamada elle kesilmeye düşmüş eski taslak ve hatalı eski kayıt.
+  await legacy(a, {
+    status: "manual",
+    superseded_from: undefined,
+    nes_check: false,
+    uploaded_at: null,
+    billed_total: 45000,
+    last_error: "Taslak NES'te silindi",
+  });
+  await legacy(b, {
+    status: "dry",
+    superseded_from: undefined,
+    nes_check: false,
+    uploaded_at: null,
+    billed_total: 30000,
+  });
+  const [aId, bId] = [a, b].map((r) => `test:${r.id}`);
+  assert.deepEqual((await row(aId)).actions, ["manual"]);
+  assert.deepEqual((await row(bId)).actions, ["manual"]);
+  for (const [id, action] of [
+    [aId, "retry"],
+    [aId, "queue"],
+    [bId, "queue"],
+    [bId, "retry"],
+  ]) {
+    const res = await act(id, action);
+    assert.equal(res.status, 409, `${id} ${action}`);
+    assert.equal(res.json.message, LEGACY_REFUSAL, `${id} ${action}`);
+  }
+  assert.equal((await record(aId)).status, "manual");
+  assert.equal((await record(bId)).status, "dry");
+  // Elle kesildi: eski kaydın kesilen tutarı (billed_total) silinmez.
+  const res = await act(aId, "manual", { number: "ELLE-9" });
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const rec = await record(aId);
+  assert.equal(rec.status, "manual_issued");
+  assert.equal(rec.billed_total, 45000);
+  assert.equal(nes.uploads().length, 0);
+});
+
+test("eski rezervasyon başı kesilmiş kayıt (billed_total) kart iadesinde düzeltme uyarısı verir", async (t) => {
+  const { card, book, cardPay, legacy } = await fixture(t);
+  const r = await book([1]);
+  await cardPay(r, 45000);
+  await legacy(r, {
+    status: "issued",
+    superseded_from: undefined,
+    nes_check: false,
+    number: "RKA2026000000077",
+    billed_total: 45000,
+    issued_at: Date.parse("2026-10-16T06:00:00Z"),
+  });
+  await cardPay(r, 20000, "refund");
+  const c = (await card(r)).json;
+  assert.deepEqual(c.refund, {
+    billedOnline: 45000,
+    refundedOnline: 20000,
+    pending: 20000,
+  });
+  assert.deepEqual(c.actions, ["corrected"]);
 });

@@ -23,6 +23,9 @@ const manualInput = z.object({
 const correctedInput = z.object({ note: z.string().trim().min(1).max(500) });
 const invoiceId = z.string().trim().min(1).max(200);
 const ymd = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Tarih YYYY-AA-GG olmalı.");
+// Gerçek takvim günü (2026-02-31 reddedilir): Faturalar listesi ve Kontrol aralığı. Kontrolün
+// varsayılanı ve 92 gün sınırı invoice-reconcile.mjs'te.
+const calendarDay = ymd.refine(realDate, "Tarih takvimde yok.");
 const STATUSES = [
   "queued",
   "sending",
@@ -39,8 +42,8 @@ const STATUSES = [
 ];
 const listInput = z
   .object({
-    from: ymd.optional(),
-    to: ymd.optional(),
+    from: calendarDay.optional(),
+    to: calendarDay.optional(),
     status: z.enum(STATUSES).optional(),
     doc_type: z.enum(["earsiv", "efatura"]).optional(),
     q: z.string().max(80).optional(),
@@ -50,9 +53,6 @@ const listInput = z
     message: "Başlangıç tarihi bitişten sonra olamaz.",
   });
 
-// Kontrol aralığı: gerçek takvim günü (2026-02-31 reddedilir); varsayılan ve 92 gün sınırı
-// invoice-reconcile.mjs'te.
-const calendarDay = ymd.refine(realDate, "Tarih takvimde yok.");
 // refresh=1: "Yeniden karşılaştır", NES listesi önbellekten değil yeniden çekilir (30 sn'de bir).
 const reconcileInput = z.object({
   from: calendarDay.optional(),
@@ -64,9 +64,12 @@ const reconcileInput = z.object({
 });
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const nesUuid = z.string().trim().regex(UUID, "Geçerli bir ETTN girin.");
+// acceptMismatch: belgenin tutarı ödemeyi ya da rezervasyon toplamını tutmuyor ve panelde
+// ayrıca onaylandı.
 const confirmInput = z.object({
   paymentId: z.string().trim().min(1).max(200),
   nesUuid,
+  acceptMismatch: z.boolean().optional(),
 });
 // NES PDF yolundaki belge türü NES'in yol adıyla (earchive, einvoice).
 const NES_DOC = { earchive: "earsiv", einvoice: "efatura" };
@@ -140,8 +143,14 @@ export function attachInvoicingApi(
     "/api/admin/invoices/reconcile/confirm",
     requireAdmin,
     route(async (q, r) => {
-      const { paymentId, nesUuid } = confirmInput.parse(q.body || {});
-      r.json(await invoicing.confirmMatch(paymentId, nesUuid, q.admin));
+      const { paymentId, nesUuid, acceptMismatch } = confirmInput.parse(
+        q.body || {},
+      );
+      r.json(
+        await invoicing.confirmMatch(paymentId, nesUuid, q.admin, {
+          acceptMismatch: acceptMismatch === true,
+        }),
+      );
     }),
   );
   app.get(

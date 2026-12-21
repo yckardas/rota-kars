@@ -721,13 +721,14 @@ test("geçiş: eski kayıtlar superseded olur, kesilmiş kalır; startsAt ilerle
       ["queued", 105000],
     ],
   );
-  // Eski kesilmiş kayıt (ödeme tutarı yok) faturalanan tutara girmez.
+  // Eski kesilmiş kayıt (ödeme tutarı yok) kesilen tutarıyla (billed_total) faturalanan tutara
+  // girer: kart iadesi düzeltme uyarısı verir.
   await card(issuedRow, 10000, "refund");
-  assert.equal(
-    (await s.invoicing.refundState(await s.workflow.get(issuedRow.reference)))
-      .billedOnline,
-    0,
+  const refund = await s.invoicing.refundState(
+    await s.workflow.get(issuedRow.reference),
   );
+  assert.equal(refund.billedOnline, 150000);
+  assert.equal(refund.pending, 10000);
 });
 
 test("geçiş mod kapalıyken startsAt'a dokunmaz; ilk kurulumda bir kez çalışır", async (t) => {

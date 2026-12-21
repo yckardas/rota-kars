@@ -371,11 +371,16 @@ test("ad + tutar + tarihle tek aday matched, iki aday unsure, aday yok pending; 
   assert.equal(rm.matches[0].number, m.number);
   assert.equal(rm.matches[0].confidence, "heuristic");
   assert.equal(rm.matches[0].doc_type, "earsiv");
+  assert.equal(rm.reason, null);
+  assert.equal(rm.draft, false);
+  assert.equal(rm.refunded, 0);
+  assert.equal(rm.reservation_total, 150000);
 
   const rz = rowOf(res, pz.id);
   assert.equal(rz.group, "unsure");
   assert.equal(rz.state, "unsure");
   assert.equal(rz.matches.length, 2);
+  assert.equal(rz.reason, "multiple_candidates");
   assert.deepEqual(rz.matches.map((x) => x.doc_type).sort(), [
     "earsiv",
     "efatura",
@@ -385,6 +390,7 @@ test("ad + tutar + tarihle tek aday matched, iki aday unsure, aday yok pending; 
   assert.equal(ra.group, "pending");
   assert.equal(ra.state, "pending");
   assert.deepEqual(ra.matches, []);
+  assert.equal(ra.reason, null);
 
   const rf = rowOf(res, pf.id);
   assert.equal(rf.state, "matched");
@@ -694,8 +700,10 @@ test("referans araması tutarı tutmayan belgeyi kabul etmez: kaporaya kesilen f
   const rd = rowOf(res, deposit.id);
   assert.equal(rd.state, "matched");
   assert.equal(rd.matches[0].uuid, d.id);
+  assert.equal(rd.reason, null);
   const rb = rowOf(res, balance.id);
   assert.equal(rb.state, "unsure");
+  assert.equal(rb.reason, "amount_mismatch");
   assert.deepEqual(
     rb.matches.map((m) => [m.uuid, m.confidence]),
     [[d.id, "reference"]],
@@ -714,6 +722,7 @@ test("bir NES belgesi iki ödemeyi Kesildi yapmaz: ikisi de Emin değilim; onayl
   for (const p of [pa, pb]) {
     const row = rowOf(res, p.id);
     assert.equal(row.state, "unsure", p.id);
+    assert.equal(row.reason, "shared_document", p.id);
     assert.ok(row.matches.some((m) => m.uuid === d.id));
   }
   // Ortak belge referansla bulunursa da aynı kural geçerli.
@@ -729,6 +738,8 @@ test("bir NES belgesi iki ödemeyi Kesildi yapmaz: ikisi de Emin değilim; onayl
   const res2 = await reconcile("refresh=1");
   assert.equal(rowOf(res2, pc.id).state, "unsure");
   assert.equal(rowOf(res2, pe.id).state, "unsure");
+  assert.equal(rowOf(res2, pc.id).reason, "shared_document");
+  assert.equal(rowOf(res2, pe.id).reason, "shared_document");
 
   const ok = await call("/admin/invoices/reconcile/confirm", {
     paymentId: pa.id,
@@ -890,4 +901,202 @@ test("aynı NES belgesi eşzamanlı iki onayda tek ödemeye yazılır: ikincisi 
     (await store.db.find("invoice_matches", { nes_uuid: d.id })).length,
     1,
   );
+});
+
+test("Bu fatura: tutarı ödemeyi ya da rezervasyon toplamını tutmayan belge acceptMismatch olmadan 409, onayla 200", async (t) => {
+  const { store, nes, book, pay, call, reconcile, rowOf } = await fixture(t);
+  const r = await book("Deniz Arslan");
+  const p = await pay(r, 100000);
+  // Kaporaya (500,00 TL) kesilmiş fatura: ne ödeme (1.000,00) ne toplam (1.500,00).
+  const d = nes.add("earsiv", {
+    partyName: "DENİZ ARSLAN",
+    payable: 50000,
+    text: r.reference,
+  });
+  const res = await reconcile();
+  assert.equal(rowOf(res, p.id).reason, "amount_mismatch");
+  const confirm = (body) => call("/admin/invoices/reconcile/confirm", body);
+  const refused = await confirm({ paymentId: p.id, nesUuid: d.id });
+  assert.equal(refused.status, 409);
+  assert.equal(
+    refused.json.message,
+    "Faturanın tutarı (500,00 TL) ödemeden (1.000,00 TL) farklı. Yine de eşleştirmek için onaylayın.",
+  );
+  assert.equal(
+    (await store.db.find("invoice_matches", { payment_id: p.id })).length,
+    0,
+  );
+  assert.equal(
+    (
+      await confirm({
+        paymentId: p.id,
+        nesUuid: d.id,
+        acceptMismatch: "evet",
+      })
+    ).status,
+    400,
+  );
+  const ok = await confirm({
+    paymentId: p.id,
+    nesUuid: d.id,
+    acceptMismatch: true,
+  });
+  assert.equal(ok.status, 200, JSON.stringify(ok.json));
+  const [saved] = await store.db.find("invoice_matches", { payment_id: p.id });
+  assert.equal(saved.amount_mismatch, true);
+  const [audit] = await store.db.find("reservation_audit", {
+    reservation_id: r.id,
+    event: "invoice_match_confirmed",
+  });
+  assert.equal(audit.details.amount_mismatch, true);
+  assert.equal(rowOf(await reconcile(), p.id).state, "matched");
+  // Rezervasyon toplamıyla kesilmiş belge onay istemez.
+  const r2 = await book("Efe Su");
+  const p2 = await pay(r2, 50000);
+  const whole = nes.add("earsiv", { partyName: "Başka Ad", payable: 150000 });
+  const plain = await confirm({ paymentId: p2.id, nesUuid: whole.id });
+  assert.equal(plain.status, 200, JSON.stringify(plain.json));
+  const [saved2] = await store.db.find("invoice_matches", {
+    payment_id: p2.id,
+  });
+  assert.equal(saved2.amount_mismatch, false);
+});
+
+test("kendi taslağımız Kesildi sayılmaz: Bekliyor'da taslak işaretiyle; issued ve manual_issued Kesildi", async (t) => {
+  const { store, book, pay, record, reconcile, rowOf, now } = await fixture(t);
+  const a = await book("Ayşe Yılmaz"),
+    k = await book("Kemal Ak"),
+    eski = await book("Eski Müşteri");
+  const pa = await pay(a, 50000),
+    pk = await pay(k, 60000);
+  await record(a, pa, "draft");
+  await record(k, pk, "issued", { number: "RKA2026000000001" });
+  // Eski rezervasyon başı taslak da Kesildi sayılmaz.
+  await store.db.update(
+    "integration_settings",
+    { _id: "invoicing" },
+    { "body.migratedAt": now() + MINUTE },
+  );
+  const pe = await pay(eski, 30000);
+  await store.db.insert("invoices", `test:${eski.id}`, {
+    reservation_id: eski.id,
+    reference: eski.reference,
+    env: "test",
+    uuid: invoiceUuid(eski.id, "test"),
+    status: "draft",
+    doc_type: "earsiv",
+    number: null,
+    billed_total: 30000,
+    issued_at: now(),
+    created_at: now(),
+  });
+  const res = await reconcile();
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  for (const p of [pa, pe]) {
+    const row = rowOf(res, p.id);
+    assert.equal(row.group, "pending", p.id);
+    assert.equal(row.state, "pending", p.id);
+    assert.equal(row.draft, true, p.id);
+    assert.equal(row.invoice.status, "draft", p.id);
+    assert.deepEqual(row.matches, [], p.id);
+  }
+  const rk = rowOf(res, pk.id);
+  assert.equal(rk.group, "issued");
+  assert.equal(rk.draft, false);
+  assert.deepEqual(res.json.counts, { issued: 1, pending: 2, unsure: 0 });
+});
+
+test("GİB'in alıcıya iletemediği e-Fatura (EnvelopeCouldNotTransferredToReceiverByGib) aday olmaz, onaylanamaz", async (t) => {
+  const { nes, book, pay, reconcile, rowOf, call } = await fixture(t);
+  const r = await book("Mehmet Demir");
+  const p = await pay(r, 50000);
+  const d = nes.add("efatura", {
+    partyName: "MEHMET DEMİR",
+    payable: 50000,
+    text: r.reference,
+    outgoingStatus: "EnvelopeCouldNotTransferredToReceiverByGib",
+  });
+  const res = await reconcile();
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const row = rowOf(res, p.id);
+  assert.equal(row.state, "pending");
+  assert.deepEqual(row.matches, []);
+  assert.deepEqual(res.json.counts, { issued: 0, pending: 1, unsure: 0 });
+  const out = await call("/admin/invoices/reconcile/confirm", {
+    paymentId: p.id,
+    nesUuid: d.id,
+  });
+  assert.equal(out.status, 409);
+});
+
+test("aynı kişinin aynı tutarda nakit ödemesi varsa ad + tutar eşleşmesi Emin değilim'e düşer", async (t) => {
+  const { nes, book, pay, reconcile, rowOf } = await fixture(t);
+  // Aynı rezervasyonda aynı tutarda nakit ödeme.
+  const mehmet = await book("Mehmet Demir");
+  const pm = await pay(mehmet, 50000);
+  await pay(mehmet, 50000, "cash");
+  const m = nes.add("earsiv", { partyName: "MEHMET DEMİR", payable: 50000 });
+  // Aynı kişinin başka rezervasyonunda aynı tutarda havale.
+  const ali1 = await book("Ali Can"),
+    ali2 = await book("Ali Can");
+  const pa = await pay(ali1, 30000);
+  await pay(ali2, 30000, "bank_transfer");
+  nes.add("earsiv", { partyName: "ALİ CAN", payable: 30000 });
+  // Farklı tutarda nakit ödeme eşleşmeyi bozmaz.
+  const zeynep = await book("Zeynep Kaya");
+  const pz = await pay(zeynep, 40000);
+  await pay(zeynep, 10000, "cash");
+  nes.add("earsiv", { partyName: "ZEYNEP KAYA", payable: 40000 });
+  // Referansla bulunan belge de aynı rezervasyonun aynı tutardaki nakit ödemesinin faturası
+  // olabilir.
+  const hasan = await book("Hasan Öz");
+  const ph = await pay(hasan, 20000);
+  await pay(hasan, 20000, "cash");
+  nes.add("earsiv", {
+    partyName: "Öz Ticaret Ltd. Şti.",
+    payable: 20000,
+    text: hasan.reference,
+  });
+  const res = await reconcile();
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const rm = rowOf(res, pm.id);
+  assert.equal(rm.state, "unsure");
+  assert.equal(rm.reason, "other_payment_same_amount");
+  assert.deepEqual(
+    rm.matches.map((x) => x.uuid),
+    [m.id],
+  );
+  const ra = rowOf(res, pa.id);
+  assert.equal(ra.state, "unsure");
+  assert.equal(ra.reason, "other_payment_same_amount");
+  assert.equal(rowOf(res, pz.id).state, "matched");
+  const rh = rowOf(res, ph.id);
+  assert.equal(rh.state, "unsure");
+  assert.equal(rh.reason, "other_payment_same_amount");
+});
+
+test("Bekliyor satırı rezervasyonun kart iadelerini gösterir (refunded); nakit iade sayılmaz", async (t) => {
+  const { store, book, pay, reconcile, rowOf } = await fixture(t);
+  const r = await book("Ayşe Yılmaz");
+  const p = await pay(r, 80000);
+  await pay(r, 20000, "cash");
+  await store.workflow.payment(r.reference, {
+    amount: 30000,
+    method: CARD,
+    kind: "refund",
+    externalReference: "VB-" + randomUUID(),
+  });
+  await store.workflow.payment(r.reference, {
+    amount: 5000,
+    method: "cash",
+    kind: "refund",
+    by: AGENT,
+  });
+  const other = await pay(await book("Kemal Ak"), 50000);
+  const res = await reconcile();
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  const row = rowOf(res, p.id);
+  assert.equal(row.state, "pending");
+  assert.equal(row.refunded, 30000);
+  assert.equal(rowOf(res, other.id).refunded, 0);
 });

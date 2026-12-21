@@ -61,6 +61,9 @@ const CUT_BY_HAND =
 const CHECK_DOCUMENT =
   'NES Portal\'da belgenin durumunu kontrol edin; belge yoksa "Tekrar dene" ya da "Faturası elle kesildi" kullanın.';
 const RETRY_AFTER_FIX = 'Sorunu giderip panelde "Tekrar dene"ye basın.';
+// Ödeme kimliği olmayan eski rezervasyon başı kayıt yeniden gönderilmez ("Tekrar dene" yok).
+const CHECK_DOCUMENT_LEGACY =
+  "NES Portal'da belgenin durumunu kontrol edin; belge yoksa faturayı NES Portal'da kesip panelde \"Faturası elle kesildi\" olarak işaretleyin.";
 const UBL_MESSAGES = {
   invalid_buyer_tax_number: "Alıcı vergi numarası geçersiz",
   missing_buyer_tax_office: "Alıcı vergi dairesi eksik",
@@ -158,7 +161,7 @@ export function createInvoicingWorker(
     if (kind === "payment_exceeds_total")
       return "Ödeme rezervasyon toplamını aşıyor";
     if (kind === "invalid_amount") return INVALID_AMOUNT;
-    return "Fatura kalemlerinin toplamı rezervasyon tutarıyla eşleşmiyor";
+    return "Fatura kalemlerinin toplamı ödeme tutarıyla eşleşmiyor";
   };
 
   // Satıcı: katalogdaki işletme bilgisi; iletişim alanlarını panel (content) yerinde günceller.
@@ -548,11 +551,13 @@ export function createInvoicingWorker(
   // Sorunlu kayıt ekibe bildirilir; dedupeKey ödeme, durum ve deneme sayısına göre (ortam dahil;
   // bir rezervasyonun iki ödemesi ayrı bildirilir). Yönerge
   // nedene göre: yükleme izi olan (bu denemede yazılmış olabilir; kayıttan yeniden okunur) elle
-  // kesilmeli kayıtta belge NES'te olabilir.
+  // kesilmeli kayıtta belge NES'te olabilir. Ödeme kimliği olmayan eski kayıt yeniden gönderilmez:
+  // yönergede "Tekrar dene" geçmez.
   const problemAlert = async (rec, status, message) => {
     const r = await reservationOf(rec.reference);
     const stored = await db.one("invoices", { _id: rec._id }).catch(() => null);
-    const uploaded = Boolean(stored?.uploaded_at ?? rec.uploaded_at);
+    const uploaded = Boolean(stored?.uploaded_at ?? rec.uploaded_at),
+      legacy = !rec.payment_id;
     const title =
       status === "manual" ? "Fatura elle kesilmeli" : "Fatura kesilemedi";
     await alert(r || { reference: rec.reference, name: "" }, {
@@ -572,11 +577,15 @@ export function createInvoicingWorker(
       subject: `${title}: ${rec.reference}`,
       lines: [
         message,
-        status !== "manual"
-          ? RETRY_AFTER_FIX
-          : uploaded
-            ? CHECK_DOCUMENT
-            : CUT_BY_HAND,
+        legacy
+          ? uploaded
+            ? CHECK_DOCUMENT_LEGACY
+            : CUT_BY_HAND
+          : status !== "manual"
+            ? RETRY_AFTER_FIX
+            : uploaded
+              ? CHECK_DOCUMENT
+              : CUT_BY_HAND,
       ],
     });
   };

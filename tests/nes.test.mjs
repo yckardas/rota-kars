@@ -734,6 +734,10 @@ test("listInvoices durumu find() gibi eşler; saleInvoice yalnız kesilmiş ya d
       doc("e4", { outgoingStatus: "Waiting", recordStatus: "Error" }),
       doc("e5", { outgoingStatus: delivered, documentAnswer: "Rejected" }),
       doc("e6", { outgoingStatus: delivered, documentAnswer: "Accepted" }),
+      // GİB zarfı alıcıya iletemedi: liste için kesin hata (find() değişmez).
+      doc("e7", {
+        outgoingStatus: "EnvelopeCouldNotTransferredToReceiverByGib",
+      }),
     ]),
     [
       ["e1", "issued"],
@@ -742,6 +746,7 @@ test("listInvoices durumu find() gibi eşler; saleInvoice yalnız kesilmiş ya d
       ["e4", "failed"],
       ["e5", "rejected"],
       ["e6", "issued"],
+      ["e7", "failed"],
     ],
   );
   const item = (extra) => ({

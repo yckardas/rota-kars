@@ -48,12 +48,20 @@ const EFATURA_FAILURES = new Set([
   "FileNotFound",
 ]);
 const EFATURA_DELIVERED = "EnvelopeHasBeenTransferredToReceiverSuccessfully";
+/**
+ * Yalnız listede (Kontrol) kesin hata sayılan e-Fatura durumu: GİB zarfı alıcıya iletemedi. Böyle
+ * bir belge elle kesilmiş fatura sayılmaz; find() (işleyicinin yoklaması) bunu değiştirmez.
+ */
+const EFATURA_LIST_FAILURES = new Set([
+  ...EFATURA_FAILURES,
+  "EnvelopeCouldNotTransferredToReceiverByGib",
+]);
 
 /**
  * Liste öğesinin durumu, find() ile aynı kurallarla: iptal edilmiş `canceled`; e-Arşiv imzalıysa
  * `issued`, imzalanamadıysa `failed`, değilse `pending`; e-Fatura alıcıya iletildiyse `issued`
  * (alıcı ticari faturayı reddettiyse `rejected`), GİB/alıcı hatası ya da kayıt hatası `failed`,
- * değilse `pending`.
+ * değilse `pending`. Tek fark: GİB'in alıcıya iletemediği e-Fatura listede `failed`tır.
  */
 function listState(d, docType) {
   if (d.isCanceled === true) return "canceled";
@@ -61,7 +69,7 @@ function listState(d, docType) {
     const status = str(d.outgoingStatus);
     if (status === EFATURA_DELIVERED)
       return str(d.documentAnswer) === "Rejected" ? "rejected" : "issued";
-    if (EFATURA_FAILURES.has(status) || str(d.recordStatus) === "Error")
+    if (EFATURA_LIST_FAILURES.has(status) || str(d.recordStatus) === "Error")
       return "failed";
     return "pending";
   }

@@ -29,6 +29,8 @@ const DRAFT_STALE_MS = 3 * DAY;
 // Faturası kesilmiş (taslakta, kesilmiş ya da elle kesilmiş) kayıtlar: kart iadesi düzeltme ister.
 // Geçişte de yalnız bunlar korunur.
 const BILLED = ["issued", "draft", "manual_issued"];
+// Faturalar listesinin "kesilen faturaların toplamı": taslak hariç.
+const ISSUED = ["issued", "manual_issued"];
 // İşlenmeyen, kapanmış kayıtlar: geçişte bırakılan eski kayıt (superseded), tahsilat kaydı
 // bulunamayan (void) ve işlenmeden tamamen iade edilen (refunded) ödeme. Belge kesilmez, işleyici
 // almaz; consider "yoksa ekle" ile yeniden açmaz.
@@ -81,6 +83,11 @@ const CLOSED_REFUSAL = {
   refunded: "Bu ödeme faturalanmadan iade edildi; NES'e gönderilmez.",
 };
 const NOT_CHECKING = "Bu kayıt NES kontrolü beklemiyor.";
+// Ödeme kimliği olmayan eski rezervasyon başı kayıt işleyiciye girmez: "Tekrar dene" ve "Şimdi
+// kes" onu sonsuza dek "Sırada" bırakırdı.
+const LEGACY_REFUSAL =
+  "Eski kayıt; NES'e yeniden gönderilmez — elle kesip işaretleyin";
+const legacyRecord = (rec) => !rec?.payment_id;
 const VAT_LABELS = {
   tour_domestic: "Yurt içi tur",
   tour_abroad: "Yurt dışı tur",
@@ -205,8 +212,8 @@ export const invoiceInfoLocked = (rec) =>
 
 /**
  * Rezervasyonun kart iadesi durumu (kayıtlar geçerli ortamın kayıtları):
- *   billedOnline    faturası kesilmiş (taslak, kesilmiş, elle kesilmiş) ödemelerin toplamı; ödeme
- *                   tutarı olmayan eski rezervasyon başı kayıtlar sayılmaz,
+ *   billedOnline    faturası kesilmiş (taslak, kesilmiş, elle kesilmiş) kayıtların tutarı: ödeme
+ *                   tutarı, eski rezervasyon başı kayıtta kesilen tutar (billed_total),
  *   refundedOnline  online yöntemli iadelerin toplamı,
  *   acknowledged    "Düzeltildi" ile onaylanan iade (rezervasyonun invoice_refund_ack alanı),
  *   pending         düzeltme bekleyen iade: min(iade, faturalanan) - onaylanan.
@@ -214,10 +221,9 @@ export const invoiceInfoLocked = (rec) =>
 const refundOf = (r, records) => {
   const billedOnline = records
       .filter(
-        (x) =>
-          BILLED.includes(x.status) && Number.isSafeInteger(x.payment_amount),
+        (x) => BILLED.includes(x.status) && Number.isSafeInteger(amountOf(x)),
       )
-      .reduce((n, x) => n + x.payment_amount, 0),
+      .reduce((n, x) => n + amountOf(x), 0),
     refundedOnline = (r.ledger || [])
       .filter((p) => p.kind === "refund" && online(p.method))
       .reduce((n, p) => n + Number(p.amount), 0),
@@ -762,7 +768,8 @@ export async function createInvoicing(
      * Faturalar listesi: geçerli ortamın kayıtları, en yeni üstte (tarih: fatura tarihi, yoksa
      * ödeme anı, o da yoksa kayıt anı). Süzgeçler: tarih aralığı (Türkiye saatiyle gün; varsayılan
      * son 30 gün), durum (superseded yalnız istenirse), belge türü, arama (referans, fatura no,
-     * alıcı adı ya da belgedeki unvan). Toplamlar süzgece uyan bütün kayıtlar içindir. Tek sorgu
+     * alıcı adı ya da belgedeki unvan). Toplamlar süzgece uyan bütün kayıtlar içindir; `billed`
+     * bunların yalnız kesilmiş ve elle kesilmiş olanlarınınkidir. Tek sorgu
      * (aggregate) ve sayfanın rezervasyonları için tek toplu okuma yapılır.
      */
     async list({
@@ -850,10 +857,23 @@ export async function createInvoicing(
                 },
               },
             ],
+            // Muhasebecinin "kesilen fatura" toplamı: yalnız kesilmiş ve elle kesilmiş (taslak
+            // NES Portal'da onaylanana kadar sayılmaz).
+            billed: [
+              { $match: { status: { $in: ISSUED } } },
+              {
+                $group: {
+                  _id: null,
+                  count: { $sum: 1 },
+                  amount: { $sum: "$_amount" },
+                  vat: { $sum: "$_vat" },
+                },
+              },
+            ],
           },
         },
       );
-      const [{ rows, total }] = await db
+      const [{ rows, total, billed }] = await db
         .col("invoices")
         .aggregate(pipeline, db.opts())
         .toArray();
@@ -868,12 +888,14 @@ export async function createInvoicing(
               .toArray()
           : [],
         byId = new Map(reservations.map((r) => [r._id, r]));
-      const sum = total[0] ?? { count: 0, amount: 0, vat: 0 };
+      const sum = total[0] ?? { count: 0, amount: 0, vat: 0 },
+        cut = billed[0] ?? { count: 0, amount: 0, vat: 0 };
       return {
         rows: rows.map((rec) =>
           listRowOf(rec, byId.get(rec.reservation_id) ?? null),
         ),
         total: { count: sum.count, amount: sum.amount, vat: sum.vat },
+        billed: { count: cut.count, amount: cut.amount, vat: cut.vat },
         page,
         pages: Math.max(1, Math.ceil(sum.count / PAGE_SIZE)),
       };
@@ -942,6 +964,7 @@ export async function createInvoicing(
           now = clock();
         if (CLOSED.includes(rec.status))
           throw new AppError(409, CLOSED_REFUSAL[rec.status]);
+        if (legacyRecord(rec)) throw new AppError(409, LEGACY_REFUSAL);
         if (s.mode === "off") throw new AppError(409, MODE_OFF);
         if (rec.status === "sending" && rec.lease_until > now)
           throw new AppError(409, SENDING);
@@ -977,6 +1000,7 @@ export async function createInvoicing(
           now = clock();
         if (CLOSED.includes(rec.status))
           throw new AppError(409, CLOSED_REFUSAL[rec.status]);
+        if (legacyRecord(rec)) throw new AppError(409, LEGACY_REFUSAL);
         if (s.mode === "off") throw new AppError(409, MODE_OFF);
         if (s.startsAt[nesEnv] === null) throw new AppError(409, NOT_STARTED);
         if (BILLED.includes(rec.status))
@@ -1043,7 +1067,8 @@ export async function createInvoicing(
             status: "manual_issued",
             number,
             note: note || null,
-            billed_total: rec.payment_amount ?? null,
+            // Eski rezervasyon başı kayıtta kesilen tutar korunur.
+            billed_total: amountOf(rec),
             issued_at: now,
             last_error: null,
             lease_until: 0,
@@ -1271,6 +1296,7 @@ export async function createInvoicing(
   // Fatura satırının (kaydın) aksiyonları (panelde yalnız bunların düğmesi görünür):
   //   retry    "Tekrar dene": failed, manual ve takılı kayıt (bkz. retryable); mod açıkken.
   //   queue    "Şimdi kes": dry kayıt; mod açık ve bu ortamda faturalama başlatılmışken.
+  //            İkisi de ödeme kimliği olmayan eski kayıtta sunulmaz (bkz. LEGACY_REFUSAL).
   //   manual   "Faturası elle kesildi": faturalanmamış, kapanmamış kayıt ya da NES kontrolü
   //            bekleyen eski kayıt (bkz. manualRefusal). Yükleme izli kayıtta sunucu önce NES'e
   //            bakar.
@@ -1278,7 +1304,7 @@ export async function createInvoicing(
   //   checked  "Kontrol edildi": NES kontrolü bekleyen eski kayıt (nes_check).
   // Rezervasyon düzeyindeki "Düzeltildi" ve "Fatura bilgisini düzenle" cardFor'dadır.
   const rowActions = (rec, { mode, startsAt, now }) => {
-    const on = mode !== "off",
+    const on = mode !== "off" && !legacyRecord(rec),
       offered = new Set();
     if (on && retryable(rec, now)) offered.add("retry");
     if (on && startsAt !== null && rec.status === "dry") offered.add("queue");

@@ -21,6 +21,7 @@ import {
   type InvoiceStatus,
   type ReconcileData,
   type ReconcileMatch,
+  type ReconcileReason,
   type ReconcileRow,
 } from "../../lib/types";
 import { Modal } from "../Modal";
@@ -255,12 +256,20 @@ export function InvoiceList() {
               <span>Listelenenlerin KDV toplamı</span>
               <strong>{tlText(data.total.vat)}</strong>
             </div>
+            <div>
+              <span>Kesilen faturaların toplamı (KDV dahil)</span>
+              <strong>{tlText(data.billed.amount)}</strong>
+              <small>
+                {data.billed.count} fatura · KDV {tlText(data.billed.vat)}
+              </small>
+            </div>
           </div>
-          {!status && data.total.count > 0 && (
+          {data.total.count > 0 && (
             <p className="muted">
-              Toplamlar süzgece uyan bütün kayıtları kapsar; sırada, hatalı ve
-              kesilmemiş kayıtların tutarı da sayılır. Yalnız kesilen faturalar
-              için "Kesildi"yi seçin.
+              "Kesilen faturaların toplamı" yalnız kesilmiş ve elle kesilmiş
+              faturaları sayar; NES Portal'da onay bekleyen taslaklar dahil
+              değildir. Öbür toplamlar süzgece uyan bütün kayıtları (sırada,
+              hatalı ve kesilmemiş olanlar dahil) kapsar.
             </p>
           )}
           {data.rows.length > 0 ? (
@@ -397,180 +406,194 @@ function InvoiceDetailDialog({
       onClose={onClose}
       wide
     >
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
-      {!d && !error && (
-        <p className="muted">
-          <LoaderCircle className="spin" size={16} /> Yükleniyor…
-        </p>
-      )}
-      {d && (
-        <div className="invoice-detail">
-          <p>
-            <span className={"status-tag " + invoiceStatusTone(d)}>
-              {invoiceStatusLabel(d)}
-            </span>{" "}
-            {d.env === "test" && (
-              <span className="status-tag">Test ortamı</span>
-            )}
+      {/* Pencerenin iç boşluğu .invoice-detail'de: yükleniyor ve hata metni de içinde. */}
+      <div className="invoice-detail">
+        {error && (
+          <p className="error" role="alert">
+            {error}
           </p>
-          {d.correction && d.correction.pending > 0 && (
-            <div className="admin-banner" role="alert">
-              <TriangleAlert size={18} aria-hidden="true" />
-              <p>
-                Faturası kesilmiş kart ödemesinden{" "}
-                {tlText(d.correction.pending)} iade edildi. İade/iptal
-                faturasını NES Portal'da düzenleyin, sonra rezervasyon kartında
-                Düzeltildi'ye basın.
-              </p>
-            </div>
-          )}
-          <dl className="price-breakdown">
-            <div>
-              <dt>Fatura no</dt>
-              <dd>{d.number || "—"}</dd>
-            </div>
-            <div>
-              <dt>Fatura tarihi</dt>
-              <dd>{d.issued_at ? invoiceStamp(d.issued_at) : "Kesilmedi"}</dd>
-            </div>
-            <div>
-              <dt>Belge türü</dt>
-              <dd>{d.doc_type ? INVOICE_DOC[d.doc_type] : "—"}</dd>
-            </div>
-            {d.uuid && (
-              <div>
-                <dt>ETTN</dt>
-                <dd>{d.uuid}</dd>
+        )}
+        {!d && !error && (
+          <p className="muted">
+            <LoaderCircle className="spin" size={16} /> Yükleniyor…
+          </p>
+        )}
+        {d && (
+          <>
+            <p>
+              <span className={"status-tag " + invoiceStatusTone(d)}>
+                {invoiceStatusLabel(d)}
+              </span>{" "}
+              {d.env === "test" && (
+                <span className="status-tag">Test ortamı</span>
+              )}
+            </p>
+            {d.correction && d.correction.pending > 0 && (
+              <div className="admin-banner" role="alert">
+                <TriangleAlert size={18} aria-hidden="true" />
+                <p>
+                  Faturası kesilmiş kart ödemesinden{" "}
+                  {tlText(d.correction.pending)} iade edildi. İade/iptal
+                  faturasını NES Portal'da düzenleyin, sonra rezervasyon
+                  kartında Düzeltildi'ye basın.
+                </p>
               </div>
             )}
-            <div>
-              <dt>Alıcı</dt>
-              <dd>
-                {d.buyer
-                  ? d.buyer.name +
-                    (d.buyer.type === "company" ? " (şirket)" : " (bireysel)")
-                  : "—"}
-              </dd>
-            </div>
-            {d.buyer?.type === "company" && (
+            <dl className="price-breakdown">
               <div>
-                <dt>Vergi no / dairesi</dt>
+                <dt>Fatura no</dt>
+                <dd>{d.number || "—"}</dd>
+              </div>
+              <div>
+                <dt>Fatura tarihi</dt>
+                <dd>{d.issued_at ? invoiceStamp(d.issued_at) : "Kesilmedi"}</dd>
+              </div>
+              <div>
+                <dt>Belge türü</dt>
+                <dd>{d.doc_type ? INVOICE_DOC[d.doc_type] : "—"}</dd>
+              </div>
+              {d.uuid && (
+                <div>
+                  <dt>ETTN</dt>
+                  <dd>{d.uuid}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Alıcı</dt>
                 <dd>
-                  {[d.buyer.taxNo, d.buyer.taxOffice]
-                    .filter(Boolean)
-                    .join(" · ") || "—"}
+                  {d.buyer
+                    ? d.buyer.name +
+                      (d.buyer.type === "company" ? " (şirket)" : " (bireysel)")
+                    : "—"}
                 </dd>
               </div>
-            )}
-            <div>
-              <dt>Ödeme</dt>
-              <dd>
-                {d.payment
-                  ? [
-                      methodLabel(d.payment.method),
-                      d.payment.at ? invoiceStamp(d.payment.at) : "",
-                      d.payment.amount !== null ? tlText(d.payment.amount) : "",
-                    ]
+              {d.buyer?.type === "company" && (
+                <div>
+                  <dt>Vergi no / dairesi</dt>
+                  <dd>
+                    {[d.buyer.taxNo, d.buyer.taxOffice]
                       .filter(Boolean)
-                      .join(" · ")
-                  : "Eski kayıt (rezervasyon başına)"}
-              </dd>
-            </div>
-            <div className="total">
-              <dt>Tutar (KDV dahil)</dt>
-              <dd>{d.amount !== null ? tlText(d.amount) : "—"}</dd>
-            </div>
-          </dl>
-          {lines.length > 0 && (
-            <div className="desk-table-wrap">
-              <table className="desk-table">
-                <thead>
-                  <tr>
-                    <th>Kalem</th>
-                    <th>Matrah</th>
-                    <th>KDV oranı</th>
-                    <th>KDV</th>
-                    <th>Toplam</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {lines.map((l, n) => (
-                    <tr key={n}>
-                      <td>{l.name || "—"}</td>
-                      <td>{tlText(Number(l.net) || 0)}</td>
-                      <td>%{l.rate ?? 0}</td>
-                      <td>{tlText(Number(l.vat) || 0)}</td>
-                      <td>
-                        {tlText((Number(l.net) || 0) + (Number(l.vat) || 0))}
-                      </td>
-                    </tr>
-                  ))}
-                  {lines.length > 1 && (
+                      .join(" · ") || "—"}
+                  </dd>
+                </div>
+              )}
+              <div>
+                <dt>Ödeme</dt>
+                <dd>
+                  {d.payment
+                    ? [
+                        methodLabel(d.payment.method),
+                        d.payment.at ? invoiceStamp(d.payment.at) : "",
+                        d.payment.amount !== null
+                          ? tlText(d.payment.amount)
+                          : "",
+                      ]
+                        .filter(Boolean)
+                        .join(" · ")
+                    : "Eski kayıt (rezervasyon başına)"}
+                </dd>
+              </div>
+              <div className="total">
+                <dt>Tutar (KDV dahil)</dt>
+                <dd>{d.amount !== null ? tlText(d.amount) : "—"}</dd>
+              </div>
+            </dl>
+            {lines.length > 0 && (
+              <div className="desk-table-wrap">
+                <table className="desk-table">
+                  <thead>
                     <tr>
-                      <td>
-                        <strong>Toplam</strong>
-                      </td>
-                      <td>{tlText(sum("net"))}</td>
-                      <td />
-                      <td>{tlText(sum("vat"))}</td>
-                      <td>
-                        <strong>{tlText(sum("net") + sum("vat"))}</strong>
-                      </td>
+                      <th>Kalem</th>
+                      <th>Matrah</th>
+                      <th>KDV oranı</th>
+                      <th>KDV</th>
+                      <th>Toplam</th>
                     </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
-          )}
-          {d.last_error && (
-            <p className="error" role="alert">
-              {d.last_error}
-            </p>
-          )}
-          {d.note && <p className="muted">Not: {d.note}</p>}
-          {d.correction?.last && (
-            <p className="muted">
-              Son iade düzeltmesi: {invoiceStamp(d.correction.last.at)}
-              {d.correction.last.by?.name
-                ? " · " + d.correction.last.by.name
-                : ""}
-              {d.correction.last.note ? " · " + d.correction.last.note : ""}
-            </p>
-          )}
-          <div className="desk-action-buttons">
-            {d.pdf && (
-              <a
-                className="btn btn-small"
-                href={"/api" + invoicePath(d.id) + "/pdf"}
-                target="_blank"
-                rel="noreferrer"
-              >
-                PDF
-              </a>
+                  </thead>
+                  <tbody>
+                    {lines.map((l, n) => (
+                      <tr key={n}>
+                        <td>{l.name || "—"}</td>
+                        <td>{tlText(Number(l.net) || 0)}</td>
+                        <td>%{l.rate ?? 0}</td>
+                        <td>{tlText(Number(l.vat) || 0)}</td>
+                        <td>
+                          {tlText((Number(l.net) || 0) + (Number(l.vat) || 0))}
+                        </td>
+                      </tr>
+                    ))}
+                    {lines.length > 1 && (
+                      <tr>
+                        <td>
+                          <strong>Toplam</strong>
+                        </td>
+                        <td>{tlText(sum("net"))}</td>
+                        <td />
+                        <td>{tlText(sum("vat"))}</td>
+                        <td>
+                          <strong>{tlText(sum("net") + sum("vat"))}</strong>
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             )}
-            <Link
-              className="btn btn-small btn-outline"
-              to={reservationHref(d.reference)}
-            >
-              Rezervasyonu aç
-            </Link>
-          </div>
-        </div>
-      )}
+            {d.last_error && (
+              <p className="error" role="alert">
+                {d.last_error}
+              </p>
+            )}
+            {d.note && <p className="muted">Not: {d.note}</p>}
+            {d.correction?.last && (
+              <p className="muted">
+                Son iade düzeltmesi: {invoiceStamp(d.correction.last.at)}
+                {d.correction.last.by?.name
+                  ? " · " + d.correction.last.by.name
+                  : ""}
+                {d.correction.last.note ? " · " + d.correction.last.note : ""}
+              </p>
+            )}
+            <div className="desk-action-buttons">
+              {d.pdf && (
+                <a
+                  className="btn btn-small"
+                  href={"/api" + invoicePath(d.id) + "/pdf"}
+                  target="_blank"
+                  rel="noreferrer"
+                >
+                  PDF
+                </a>
+              )}
+              <Link
+                className="btn btn-small btn-outline"
+                to={reservationHref(d.reference)}
+              >
+                Rezervasyonu aç
+              </Link>
+            </div>
+          </>
+        )}
+      </div>
     </Modal>
   );
 }
 
-// "Kontrol" grupları: auto + matched "Kesildi", pending "Bekliyor", unsure "Emin değilim".
+// "Kontrol" grupları: auto + matched "Kesildi", pending "Bekliyor" (NES Portal onayı bekleyen kendi
+// taslaklarımız dahil), unsure "Emin değilim".
 const RECONCILE_GROUPS = [
   ["issued", "Kesildi", "Bu aralıkta faturası kesilmiş online ödeme yok."],
   ["pending", "Bekliyor", "Faturası bekleyen online ödeme yok."],
-  ["unsure", "Emin değilim", "Birden çok adayı olan ödeme yok."],
+  ["unsure", "Emin değilim", "Emin olunamayan eşleşme yok."],
 ] as const;
+// "Emin değilim"in nedeni.
+const UNSURE_REASON: Record<ReconcileReason, string> = {
+  amount_mismatch: "Faturanın tutarı ödemeden farklı",
+  multiple_candidates: "Birden çok aday fatura var",
+  shared_document: "Bu fatura başka bir ödemeyle de eşleşiyor",
+  other_payment_same_amount:
+    "Aynı kişinin aynı tutarda nakit/havale ödemesi de var",
+};
 const MATCH_NOTE: Record<ReconcileMatch["confidence"], string> = {
   heuristic: "ad + tutar + tarih eşleşmesi",
   reference: "rezervasyon referansıyla bulundu",
@@ -630,17 +653,29 @@ export function InvoiceReconcile() {
   }, [from, to, reload]);
 
   async function confirm(row: ReconcileRow, m: ReconcileMatch) {
-    const ok = await feedback.confirm({
-      title: "Bu ödemenin faturası bu mu?",
-      body: `${row.reference ?? "Rezervasyon"} · ${tlText(row.amount)} ödeme, NES'teki ${m.number || m.uuid} numaralı faturayla eşleştirilir ve "Kesildi"ye geçer.`,
-      confirmLabel: "Bu fatura",
-    });
+    // Belgenin tutarı ne ödemeyi ne rezervasyon toplamını tutuyorsa ayrıca uyarılır; sunucu da
+    // bu onay olmadan reddeder.
+    const mismatch =
+      m.payable !== row.amount && m.payable !== row.reservation_total;
+    const ok = mismatch
+      ? await feedback.confirm({
+          title: "Tutar farklı",
+          body: `Faturanın tutarı (${m.payable !== null ? tlText(m.payable) : "bilinmiyor"}) ödemeden (${tlText(row.amount)}) farklı. Yine de bu ödemenin faturası olarak işaretlensin mi?`,
+          confirmLabel: "Yine de işaretle",
+          danger: true,
+        })
+      : await feedback.confirm({
+          title: "Bu ödemenin faturası bu mu?",
+          body: `${row.reference ?? "Rezervasyon"} · ${tlText(row.amount)} ödeme, NES'teki ${m.number || m.uuid} numaralı faturayla eşleştirilir ve "Kesildi"ye geçer.`,
+          confirmLabel: "Bu fatura",
+        });
     if (!ok) return;
     setBusy(row.payment_id);
     try {
       await post("/admin/invoices/reconcile/confirm", {
         paymentId: row.payment_id,
         nesUuid: m.uuid,
+        ...(mismatch ? { acceptMismatch: true } : {}),
       });
       feedback.ok("Eşleşme kaydedildi.");
       setReload((x) => x + 1);
@@ -666,6 +701,11 @@ export function InvoiceReconcile() {
       {row.buyer?.name ? " · " + row.buyer.name : ""}
     </p>
   );
+  // Faturası bekleyen ödemenin rezervasyonunda kart iadesi varsa: iade edilen para faturalanmaz.
+  const refundLine = (row: ReconcileRow) =>
+    row.refunded > 0 ? (
+      <p className="row-note">İade edildi: {tlText(row.refunded)}</p>
+    ) : null;
   const matchLine = (m: ReconcileMatch) =>
     [
       m.number || m.uuid,
@@ -700,8 +740,7 @@ export function InvoiceReconcile() {
                 ? "Elle kesildi (işaretli)"
                 : "Otomatik"}
             </span>{" "}
-            {inv.number ||
-              (inv.status === "draft" ? "Taslak, NES'te onay bekliyor" : "—")}
+            {inv.number || "—"}
             {inv.doc_type ? " · " + INVOICE_DOC[inv.doc_type] : ""}
           </p>
         ) : m ? (
@@ -723,17 +762,28 @@ export function InvoiceReconcile() {
     );
   }
   function pendingRow(row: ReconcileRow) {
+    const inv = row.invoice;
     return (
       <li key={row.payment_id}>
         {paymentLine(row)}
-        {row.reference && (
+        {row.draft && (
+          <p>
+            <span className="status-tag">Taslak — NES Portal'da onaylayın</span>
+            {inv?.doc_type ? " " + INVOICE_DOC[inv.doc_type] : ""}
+          </p>
+        )}
+        {refundLine(row)}
+        {(row.reference || (row.draft && inv?.pdf)) && (
           <div className="desk-action-buttons">
-            <Link
-              className="btn btn-small btn-outline"
-              to={reservationHref(row.reference)}
-            >
-              Rezervasyonu aç
-            </Link>
+            {row.draft && inv?.pdf && pdfLink(invoicePath(inv.id) + "/pdf")}
+            {row.reference && (
+              <Link
+                className="btn btn-small btn-outline"
+                to={reservationHref(row.reference)}
+              >
+                Rezervasyonu aç
+              </Link>
+            )}
           </div>
         )}
       </li>
@@ -743,6 +793,8 @@ export function InvoiceReconcile() {
     return (
       <li key={row.payment_id}>
         {paymentLine(row)}
+        {row.reason && <p className="row-note">{UNSURE_REASON[row.reason]}</p>}
+        {refundLine(row)}
         <p className="muted">{row.matches.length} aday fatura:</p>
         <ul className="invoice-rows">
           {row.matches.map((m) => (

@@ -557,6 +557,8 @@ export type InvoiceList = {
   rows: InvoiceListRow[];
   // Süzgece uyan bütün kayıtların toplamı (yalnız bu sayfanın değil).
   total: { count: number; amount: number; vat: number };
+  // Süzgece uyan kayıtlardan yalnız kesilmiş ve elle kesilmiş faturaların toplamı (taslak hariç).
+  billed: { count: number; amount: number; vat: number };
   page: number;
   pages: number;
 };
@@ -585,9 +587,17 @@ export type InvoiceDetail = InvoiceListRow & {
     | null;
 };
 // Faturalar "Kontrol" (GET /api/admin/invoices/reconcile): online kart ödemesi başına fatura
-// durumu. auto: kendi otomatik faturası; matched: NES'te elle kesilmiş tek fatura; pending: aday
-// yok; unsure: birden çok aday.
+// durumu. auto: kendi otomatik faturası (kesilmiş ya da elle kesilmiş); matched: NES'te elle
+// kesilmiş tek fatura; pending: aday yok ya da kendi taslağımız NES Portal onayı bekliyor (draft);
+// unsure: emin olunamayan aday (bkz. ReconcileReason).
 export type ReconcileState = "auto" | "matched" | "pending" | "unsure";
+// "Emin değilim"in nedeni: referansla bulunan belgenin tutarı farklı, birden çok aday, belge başka
+// ödemeyle de eşleşiyor, aynı kişinin aynı tutarda nakit/havale ödemesi var.
+export type ReconcileReason =
+  | "amount_mismatch"
+  | "multiple_candidates"
+  | "shared_document"
+  | "other_payment_same_amount";
 export type ReconcileMatch = {
   uuid: string;
   number: string | null;
@@ -605,7 +615,15 @@ export type ReconcileRow = {
   payment_at: number;
   buyer: InvoiceBuyer | null;
   state: ReconcileState;
-  // Kendi fatura kaydı (auto).
+  // Yalnız unsure satırda.
+  reason: ReconcileReason | null;
+  // Kendi taslağımız NES Portal'da onay bekliyor (pending satırda; Kesildi sayılmaz).
+  draft: boolean;
+  // Rezervasyonun kartla iade edilen toplamı (kuruş).
+  refunded: number;
+  // Rezervasyon toplamı (kuruş): "Bu fatura"da tutar karşılaştırması için.
+  reservation_total: number | null;
+  // Kendi fatura kaydı (auto ve taslak).
   invoice: {
     id: string;
     number: string | null;
