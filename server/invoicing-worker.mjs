@@ -48,6 +48,10 @@ const SIGN_TIMEOUT =
 const NO_PAYMENT = "Ödeme kaydı bulunamadı";
 const REFUNDED = "Ödeme faturalanmadan iade edildi";
 const INVALID_AMOUNT = "Ödeme tutarı geçersiz";
+// NES yüklemeye bu kaydın UUID'si yerine başka bir belgenin UUID'siyle yanıt verdi (ör. aynı
+// SourceAppRecordId'yi var olan belge saydı): yabancı belge bu kayda yazılmaz.
+const FOREIGN_DOCUMENT =
+  "NES farklı bir belge döndürdü; NES Portal'da kontrol edin";
 // İade tutarını karşılamış sayılan kayıtlar (bkz. fullyRefunded).
 const REFUND_COVERED = ["issued", "draft", "manual_issued", "refunded"];
 // Sorun bildiriminin yönergesi. Elle kesilmeli kayıtta NES'e yükleme yapılmışsa (uploaded_at)
@@ -217,7 +221,8 @@ export function createInvoicingWorker(
 
   /**
    * Ödeme işlenmeden önce tamamen iade edildi mi. Yaklaşık kural: iade kaydı hangi ödemenin
-   * iadesi olduğunu tutmaz. Rezervasyonun online (kart) iade toplamından, bu rezervasyonda
+   * iadesi olduğunu tutmaz. Rezervasyonun bu ödemeden sonraki (created_at >= payment_at; iade
+   * ödemesinden önce olamaz) online (kart) iadelerinin toplamından, bu rezervasyonda
    * faturalanmış (taslak, kesilmiş, elle kesilmiş) ya da daha önce iade edilmiş sayılmış
    * (refunded) kayıtların ödeme tutarları düşülür (0'ın altına inmez); kalan bu ödemeyi
    * karşılıyorsa ödeme iade edilmiş sayılır. Kısmi iadede ödemenin tamamı faturalanır (iade
@@ -227,7 +232,12 @@ export function createInvoicingWorker(
     const amount = rec.payment_amount;
     if (!Number.isSafeInteger(amount) || amount <= 0) return false;
     const refunded = r.ledger
-      .filter((p) => p.kind === "refund" && isOnline(p.method))
+      .filter(
+        (p) =>
+          p.kind === "refund" &&
+          isOnline(p.method) &&
+          p.created_at >= rec.payment_at,
+      )
       .reduce((n, p) => n + Number(p.amount), 0);
     if (refunded < amount) return false;
     const covered = (
@@ -495,17 +505,20 @@ export function createInvoicingWorker(
     try {
       const sent = await run.nes.upload(xml, {
         docType,
-        recordId: r.reference,
+        // Ödeme başına kimlik: NES aynı SourceAppRecordId'yi var olan belge sayabilir.
+        // Referans öneki NES Portal'da aramayı sağlar.
+        recordId: `${r.reference}-${String(rec.payment_id).slice(0, 8)}`,
         direct,
         ...(receiverAlias ? { receiverAlias } : {}),
         ...(senderAlias ? { senderAlias } : {}),
       });
+      if (String(sent.uuid).toLowerCase() !== String(rec.uuid).toLowerCase())
+        return manual(FOREIGN_DOCUMENT);
       // Direkt belgeyi NES sonradan imzalar; yoklama imzayı görünce kesinleşir.
       return {
         kind: direct ? "issued" : "draft",
         signed: direct ? false : null,
         number: sent.number,
-        uuid: sent.uuid,
         docType,
         issuedAt,
         billedTotal: amounts.payable,
@@ -633,7 +646,8 @@ export function createInvoicingWorker(
       set = {
         status: outcome.kind,
         doc_type: outcome.docType,
-        uuid: outcome.uuid || rec.uuid,
+        // Kaydın UUID'si deterministiktir; NES'in döndürdüğü yalnız eşleşiyorsa kabul edilir.
+        uuid: rec.uuid,
         number: outcome.number ?? null,
         signed: outcome.signed,
         billed_total: outcome.billedTotal,

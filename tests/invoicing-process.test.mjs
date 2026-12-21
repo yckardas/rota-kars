@@ -73,6 +73,8 @@ const lineTotals = (xml) =>
  */
 function fakeNes() {
   const docs = new Map(),
+    // Yüklenmiş belgelerin SourceAppRecordId'leri: NES aynı kimliği var olan belge sayar.
+    recordIds = new Set(),
     calls = [],
     once = {},
     always = {};
@@ -148,10 +150,11 @@ function fakeNes() {
           ],
         });
       const uuid = uuidOf(call.xml);
-      if (docs.has(uuid))
+      if (docs.has(uuid) || recordIds.has(call.form.SourceAppRecordId))
         return json(422, {
           errors: [{ code: "15", description: "RECORD_EXISTS" }],
         });
+      recordIds.add(call.form.SourceAppRecordId);
       const direct = call.form.IsDirectSend === "true",
         docType = upload[1] === "earchive" ? "earsiv" : "efatura";
       const doc = {
@@ -380,7 +383,11 @@ test("bireysel e-Arşiv test ortamında taslak yüklenir ve draft olur", async (
   assert.equal(up.auth, `Bearer ${KEY}`);
   assert.equal(up.form.IsDirectSend, "false");
   assert.equal(up.form.SourceApp, "RotaKars");
-  assert.equal(up.form.SourceAppRecordId, r.reference);
+  // NES'teki kayıt kimliği ödeme başınadır; referans önekiyle NES Portal'da aranabilir.
+  assert.equal(
+    up.form.SourceAppRecordId,
+    `${r.reference}-${cardOf(r).id.slice(0, 8)}`,
+  );
   assert.equal(up.form.ReceiverAlias, undefined);
   assert.equal(tag(up.xml, "cbc:ProfileID"), "EARSIVFATURA");
   // Belge numarası yerine NES'teki varsayılan seri öneki gider; numarayı NES verir.
@@ -652,7 +659,9 @@ test("mükellef şirket efatura yoluna etiketle gider; mükellef olmayan earsiv"
     1,
   );
   const uploadOf = (r) =>
-    nes.uploads().find((c) => c.form.SourceAppRecordId === r.reference);
+    nes
+      .uploads()
+      .find((c) => c.form.SourceAppRecordId.startsWith(r.reference + "-"));
 
   const e = uploadOf(registered);
   assert.equal(
@@ -889,6 +898,14 @@ test("iki kart ödemesi iki belge üretir: tutarlar ödemelerin, UUID'ler farkl�
     ["450.00", "1050.00"],
   );
   assert.equal(byUuid.size, 2);
+  // Aynı rezervasyonun iki belgesi ayrı SourceAppRecordId ile gider (NES aynısını reddeder).
+  assert.deepEqual(
+    nes
+      .uploads()
+      .map((c) => c.form.SourceAppRecordId)
+      .sort(),
+    payments.map((p) => `${r.reference}-${p.id.slice(0, 8)}`).sort(),
+  );
   const after = await records(r);
   assert.deepEqual(
     after.map((x) => [x.status, x.billed_total, x.uuid]),
@@ -1067,6 +1084,69 @@ test("tahsilat kaydı ya da rezervasyon silinen ödeme void olur, belge kesilmez
   assert.deepEqual(await s.invoicing.processBatch(), { processed: 0 });
 });
 
+test("ödemeden önceki iade ödemeyi iade edilmiş saymaz: geçişten önceki kapora iadesi sonraki kart ödemesini kapatmaz", async (t) => {
+  const { s, nes, book, pay, records, advance } = await setup(t);
+  // Kural öncesi (mod kapalı): 1.000 TL kart kaporası, 500 TL'si karta iade.
+  await s.invoicing.saveSettings({ mode: "off", vat: VAT }, OWNER);
+  advance(MINUTE);
+  const r = await book([1], { amount: 100000 });
+  advance(MINUTE);
+  await pay(r, 50000, { kind: "refund" });
+  advance(MINUTE);
+  await s.invoicing.saveSettings({ mode: "draft", vat: VAT }, OWNER);
+  advance(MINUTE);
+  // Geçişten sonra 400 TL kartla: faturalanır.
+  await pay(r, 40000);
+  const list = await records(r);
+  assert.deepEqual(
+    list.map((x) => [x.payment_amount, x.status]),
+    [[40000, "queued"]],
+  );
+  assert.deepEqual(await s.invoicing.processBatch(), { processed: 1 });
+  const [rec] = await records(r);
+  assert.equal(rec.status, "draft");
+  assert.equal(rec.billed_total, 40000);
+  assert.equal(tag(nes.uploads()[0].xml, "cbc:PayableAmount"), "400.00");
+});
+
+test("NES yüklemede başka bir UUID döndürürse kayıt manual olur, yabancı UUID yazılmaz", async (t) => {
+  const { s, nes, book, record, problems } = await setup(t);
+  const route = "POST /earchive/v1/uploads/document";
+  const r = await book([1]);
+  const own = invoiceUuid(cardOf(r).id, "test");
+  nes.on(route, async (real) => {
+    await real();
+    return json(200, {
+      uuid: "00000000-0000-4000-8000-000000000001",
+      documentNumber: "",
+    });
+  });
+  await s.invoicing.processBatch();
+  let rec = await record(r);
+  assert.equal(rec.status, "manual");
+  assert.equal(
+    rec.last_error,
+    "NES farklı bir belge döndürdü; NES Portal'da kontrol edin",
+  );
+  assert.equal(rec.uuid, own);
+  assert.equal(rec.billed_total, null);
+  assert.equal(rec.number, null);
+  assert.equal((await problems()).length, 1);
+  // Büyük/küçük harf farkı aynı belgedir.
+  const b = await book([2]);
+  nes.on(route, async (real, call) => {
+    await real();
+    return json(200, {
+      uuid: uuidOf(call.xml).toUpperCase(),
+      documentNumber: "",
+    });
+  });
+  await s.invoicing.processBatch();
+  rec = await record(b);
+  assert.equal(rec.status, "draft");
+  assert.equal(rec.uuid, invoiceUuid(cardOf(b).id, "test"));
+});
+
 test("eski (rezervasyon başı, payment_id'siz) kuyruk kaydı hiç işlenmez", async (t) => {
   const { s, nes, book, now } = await setup(t);
   const r = await book([1], { method: "cash" });
@@ -1222,7 +1302,9 @@ test("siteden kartla ödenen rezervasyonda her belge internet satışı ve kendi
   const panel = await book([1]);
   await s.invoicing.processBatch();
   const xmlOf = (r) =>
-    nes.uploads().find((c) => c.form.SourceAppRecordId === r.reference).xml;
+    nes
+      .uploads()
+      .find((c) => c.form.SourceAppRecordId.startsWith(r.reference + "-")).xml;
   const ref = (xml, code) =>
     new RegExp(
       `<cac:AdditionalDocumentReference><cbc:ID>([^<]*)</cbc:ID><cbc:IssueDate>[^<]*</cbc:IssueDate><cbc:DocumentTypeCode>${code}</cbc:DocumentTypeCode>`,
@@ -1254,7 +1336,9 @@ test("siteden kartla ödenen rezervasyonda her belge internet satışı ve kendi
   assert.equal(tag(deposit, "cbc:PayableAmount"), "450.00");
   // Havaleyle ödenen site rezervasyonu faturalanmaz.
   assert.ok(
-    !nes.uploads().some((c) => c.form.SourceAppRecordId === eft.reference),
+    !nes
+      .uploads()
+      .some((c) => c.form.SourceAppRecordId.startsWith(eft.reference + "-")),
   );
   const agency = xmlOf(panel);
   assert.doesNotMatch(agency, /<cac:Delivery>/);
