@@ -101,6 +101,9 @@ test("roles: guide sees reports and check-in only, operations cannot manage user
   const guide = await login({ email: "guide@rotakars.test", password: "guide-parolasi-123" });
   assert.equal((await call("/admin/reservations", { cookie: ops })).status, 200);
   assert.equal((await call("/admin/users", { cookie: ops })).status, 403);
+  // Toplu Excel yolcu listesi (kimlik numaraları tam): operasyon indirir, rehber indiremez.
+  assert.equal((await call("/admin/passengers.xlsx", { cookie: ops })).status, 200);
+  assert.equal((await call("/admin/passengers.xlsx", { cookie: guide })).status, 403);
   assert.equal((await call("/admin/audit", { cookie: ops })).status, 403);
   assert.equal((await call("/admin/reservations", { cookie: guide })).status, 403);
   assert.equal((await call("/admin/dashboard", { cookie: guide })).status, 403);
@@ -142,12 +145,14 @@ test("audit log records who changed what and passenger list exports", async (t) 
   const owner = await createOwner();
   const [d] = await store.listDepartures("ani-cildir");
   assert.equal((await call(`/admin/departures/${d.id}/passengers.csv`, { cookie: owner })).status, 200);
+  assert.equal((await call(`/admin/passengers.xlsx`, { cookie: owner })).status, 200);
   await call("/admin/users", { body: { email: "x@rotakars.test", name: "Rehber Xavier", role: "guide", password: "x-parolasi-123456" }, cookie: owner });
   await new Promise((r) => setTimeout(r, 50));
   const log = (await call("/admin/audit", { cookie: owner })).json;
   assert.ok(log.some((e) => e.action === "owner_created"));
   assert.ok(log.some((e) => e.action === "user_created" && e.details.target === "x@rotakars.test" && e.admin_email === OWNER.email));
   assert.ok(log.some((e) => e.action === "export" && /passengers\.csv/.test(e.details.path)));
+  assert.ok(log.some((e) => e.action === "export" && /passengers\.xlsx/.test(e.details.path)));
   assert.ok(log.every((e) => !("ip" in e)), "raw IP is not stored");
 });
 test("operations cannot reach owner-only routes with case, trailing-slash or double-slash tricks", async (t) => {

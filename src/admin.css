@@ -1206,6 +1206,17 @@
 .rk-admin .modal .cancel-dialog {
   padding: 18px 22px 22px;
 }
+/* Toplu Excel yolcu listesi penceresi */
+.rk-admin .passenger-export > * + * {
+  margin-top: 14px;
+}
+.rk-admin .passenger-export > p {
+  margin: 0;
+}
+.rk-admin .passenger-export .desk-toolbar,
+.rk-admin .passenger-export .desk-toolbar-actions {
+  margin-bottom: 0;
+}
 .rk-admin .cancel-dialog .choice-row {
   display: grid;
   grid-template-columns: 1fr;
