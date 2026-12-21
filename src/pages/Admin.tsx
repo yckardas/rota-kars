@@ -73,6 +73,7 @@ import {
   type AdminMe,
   type AdminRole,
 } from "../components/admin/AdminAuth";
+import { ServiceDesk } from "../components/admin/ServiceDesk";
 import {
   UserManager,
   AuditLog,
@@ -85,6 +86,7 @@ const ALL_TABS = [
   ["overview", "Özet", LayoutDashboard, "Operasyon"],
   ["reservations", "Rezervasyonlar", Ticket, "Operasyon"],
   ["departures", "Sefer planı", CalendarDays, "Operasyon"],
+  ["services", "Transfer ve özel işler", CarFront, "Operasyon"],
   ["daily", "Günlük operasyon", ClipboardCheck, "Operasyon"],
   ["passengers", "Yolcu listeleri", FileSpreadsheet, "Operasyon"],
   ["requests", "Gelen talepler", Inbox, "Operasyon"],
@@ -544,6 +546,14 @@ function AdminPanel({
             catalog={catalog}
             startCreating={Boolean(nav.create)}
             openId={nav.ref || ""}
+            onReservation={(ref) => pick("reservations", { ref })}
+          />
+        )}
+        {tab === "services" && (
+          <ServiceDesk
+            key={key("services")}
+            catalog={catalog}
+            startCreating={Boolean(nav.create)}
             onReservation={(ref) => pick("reservations", { ref })}
           />
         )}

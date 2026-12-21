@@ -263,6 +263,8 @@ test("açma: tam ödemeli özel transfer kayda, e-postaya ve panel listesine dü
     vehicle: body.vehicle,
     endDate: null,
     endTime: null,
+    reminderDays: 3,
+    externalCost: 0,
   });
   // Özel iş koltuk tutmaz: 24 saat kuralına girmez, başlangıç anında düşer.
   assert.equal(created.expires_at, now() + 72 * HOUR);
@@ -1511,4 +1513,102 @@ test("Özet: bugünkü özel işler 'Bugün kalkan seferler'de, başka günün i
   );
   assert.equal(overview.json.todayServices[0].type, "Özel transfer");
   assert.equal(overview.json.todayServices[0].time, at(now(), 3).time);
+});
+
+test("ekip bildirimi: özel işten seçilen gün kadar önce bir kez; geç açılan işe ve 0'a gitmez, tarih değişince yeniden", async (t) => {
+  const { call, store, now, tick, login } = await fixture(t);
+  const sent = [];
+  store.push.notifyAdmins = async (m) => {
+    sent.push(m);
+    return { sent: 1 };
+  };
+  // 73 saat sonra başlayan iş: varsayılan 3 gün → bildirim bir saat sonra.
+  const soon = await create(call, job(now(), { startDate: at(now(), 73).date, startTime: at(now(), 73).time }));
+  assert.equal(soon.custom_job.reminderDays, 3);
+  // İki gün sonraki işe 3 günlük hatırlatma: hatırlatma anı kayıttan önce, gitmez.
+  await create(call, job(now(), { name: "Geç Açılan", startDate: at(now(), 48).date, startTime: at(now(), 48).time }));
+  // Bildirimsiz iş.
+  await create(call, job(now(), { name: "Bildirimsiz", reminderDays: 0, startDate: at(now(), 73).date, startTime: at(now(), 73).time }));
+  // 1 gün önce bildirilecek iş: 72 saat sonra başlar, bildirim 48 saat sonra.
+  const oneDay = await create(call, job(now(), { name: "Bir Gün", reminderDays: 1 }));
+  assert.equal(oneDay.custom_job.reminderDays, 1);
+  // Geçersiz seçenek reddedilir.
+  assert.equal((await call("/admin/custom-jobs", job(now(), { reminderDays: 6 }))).status, 400);
+
+  assert.equal(await store.serviceReminders.run(), 0);
+  tick(HOUR);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].kind, "service_reminder");
+  assert.match(sent[0].title, /^3 gün sonra: Özel transfer · \d\d\.\d\d\.\d{4} \d\d:\d\d$/);
+  assert.match(sent[0].body, /Kars Harakani Havalimanı → Ani Ören Yeri · 3 kişi · VIP Vito, şoförlü · Ayşe Yılmaz · Onay bekliyor/);
+  assert.equal(sent[0].url, "/yonetim?sekme=reservations&ref=" + soon.reference);
+  // Aynı hatırlatma ikinci kez gitmez.
+  assert.equal(await store.serviceReminders.run(), 0);
+
+  // 1 günlük iş: başlangıçtan 24 saat önce (açılıştan 48 saat sonra).
+  tick(46 * HOUR);
+  assert.equal(await store.serviceReminders.run(), 0);
+  tick(HOUR);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.match(sent.at(-1).title, /^Yarın: Özel transfer/);
+  assert.match(sent.at(-1).body, /Bir Gün/);
+
+  // Saat değişirse yeni zaman için yeniden hatırlatılır (düzenleme gün alanını korur).
+  await login();
+  const edited = await call(`/admin/custom-jobs/${oneDay.reference}`, {
+    ...job(START, { name: "Bir Gün" }),
+    startDate: at(now(), 23).date,
+    startTime: at(now(), 23).time,
+    reminderDays: undefined,
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.json));
+  assert.equal(edited.json.reservation.custom_job.reminderDays, 1);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.equal(sent.length, 3);
+  assert.ok(!sent.some((m) => /Geç Açılan|Bildirimsiz/.test(m.body)));
+
+  // Sefer planı satırı bildirim gününü taşır.
+  const rows = (await call(`/admin/services?from=${at(now(), 0).date}&to=${at(now(), 30).date}`)).json;
+  assert.equal(rows.find((x) => x.reference === oneDay.reference).reminderDays, 1);
+});
+
+test("dış transfer: verilen tutar müşterinin toplamını değiştirmez, cirodan düşer, Finans'ta ayrıca yazar", async (t) => {
+  const { call, now } = await fixture(t);
+  // 3.500 TL'lik iş 2.000 TL'ye dış transfere verildi; 1.000 TL tahsil edildi.
+  const created = await create(
+    call,
+    job(now(), { externalCost: 200000, payment: { amount: 100000, method: "cash" } }),
+  );
+  assert.equal(created.total, 350000);
+  assert.equal(created.balance_due, 250000, "müşterinin borcu toplam üzerinden");
+  assert.equal(created.custom_job.externalCost, 200000);
+  // Dış transfersiz ikinci iş: ciroya tamamı girer.
+  await create(call, job(now(), { name: "Kendi Aracımız" }));
+  // Fiyatı aşan dış transfer tutarı reddedilir.
+  const over = await call("/admin/custom-jobs", job(now(), { externalCost: 350001 }));
+  assert.equal(over.status, 400);
+
+  const day = at(now(), 72).date;
+  const f = (await call(`/admin/finance?from=${day}&to=${day}`)).json;
+  assert.equal(f.summary.revenue, 350000 - 200000 + 350000);
+  assert.equal(f.summary.externalTransfer, 200000);
+  assert.equal(f.summary.externalTransferCount, 1);
+  const row = f.byTour.find((x) => x.tourId === "custom");
+  assert.equal(row.revenue, 500000);
+  assert.equal(row.external, 200000);
+  assert.equal(f.series.reduce((n, x) => n + x.revenue, 0), 500000);
+  const month = (await call(`/admin/reports/month?month=${day.slice(0, 7)}`)).json;
+  assert.equal(month.totals.revenue, 500000);
+  assert.equal(month.totals.externalTransfer, 200000);
+
+  // Düzenlemede gönderilmezse korunur; 0 ile kaldırılır.
+  const body = job(START);
+  delete body.externalCost;
+  const kept = await call(`/admin/custom-jobs/${created.reference}`, body);
+  assert.equal(kept.status, 200, JSON.stringify(kept.json));
+  assert.equal(kept.json.reservation.custom_job.externalCost, 200000);
+  const cleared = await call(`/admin/custom-jobs/${created.reference}`, { ...body, externalCost: 0 });
+  assert.equal(cleared.json.reservation.custom_job.externalCost, 0);
+  assert.equal((await call(`/admin/finance?from=${day}&to=${day}`)).json.summary.revenue, 700000);
 });

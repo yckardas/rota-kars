@@ -255,7 +255,13 @@ export type ServiceJob = {
   // Rehbere gönderilmez.
   balanceDue?: number;
   checkedIn: boolean;
+  // Özel işte ekip bildirimi (gün önce; 0 = yok); online transferde null (genel ayar geçerli).
+  reminderDays?: number | null;
 };
+// Ekip bildirimi seçenekleri (server/custom-job.mjs REMINDER_DAY_OPTIONS ile aynı).
+export const REMINDER_DAY_OPTIONS = [0, 1, 2, 3, 4, 5, 7, 10, 14];
+export const reminderLabel = (days: number) =>
+  days === 0 ? "Bildirim yok" : days === 1 ? "1 gün önce" : `${days} gün önce`;
 // "closed": satışa kapalı koltuk; yalnız panelde gelir (müşteriye "occupied").
 export type Seat = { number: number; status: "occupied" | "available" | "closed" };
 export type Hold = { token: string; seats: number[]; expiresAt: number };
@@ -375,6 +381,10 @@ export type Reservation = {
     vehicle?: string | null;
     endDate?: string | null;
     endTime?: string | null;
+    // Ekip bildirimi: işten kaç gün önce (0 = yok).
+    reminderDays?: number;
+    // Dış transfere verilen tutar (kuruş; 0 = yok). Ciroya girmez.
+    externalCost?: number;
   };
   // Tura sonradan eklenen ek hizmetler (kimin eklediği müşteriye gelmez) ve sunucunun
   // yazdığı satırlar ("(iptalde iade edilmez)" ibaresi dahil).

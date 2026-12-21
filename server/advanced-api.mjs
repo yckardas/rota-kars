@@ -602,6 +602,17 @@ export function attachAdvancedApi(
       r.json(await store.workflow.services({ from, to }));
     }),
   );
+  // Online transferin ekip bildirimi (işten kaç gün önce; özel işte süre işin kendisindedir).
+  app.get(
+    "/api/admin/service-reminders",
+    requireAdmin,
+    route(async (_q, r) => r.json(await store.serviceReminders.settings())),
+  );
+  app.post(
+    "/api/admin/service-reminders",
+    requireAdmin,
+    route(async (q, r) => r.json(await store.serviceReminders.saveSettings(q.body || {}))),
+  );
   const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Ay YYYY-AA biçiminde olmalı.");
   app.get(
     "/api/admin/reports/month",

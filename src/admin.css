@@ -2406,6 +2406,35 @@
   color: var(--muted);
   font-weight: 600;
 }
+.rk-admin .service-jobs .service-reminder {
+  color: var(--ochre);
+}
+.rk-admin .external-transfer {
+  display: grid;
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.rk-admin .external-transfer .field {
+  max-width: 320px;
+}
+.rk-admin .service-settings {
+  margin-top: 28px;
+  padding: 16px 18px;
+  border: 1px solid var(--mortar-soft);
+  border-radius: 6px;
+  background: var(--surface);
+  max-width: 560px;
+}
+.rk-admin .service-settings h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  font-size: 1rem;
+}
+.rk-admin .service-settings .field {
+  max-width: 260px;
+}
 .rk-admin .service-jobs td .text-link {
   display: block;
   margin-top: 4px;
