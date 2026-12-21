@@ -715,3 +715,32 @@ test("VakıfBank simülatörü: transfer kartla ödenir, onaylanır; iptalde tut
   assert.equal(cancelled.json.reservation.status, "cancelled");
   assert.equal((await store.workflow.get(paid.reference)).net_paid, 0);
 });
+
+test("operasyon: gidiş-dönüş online transferin her bacağı kendi gününde ayrı satır", async (t) => {
+  const { call, enable, now } = await fixture(t);
+  await enable();
+  const both = {
+    direction: "both",
+    arrival: legAt(now() + 48 * HOUR),
+    departure: legAt(now() + 120 * HOUR, "TK2735"),
+    pax: 3,
+  };
+  const created = await call("/transfers/reservations", booking(now(), both));
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const ref = created.json.reference;
+  const first = (await call(`/admin/reports?date=${both.arrival.date}`)).json.services;
+  assert.equal(first.length, 1);
+  assert.equal(first[0].reference, ref);
+  assert.equal(first[0].id, `${ref}:arrival`);
+  assert.equal(first[0].type, "Online transfer");
+  assert.equal(first[0].time, both.arrival.time);
+  assert.equal(first[0].route, "Kars Harakani Havalimanı → Kars Otel, Faikbey Cad. · uçuş TK2734");
+  const second = (await call(`/admin/reports?date=${both.departure.date}`)).json.services;
+  assert.equal(second.length, 1);
+  assert.equal(second[0].id, `${ref}:departure`);
+  assert.equal(second[0].route, "Kars Otel, Faikbey Cad. → Kars Harakani Havalimanı · uçuş TK2735");
+  const plan = (
+    await call(`/admin/services?from=${both.arrival.date}&to=${both.departure.date}`)
+  ).json;
+  assert.deepEqual(plan.map((x) => x.id), [`${ref}:arrival`, `${ref}:departure`]);
+});

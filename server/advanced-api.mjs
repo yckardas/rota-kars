@@ -585,8 +585,21 @@ export function attachAdvancedApi(
       if (q.admin?.role === "guide") {
         delete rep.netCollected;
         delete rep.refunded;
+        for (const x of rep.services) delete x.balanceDue;
       }
       r.json(rep);
+    }),
+  );
+  // Sefer planı: seferi olmayan işler (panelden özel iş, online transfer); en fazla iki yıllık aralık.
+  app.get(
+    "/api/admin/services",
+    requireAdmin,
+    route(async (q, r) => {
+      const { from, to } = z.object({ from: ymd, to: ymd }).parse(q.query);
+      const days = (Date.parse(to) - Date.parse(from)) / 86400000;
+      if (days < 0) throw new AppError(400, "Bitiş, başlangıçtan önce olamaz.");
+      if (days > 731) throw new AppError(400, "En fazla iki yıllık aralık seçilebilir.");
+      r.json(await store.workflow.services({ from, to }));
     }),
   );
   const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Ay YYYY-AA biçiminde olmalı.");

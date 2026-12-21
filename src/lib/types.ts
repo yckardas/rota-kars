@@ -232,6 +232,28 @@ export type Departure = {
   mode?: "demand" | "online";
   demand?: boolean;
 };
+// Seferi olmayan iş satırı (panelden özel iş, online transferin bir bacağı): günlük operasyon
+// ve sefer planı için (server/workflow.mjs services).
+export type ServiceJob = {
+  id: string;
+  reference: string;
+  kind: "custom" | "transfer";
+  type: string;
+  title: string;
+  date: string;
+  time: string;
+  endDate: string | null;
+  endTime: string | null;
+  route: string;
+  vehicle: string;
+  pax: number;
+  name: string;
+  phone: string;
+  status: string;
+  // Rehbere gönderilmez.
+  balanceDue?: number;
+  checkedIn: boolean;
+};
 // "closed": satışa kapalı koltuk; yalnız panelde gelir (müşteriye "occupied").
 export type Seat = { number: number; status: "occupied" | "available" | "closed" };
 export type Hold = { token: string; seats: number[]; expiresAt: number };

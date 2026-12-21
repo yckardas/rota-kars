@@ -1402,3 +1402,95 @@ test("düzenleme e-postası: tarih, saat, güzergâh, fiyat değişince müşter
     3,
   );
 });
+
+test("operasyon: özel işler günlük operasyonda ve sefer planı ucunda; çok günlü iş her güne düşer", async (t) => {
+  const { call, store, now } = await fixture(t);
+  const transfer = await create(
+    call,
+    job(now(), { payment: { amount: 350000, method: "cash" }, confirm: true }),
+  );
+  const day = at(now(), 72).date;
+  // Kiralık araç: başlangıçtan iki gün sonra biter; onaysız ve ödenmemiş.
+  const end = at(now(), 72 + 48).date;
+  const rental = await create(
+    call,
+    job(now(), {
+      type: "vehicle_rental",
+      title: "Şoförlü minibüs, üç gün",
+      destination: "",
+      endDate: end,
+      endTime: "18:00",
+      pax: 8,
+      vehicle: "",
+      name: "Mehmet Kaya",
+    }),
+  );
+  // İptal edilen iş listelenmez.
+  const cancelled = await create(call, job(now(), { name: "İptal Edilen" }));
+  await store.db.update(
+    "reservations",
+    { reference: cancelled.reference },
+    { status: "cancelled" },
+  );
+
+  const report = await call(`/admin/reports?date=${day}`);
+  assert.equal(report.status, 200, JSON.stringify(report.json));
+  assert.deepEqual(
+    report.json.services.map((x) => x.reference).sort(),
+    [transfer.reference, rental.reference].sort(),
+  );
+  const row = report.json.services.find((x) => x.reference === transfer.reference);
+  assert.equal(row.type, "Özel transfer");
+  assert.equal(row.title, "Havalimanı → Ani Ören Yeri, bekleme dahil");
+  assert.equal(row.route, "Kars Harakani Havalimanı → Ani Ören Yeri");
+  assert.equal(row.vehicle, "VIP Vito, şoförlü");
+  assert.equal(row.pax, 3);
+  assert.equal(row.status, "confirmed");
+  assert.equal(row.balanceDue, 0);
+  assert.equal(row.date, day);
+  assert.equal(row.time, at(now(), 72).time);
+  // Misafir sayısı koltuksuz kayıtta kişi sayısıdır (iptal hariç).
+  assert.equal(report.json.guests, 3 + 8);
+
+  // Çok günlü iş bitiş gününde de görünür; özel transfer yalnız kendi gününde.
+  const last = (await call(`/admin/reports?date=${end}`)).json.services;
+  assert.deepEqual(last.map((x) => x.reference), [rental.reference]);
+  assert.equal(last[0].type, "Kiralık araç");
+  assert.equal(last[0].endDate, end);
+  assert.equal(last[0].endTime, "18:00");
+  assert.equal(last[0].status, "pending_agency");
+  assert.equal(last[0].balanceDue, 350000);
+  const before = at(now(), 24).date;
+  assert.deepEqual((await call(`/admin/reports?date=${before}`)).json.services, []);
+
+  // Sefer planı ucu: aralığa giren işler, saate göre sıralı.
+  const plan = await call(`/admin/services?from=${before}&to=${end}`);
+  assert.equal(plan.status, 200, JSON.stringify(plan.json));
+  assert.deepEqual(
+    plan.json.map((x) => x.reference).sort(),
+    [transfer.reference, rental.reference].sort(),
+  );
+  assert.equal((await call(`/admin/services?from=${end}&to=${before}`)).status, 400);
+  assert.equal((await call(`/admin/services?from=2026-01-01&to=2029-01-01`)).status, 400);
+
+  // Rehber işi görür, kalan tutarı görmez.
+  assert.equal(
+    (
+      await call("/admin/users", {
+        email: "rehber@rotakars.test",
+        password: "rehber-parolasi-2026",
+        name: "Rehber",
+        role: "guide",
+      })
+    ).status,
+    201,
+  );
+  assert.equal(
+    (await call("/admin/login", { email: "rehber@rotakars.test", password: "rehber-parolasi-2026" })).status,
+    200,
+  );
+  const guide = (await call(`/admin/reports?date=${day}`)).json;
+  assert.equal(guide.services.length, 2);
+  assert.ok(guide.services.every((x) => !("balanceDue" in x)));
+  assert.equal((await call(`/admin/services?from=${before}&to=${end}`)).status, 403);
+});

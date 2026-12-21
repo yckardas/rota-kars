@@ -42,7 +42,7 @@ const POINT_EN = {
   bus: "Kars Bus Terminal",
   train: "Kars Railway Station",
 };
-const pointLabel = (id) =>
+export const pointLabel = (id) =>
   TRANSFER_POINTS.find((p) => p.id === id)?.label || id;
 
 // Şemalar ilk kullanımda kurulur: transfer.mjs ↔ store.mjs döngüsel içe aktarımında bu

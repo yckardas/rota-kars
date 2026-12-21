@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { groupSizes, soldSeats, vehicleTag } from "./vehicleGroup";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { today, type Catalog, type Departure } from "../../lib/types";
+import { CarFront, ChevronLeft, ChevronRight } from "lucide-react";
+import { today, type Catalog, type Departure, type ServiceJob } from "../../lib/types";
+import { serviceWhen } from "./ServiceJobs";
 
 const MONTHS = ["Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık"];
 const DAYS = ["Pzt", "Sal", "Çar", "Per", "Cum", "Cmt", "Paz"];
@@ -13,15 +14,33 @@ const COLORS = [
 ];
 const ymd = (y: number, m: number, d: number) => `${y}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
 
-// Seferlerin ay takvimi: her günde saat, tur ve boş koltuk; dokununca düzenleme.
+// Gün listesi: başlangıcından bitişine (en fazla 31 gün) her güne düşen özel iş.
+const spanDays = (j: ServiceJob) => {
+  const out = [j.date],
+    end = j.endDate && j.endDate > j.date ? j.endDate : j.date;
+  for (let t = Date.parse(j.date + "T12:00:00Z") + 86400000; out.length < 31; t += 86400000) {
+    const d = new Date(t).toISOString().slice(0, 10);
+    if (d > end) break;
+    out.push(d);
+  }
+  return out;
+};
+
+// Seferlerin ay takvimi: her günde saat, tur ve boş koltuk; dokununca düzenleme. Seferi olmayan
+// işler (özel transfer, kiralık araç, online transfer) aynı günde ayrı çiple görünür; dokununca
+// rezervasyon açılır.
 export function DepartureCalendar({
   items,
+  services = [],
   catalog,
   onPick,
+  onService,
 }: {
   items: Departure[];
+  services?: ServiceJob[];
   catalog: Catalog;
   onPick: (d: Departure) => void;
+  onService?: (reference: string) => void;
 }) {
   const now = today(),
     [cursor, setCursor] = useState(() => ({ y: Number(now.slice(0, 4)), m: Number(now.slice(5, 7)) - 1 }));
@@ -32,6 +51,11 @@ export function DepartureCalendar({
       list.sort((a, b) => a.start_time.localeCompare(b.start_time) || (a.vehicle_no || 1) - (b.vehicle_no || 1));
     return map;
   }, [items]);
+  const jobsByDate = useMemo(() => {
+    const map = new Map<string, ServiceJob[]>();
+    for (const j of services) for (const d of spanDays(j)) map.set(d, [...(map.get(d) || []), j]);
+    return map;
+  }, [services]);
   const sizes = useMemo(() => groupSizes(items), [items]);
   const first = new Date(Date.UTC(cursor.y, cursor.m, 1)),
     offset = (first.getUTCDay() + 6) % 7,
@@ -67,7 +91,8 @@ export function DepartureCalendar({
         {cells.map((day, i) => {
           if (!day) return <span key={"e" + i} className="calendar-cell empty" />;
           const date = ymd(cursor.y, cursor.m, day),
-            list = byDate.get(date) || [];
+            list = byDate.get(date) || [],
+            jobs = jobsByDate.get(date) || [];
           return (
             <div key={date} className={"calendar-cell" + (date === now ? " today" : "") + (date < now ? " past" : "")} role="gridcell">
               <span className="calendar-day">{day}</span>
@@ -95,6 +120,25 @@ export function DepartureCalendar({
                   </span>
                 </button>
               ))}
+              {jobs.map((j) => (
+                <button
+                  key={j.id}
+                  type="button"
+                  className={"calendar-chip service-chip" + (j.status === "pending_agency" ? " pending" : "")}
+                  onClick={onService ? () => onService(j.reference) : undefined}
+                  disabled={!onService}
+                  title={`${j.type}${j.title ? " · " + j.title : ""} · ${serviceWhen(j, true)} · ${j.pax} kişi · ${j.name}${j.status === "pending_agency" ? " · onay bekliyor" : ""}`}
+                >
+                  <span className="chip-line">
+                    <CarFront size={12} aria-hidden="true" className="service-icon" />
+                    <strong>{j.date === date ? j.time : "…"}</strong> <span className="chip-name">{j.type}</span>
+                    {j.status === "pending_agency" && <span className="chip-vehicle chip-pending">Onaysız</span>}
+                  </span>
+                  <span className="chip-service">
+                    {j.pax} kişi · {j.name}
+                  </span>
+                </button>
+              ))}
             </div>
           );
         })}
@@ -112,6 +156,11 @@ export function DepartureCalendar({
         <li>
           <strong className="legend-full">Dolu</strong> boş koltuk kalmadı
         </li>
+        {services.length > 0 && (
+          <li>
+            <CarFront size={12} aria-hidden="true" /> özel transfer, kiralık araç ve online transfer; dokununca rezervasyon açılır
+          </li>
+        )}
         <li>Soluk günler geçmiş tarihtir.</li>
       </ul>
       <ul className="calendar-legend">

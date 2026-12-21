@@ -536,10 +536,23 @@ function AdminPanel({
           />
         )}
         {tab === "departures" && (
-          <DepartureManager key={key("dep")} catalog={catalog} startCreating={Boolean(nav.create)} openId={nav.ref || ""} />
+          <DepartureManager
+            key={key("dep")}
+            catalog={catalog}
+            startCreating={Boolean(nav.create)}
+            openId={nav.ref || ""}
+            onReservation={(ref) => pick("reservations", { ref })}
+          />
         )}
         {tab === "campaigns" && <CampaignManager key={key("camp")} catalog={catalog} />}
-        {tab === "daily" && <DailyReport key={key("daily")} catalog={catalog} guide={me.user.role === "guide"} />}
+        {tab === "daily" && (
+          <DailyReport
+            key={key("daily")}
+            catalog={catalog}
+            guide={me.user.role === "guide"}
+            onReservation={me.user.role === "guide" ? undefined : (ref) => pick("reservations", { ref })}
+          />
+        )}
         {tab === "finance" && <FinancePanel key={key("fin")} onReservation={(ref) => pick("reservations", { ref })} />}
         {tab === "reports" && <MonthReport key={key("rep")} />}
         {tab === "notifications" && <NotificationManager key={key("notif")} />}

@@ -14,8 +14,8 @@ import {
   preInfoText,
   serviceFor,
 } from "./legal.mjs";
-import { pickupOf, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
-import { customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
+import { pickupOf, pointLabel, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
+import { CUSTOM_JOB_TYPES, customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
 import { countryName } from "./passenger-id.mjs";
 import { openInvoiceInfo } from "./invoice-info.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
@@ -1779,9 +1779,85 @@ export async function createWorkflow(
         );
       }
     },
+    // Seferi olmayan işler (panelden özel iş ve online transfer) operasyon günü ve sefer planı
+    // için satır satır: tarih aralığına (iki uç dahil) giren her hizmet. Online transferde her
+    // bacak (geliş / dönüş) kendi gününde ayrı satırdır; birden çok güne yayılan özel iş (ör.
+    // kiralık araç) başlangıcından bitişine her güne düşer. İptal ve süresi dolmuş kayıt yazılmaz.
+    async services({ from, to }) {
+      const live = { $in: ["pending_agency", "confirmed", "completed", "no_show"] },
+        found = await db.find(
+          "reservations",
+          {
+            status: live,
+            $or: [
+              {
+                kind: "custom",
+                service_date: { $lte: to },
+                $or: [{ service_date: { $gte: from } }, { "custom_job.endDate": { $gte: from } }],
+              },
+              {
+                kind: "transfer",
+                "transfer_booking.legs": { $elemMatch: { date: { $gte: from, $lte: to } } },
+              },
+            ],
+          },
+          { projection: { reference: 1 } },
+        ),
+        rows = [];
+      for (const { reference } of found) {
+        const r = await api.get(reference, { fresh: false }),
+          base = {
+            reference: r.reference,
+            kind: r.kind,
+            pax: r.pax || 0,
+            name: r.name,
+            phone: r.phone,
+            status: r.status,
+            balanceDue: r.balance_due,
+            checkedIn: Boolean(r.checked_in_at),
+          };
+        if (r.kind === "custom") {
+          const job = r.custom_job || {};
+          rows.push({
+            ...base,
+            id: r.reference,
+            type: CUSTOM_JOB_TYPES[job.type] || "Özel iş",
+            title: job.title || "",
+            date: r.service_date,
+            time: r.service_time,
+            endDate: job.endDate || null,
+            endTime: job.endTime || null,
+            route: job.destination ? `${job.pickup} → ${job.destination}` : job.pickup || "",
+            vehicle: job.vehicle || "",
+          });
+          continue;
+        }
+        const b = r.transfer_booking || {};
+        for (const l of b.legs || []) {
+          if (l.date < from || l.date > to) continue;
+          const point = pointLabel(b.point);
+          rows.push({
+            ...base,
+            id: `${r.reference}:${l.type}`,
+            type: "Online transfer",
+            title: transferTitle(b).replace(/^VIP transfer · /, "") + (l.type === "arrival" ? " · geliş" : " · dönüş"),
+            date: l.date,
+            time: l.time,
+            endDate: null,
+            endTime: null,
+            route:
+              (l.type === "arrival" ? `${point} → ${b.address}` : `${b.address} → ${point}`) +
+              (l.flight ? ` · ${b.point === "airport" ? "uçuş" : "sefer"} ${l.flight}` : ""),
+            vehicle: b.bags ? `${b.bags} bagaj` : "",
+          });
+        }
+      }
+      return rows.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.id.localeCompare(b.id));
+    },
     async report(date) {
       const ds = await departures.list({ date }),
-        rs = await api.list({ date, all: true });
+        rs = await api.list({ date, all: true }),
+        services = await api.services({ from: date, to: date });
       return {
         date,
         departures: ds.map((d) => ({
@@ -1803,10 +1879,13 @@ export async function createWorkflow(
             )
             .reduce((n, r) => n + boardedSeats(r).length, 0),
         })),
+        // Seferi olmayan işler (özel transfer, kiralık araç, online transfer) ayrı listelenir.
+        services,
         reservations: rs.length,
+        // Koltuksuz kayıtta (özel iş, online transfer) misafir sayısı kişi sayısıdır.
         guests: rs
           .filter((r) => !["cancelled", "expired"].includes(r.status))
-          .reduce((n, r) => n + r.seats.length, 0),
+          .reduce((n, r) => n + (isService(r) ? r.pax || 0 : r.seats.length), 0),
         netCollected: rs.reduce((n, r) => n + r.net_paid, 0),
         refunded: rs.reduce((n, r) => n + r.refunded_total, 0),
       };
