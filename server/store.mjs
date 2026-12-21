@@ -69,6 +69,8 @@ export async function openStore(
   const db = await connectDatabase({ path, env });
   await Promise.all([
     db.index("departures", { tour_id: 1, date: 1 }),
+    // Rezervasyonun aracı: gruptaki araç sayısı (bkz. workflow parse).
+    db.index("departures", { group_id: 1 }),
     db.index("member_companions", { member_id: 1 }),
     db.index("holds", { expires_at: 1 }),
     db.index("seat_locks", { owner: 1 }),

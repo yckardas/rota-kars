@@ -29,7 +29,7 @@ import { PassengerIdFields, detailFrom, draftFrom, idProblem, type IdDraft } fro
 import { useFeedback } from "./admin/feedback";
 import { SeatCourse } from "./admin/SeatCourse";
 import { ClosedSeats } from "./admin/ClosedSeats";
-import { groupSizes, groupedOrder, soldSeats, vehicleTag } from "./admin/vehicleGroup";
+import { bookingVehicle, groupSizes, groupedOrder, soldSeats, vehicleTag } from "./admin/vehicleGroup";
 import { Modal } from "./Modal";
 import { downloadCsv } from "../lib/csv";
 import { telHref, waNumber } from "../lib/phone";
@@ -984,6 +984,7 @@ export function ReservationManager({
         "Tur",
         "Tarih",
         "Saat",
+        "Araç",
         "Koltuk",
         "Müşteri",
         "Telefon",
@@ -1003,6 +1004,7 @@ export function ReservationManager({
         serviceName(r),
         r.date,
         r.start_time,
+        bookingVehicle(r),
         r.kind === "transfer" || r.kind === "custom" ? `${r.pax} kişi` : r.seats.join(" "),
         r.name,
         r.phone,
@@ -1191,7 +1193,10 @@ export function ReservationManager({
                       <small>
                         {dateLabel(r.date)} · {r.start_time}
                       </small>
-                      <small>Koltuk: {r.seats.join(", ")}</small>
+                      <small>
+                        {bookingVehicle(r) && <strong className="vehicle-tag">{bookingVehicle(r)} · </strong>}
+                        Koltuk: {r.seats.join(", ")}
+                      </small>
                       {Boolean(r.extras?.length) && <small>Ek hizmet: {r.extras!.length} kalem</small>}
                     </td>
                   )}
@@ -1561,7 +1566,9 @@ function BookingControls({
               </ul>
             ) : (
               <p className="muted">
-                {dateLabel(r.date)} · {r.start_time} · Koltuk {r.seats.join(", ")} · {r.passengers.length} kişi
+                {dateLabel(r.date)} · {r.start_time} ·{" "}
+                {bookingVehicle(r) && <strong className="vehicle-tag">{bookingVehicle(r)} · </strong>}
+                Koltuk {r.seats.join(", ")} · {r.passengers.length} kişi
               </p>
             )}
             {/* Tura sonradan eklenen ek hizmetler. */}

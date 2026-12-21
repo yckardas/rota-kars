@@ -312,6 +312,11 @@ export type Reservation = {
     created_at?: number;
   }[];
   vehicle?: Vehicle | null;
+  // Turun seferi aynı tarihte birden çok araçlıysa (panel yanıtında): aracın sırası,
+  // gruptaki araç sayısı ve plaka (araç atanmadıysa boş).
+  vehicle_no?: number;
+  vehicle_count?: number;
+  vehicle_plate?: string;
   subtotal?: number;
   discount_amount?: number;
   discount_percent?: number;
