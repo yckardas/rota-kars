@@ -1,12 +1,11 @@
-// Otomatik fatura: kayıt, ayarlar ve tam ödeme tetiği (NES çağrısı yok). Fatura kaydı tam
-// ödeme anında kuyruğa girer; açılıştan önce tam ödenmişler pre_launch olur; faturalanmış
-// rezervasyonun tutarı değişince ya da fatura kesilmeden kapanan rezervasyonda tahsilat
-// kalınca ekibe uyarı gider. Fatura işindeki hata tahsilatı bozmaz.
+// Otomatik fatura: ödeme başına kayıt, ayarlar, iade uyarısı ve tek seferlik geçiş (NES çağrısı
+// yok). Yalnız online (kart) tahsilatlar kayıt açar; her kart ödemesi ayrı kayıttır. Faturalanmış
+// ödemenin online iadesi ekibe uyarı verir, "Düzeltildi" ile kalkar. Fatura işindeki hata
+// tahsilatı bozmaz.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { once } from "node:events";
+import { randomUUID } from "node:crypto";
 import { openStore } from "../server/store.mjs";
-import { createApp } from "../server/app.mjs";
 import { invoiceUuid } from "../server/invoice-ubl.mjs";
 import { VAT_KEYS } from "../server/invoice-amounts.mjs";
 
@@ -14,12 +13,15 @@ const AGENT = { id: "ops-1", role: "operations", name: "Operasyon" };
 const OWNER = { id: "owner-1", role: "owner", name: "Sahip" };
 const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
+const CARD = "online:vakifbank";
 const VAT = Object.fromEntries(
   VAT_KEYS.map((k) => [
     k,
     { rate: 20, exemption_code: "", exemption_reason: "" },
   ]),
 );
+const SUPERSEDED_NOTE =
+  "Kural değişikliği (2026-12-21) öncesi; NES'e gönderilmedi";
 
 async function setup(t, envExtra = {}) {
   let now = Date.parse("2026-10-17T06:00:00Z");
@@ -40,7 +42,7 @@ async function setup(t, envExtra = {}) {
     passengerSeats: 18,
     active: true,
   });
-  // Tek koltuk 1.500,00 TL; kapora %30 = 450,00 TL.
+  // Tek koltuk 1.500,00 TL; kapora %30 = 450,00 TL. Panelden açılır (created_by dolu).
   const book = (seats, { pay = 0, mode = "deposit", confirm = false } = {}) =>
     s.adminReserve(
       {
@@ -57,17 +59,23 @@ async function setup(t, envExtra = {}) {
       },
       AGENT,
     );
-  const pay = (r, amount, kind = "payment") =>
-    s.workflow.payment(r.reference, {
+  // Panelden elle girilen tahsilat (nakit, havale, POS).
+  const pay = (r, amount, kind = "payment", method = "cash") =>
+    s.workflow.payment(r.reference, { amount, method, kind, by: AGENT });
+  // Kart ödemesi ya da kart iadesi (ödeme bağlantısı / sanal POS); son kayıt döner.
+  const card = async (r, amount, kind = "payment") => {
+    const updated = await s.workflow.payment(r.reference, {
       amount,
-      method: "cash",
+      method: CARD,
+      externalReference: "VB-" + randomUUID(),
       kind,
-      by: AGENT,
     });
+    return { r: updated, entry: updated.ledger.at(-1) };
+  };
   const save = (mode, vat = VAT) =>
     s.invoicing.saveSettings({ mode, vat }, OWNER);
   const invoices = () =>
-    s.db.col("invoices").find({}).sort({ created_at: 1 }).toArray();
+    s.db.col("invoices").find({}).sort({ created_at: 1, _id: 1 }).toArray();
   const alerts = async (kind) =>
     (await s.db.find("notification_outbox", {})).filter(
       (m) => m.kind === "agency_" + kind,
@@ -76,6 +84,13 @@ async function setup(t, envExtra = {}) {
     (await s.db.find("notification_outbox", {})).filter((m) =>
       String(m.kind).startsWith("agency_invoice"),
     );
+  // İşleyicinin kestiği faturanın yerine (NES yok): kayıt kesilmiş olur.
+  const issue = (entry, status = "issued") =>
+    s.db.update(
+      "invoices",
+      { payment_id: entry.id },
+      { status, number: "RKT2026000000001", issued_at: now },
+    );
   return {
     s,
     d,
@@ -83,77 +98,63 @@ async function setup(t, envExtra = {}) {
     advance: (ms = MINUTE) => (now += ms),
     book,
     pay,
+    card,
     save,
+    issue,
     invoices,
     alerts,
     invoiceAlerts,
   };
 }
 
-test("mod kapalıyken tam ödeme kayıt açmaz", async (t) => {
-  const { s, book, pay, save, invoices, advance } = await setup(t);
+test("mod kapalıyken ve startsAt öncesindeki kart ödemesi kayıt açmaz", async (t) => {
+  const { s, book, card, save, invoices, advance, now } = await setup(t);
   const settings = await s.invoicing.settings();
   assert.equal(settings.mode, "off");
   assert.deepEqual(settings.startsAt, { test: null, production: null });
   assert.equal(settings.vat.transfer.rate, null);
-  const a = await book([1], { pay: 150000, mode: "full" });
-  assert.equal(a.net_paid, 150000);
+  // Hiç açılmamışken.
+  const a = await book([1]);
+  await card(a, 45000);
   assert.equal((await invoices()).length, 0);
-  // Açılıp yeniden kapatılınca (startsAt yazılı) da tam ödeme kuyruğa girmez.
+  // Açılıştan önceki ödeme, açılıştan sonra kontrol edilse de faturalanmaz.
+  advance();
   await save("draft");
+  await s.invoicing.consider(a.reference);
+  assert.equal((await invoices()).length, 0);
+  // Açılıp yeniden kapatılınca da kart ödemesi kuyruğa girmez.
   advance();
   await save("off");
   advance();
-  const b = await book([2], { pay: 45000 });
-  await pay(b, 105000);
-  const list = await invoices();
-  assert.deepEqual(
-    list.map((x) => [x.reservation_id, x.status]),
-    [[a.id, "pre_launch"]],
-  );
+  const b = await book([2]);
+  await card(b, 150000);
+  await s.invoicing.consider(b.reference);
+  assert.equal((await invoices()).length, 0);
+  // Yeniden açılış startsAt'ı ileri alır: kapalıyken alınan ödeme faturalanmaz.
+  advance();
+  const reopened = await save("draft");
+  assert.equal(reopened.startsAt.test, now());
+  await s.invoicing.consider(b.reference);
+  assert.equal((await invoices()).length, 0);
 });
 
-test("açılış startsAt yazar ve o an tam ödenmişleri pre_launch işaretler; açıkken yapılan kayıt startsAt'ı değiştirmez", async (t) => {
-  const { s, book, pay, save, invoices, advance, now } = await setup(t);
-  const a = await book([1], { pay: 150000, mode: "full", confirm: true }),
-    b = await book([2], { pay: 45000 }),
-    c = await book([3], { pay: 150000, mode: "full" }),
-    unpaid = await book([4]);
-  await s.workflow.cancel(c.reference);
+test("açılış yalnız startsAt yazar; açıkken yapılan kayıt startsAt'ı değiştirmez", async (t) => {
+  const { s, book, save, invoices, advance, now } = await setup(t);
+  // Açılıştan önce tam ödenmiş rezervasyon işaretlenmez (pre_launch yok).
+  await book([1], { pay: 150000, mode: "full", confirm: true });
   advance(HOUR);
   const startedAt = now();
   const saved = await save("draft");
   assert.equal(saved.mode, "draft");
   assert.deepEqual(saved.startsAt, { test: startedAt, production: null });
-  const list = await invoices();
-  assert.equal(
-    list.length,
-    1,
-    "yalnız tam ödenmiş, iptal edilmemiş kayıt işaretlenir",
+  assert.equal((await invoices()).length, 0);
+  assert.deepEqual(
+    (await s.db.find("notification_outbox", {})).filter(
+      (m) => m.kind === "agency_invoice_launch",
+    ),
+    [],
   );
-  const [rec] = list;
-  assert.equal(rec._id, `test:${a.id}`);
-  assert.equal(rec.reservation_id, a.id);
-  assert.equal(rec.reference, a.reference);
-  assert.equal(rec.env, "test");
-  assert.equal(rec.status, "pre_launch");
-  assert.equal(rec.uuid, invoiceUuid(a.id, "test"));
-  assert.equal(rec.billed_total, 150000);
-  assert.equal(rec.billed_key, "150000:false");
-  assert.equal(rec.created_at, startedAt);
-  assert.equal(rec.correction, null);
-  assert.deepEqual(await s.invoicing.recordFor(a.id), rec);
-  assert.equal(await s.invoicing.recordFor(b.id), null);
-  assert.equal(await s.invoicing.recordFor(unpaid.id), null);
-  assert.equal(
-    s.invoicing.invoiceKey({ total: 150000, status: "confirmed" }),
-    "150000:false",
-  );
-  assert.equal(
-    s.invoicing.invoiceKey({ total: 150000, status: "cancelled" }),
-    "150000:true",
-  );
-  // Mod açıkken yalnız KDV oranı değişir: startsAt ve kayıtlar aynı kalır.
+  // Mod açıkken yalnız KDV oranı değişir: startsAt aynı kalır.
   advance(HOUR);
   const vatOnly = await save("draft", {
     ...VAT,
@@ -161,58 +162,135 @@ test("açılış startsAt yazar ve o an tam ödenmişleri pre_launch işaretler;
   });
   assert.equal(vatOnly.vat.other.rate, 10);
   assert.deepEqual(vatOnly.startsAt, { test: startedAt, production: null });
-  assert.equal((await invoices()).length, 1);
-});
-
-test("kapalıdan yeniden açılış startsAt'ı ileri alır, aradaki tam ödenmişleri pre_launch işaretler", async (t) => {
-  const { s, book, pay, save, invoices, advance, now } = await setup(t);
-  const a = await book([1], { pay: 150000, mode: "full", confirm: true });
-  advance(HOUR);
-  const startedAt = now();
-  await save("draft");
-  const b = await book([2], { pay: 45000, confirm: true });
-  // Ara: mod kapalı; bu sürede faturalar elle kesilir.
+  // Kapalıdan yeniden açılış startsAt'ı ileri alır.
   advance(HOUR);
   await save("off");
-  advance(HOUR);
-  await pay(b, 105000);
-  assert.equal(
-    await s.invoicing.recordFor(b.id),
-    null,
-    "kapalıyken kuyruk yok",
-  );
   advance(HOUR);
   const resumedAt = now();
   const resumed = await save("draft");
   assert.deepEqual(resumed.startsAt, { test: resumedAt, production: null });
-  assert.ok(resumedAt > startedAt);
-  const rec = await s.invoicing.recordFor(b.id);
-  assert.equal(rec.status, "pre_launch");
-  assert.equal(rec.billed_total, 150000);
-  assert.equal(rec.billed_key, "150000:false");
-  assert.equal(rec.created_at, resumedAt);
-  // Önceki açılışın kaydı yinelenmez.
+  // Geçiş anı ayarlarda kalır.
+  assert.equal(typeof resumed.migratedAt, "number");
+});
+
+test("kart ödemesi kayıt açar; nakit, havale ve POS açmaz", async (t) => {
+  const { s, book, pay, card, save, invoices, advance, now } = await setup(t);
+  await save("draft");
+  advance();
+  const r = await book([1, 2]);
+  assert.ok(r.created_by, "panelden açılmış rezervasyon");
+  await pay(r, 10000, "payment", "cash");
+  await pay(r, 10000, "payment", "bank_transfer");
+  await pay(r, 10000, "payment", "pos");
+  assert.equal(
+    (await invoices()).length,
+    0,
+    "elle girilen tahsilat kayıt açmaz",
+  );
+  advance(HOUR);
+  const paidAt = now();
+  // Ödeme bağlantısıyla gelen kart ödemesi.
+  const { entry } = await card(r, 45000);
+  const list = await invoices();
+  assert.equal(list.length, 1);
+  const [rec] = list;
+  assert.equal(rec._id, `test:pay:${entry.id}`);
+  assert.equal(rec.payment_id, entry.id);
+  assert.equal(rec.payment_amount, 45000);
+  assert.equal(rec.payment_at, paidAt);
+  assert.equal(rec.reservation_id, r.id);
+  assert.equal(rec.reference, r.reference);
+  assert.equal(rec.env, "test");
+  assert.equal(rec.uuid, invoiceUuid(entry.id, "test"));
+  assert.notEqual(rec.uuid, invoiceUuid(r.id, "test"));
+  assert.equal(rec.status, "queued");
+  assert.equal(rec.mode, "draft");
+  assert.equal(rec.created_at, paidAt);
+  assert.equal(rec.first_at, paidAt);
+  assert.equal(rec.next_attempt_at, paidAt);
+  assert.equal(rec.attempts, 0);
+  assert.equal(rec.number, null);
+  assert.deepEqual(await s.invoicing.recordsFor(r.id), [rec]);
+  assert.equal(s.invoicing.recordFor, undefined, "recordFor kaldırıldı");
+  // Kart iadesi kayıt açmaz.
+  await card(r, 5000, "refund");
+  assert.equal((await invoices()).length, 1);
+});
+
+test("kapora ve kalan kartla: iki kayıt; kapora kartla, kalan nakit: tek kayıt", async (t) => {
+  const { s, book, pay, card, save, invoices, advance } = await setup(t);
+  await save("draft");
+  advance();
+  const both = await book([1]);
+  const first = await card(both, 45000);
+  advance(HOUR);
+  const second = await card(both, 105000);
+  assert.equal(second.r.net_paid, 150000);
+  const records = await s.invoicing.recordsFor(both.id);
   assert.deepEqual(
-    (await invoices()).map((x) => [x.reservation_id, x.status]),
+    records.map((x) => [x.payment_id, x.payment_amount, x.status]),
     [
-      [a.id, "pre_launch"],
-      [b.id, "pre_launch"],
+      [first.entry.id, 45000, "queued"],
+      [second.entry.id, 105000, "queued"],
     ],
   );
-  // Sonradan fark ödense de ikinci (otomatik) fatura kuyruğa girmez.
-  advance();
-  await s.workflow.addExtra(
-    b.reference,
-    { type: "other", label: "Öğle yemeği", amount: 25000 },
-    { by: AGENT, notify: false },
+  assert.notEqual(records[0].uuid, records[1].uuid);
+  const mixed = await book([2]);
+  const deposit = await card(mixed, 45000);
+  advance(HOUR);
+  await pay(mixed, 105000);
+  assert.deepEqual(
+    (await s.invoicing.recordsFor(mixed.id)).map((x) => [
+      x.payment_id,
+      x.payment_amount,
+    ]),
+    [[deposit.entry.id, 45000]],
   );
-  await pay(b, 25000);
-  assert.equal((await s.invoicing.recordFor(b.id)).status, "pre_launch");
-  assert.equal((await invoices()).length, 2);
+  assert.equal((await invoices()).length, 3);
+});
+
+test("kanca ve consider tekrarlanınca aynı ödeme için tek kayıt açılır", async (t) => {
+  const { s, book, card, save, invoices, advance } = await setup(t);
+  await save("draft");
+  advance();
+  const calls = [];
+  s.workflow.useInvoicing(async (reference) => {
+    calls.push({ reference, inTransaction: s.db.inTransaction() });
+    await s.invoicing.consider(reference);
+  });
+  const r = await book([1]);
+  calls.length = 0;
+  const { entry } = await card(r, 45000);
+  assert.deepEqual(calls, [{ reference: r.reference, inTransaction: false }]);
+  await s.invoicing.consider(r.reference);
+  await Promise.all([
+    s.invoicing.consider(r.reference),
+    s.invoicing.consider(r.reference),
+  ]);
+  const list = await invoices();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].payment_id, entry.id);
+  // Geri alınan işlemdeki kart ödemesi kancayı çalıştırmaz, kayıt açmaz.
+  const other = await book([2]);
+  calls.length = 0;
+  await assert.rejects(
+    s.db.transaction(async () => {
+      await s.workflow.payment(other.reference, {
+        amount: 45000,
+        method: CARD,
+        externalReference: "VB-yarida",
+        by: AGENT,
+      });
+      throw new Error("işlem yarıda kaldı");
+    }),
+    /işlem yarıda kaldı/,
+  );
+  assert.deepEqual(calls, []);
+  assert.deepEqual(await s.invoicing.recordsFor(other.id), []);
 });
 
 test("okunamayan ayar alanı varsayılanla tamamlanır; mod ve startsAt korunur", async (t) => {
-  const { s, book, pay, save, advance, now } = await setup(t);
+  const { s, book, card, save, advance, now } = await setup(t);
   const startedAt = now();
   await save("draft");
   // Sonradan eklenen bir KDV anahtarı kayıtta yok (ya da belge elle düzenlenmiş).
@@ -243,97 +321,12 @@ test("okunamayan ayar alanı varsayılanla tamamlanır; mod ve startsAt korunur"
     .filter((x) => x?.job === "invoicing");
   assert.equal(logged.length, 1);
   assert.equal(logged[0].level, "error");
-  // Fatura işi durmaz: tam ödenen rezervasyon kuyruğa girer.
+  // Fatura işi durmaz: kart ödemesi kuyruğa girer.
   advance();
-  const r = await book([1], { pay: 45000 });
-  await pay(r, 105000);
-  assert.equal((await s.invoicing.recordFor(r.id)).status, "queued");
-});
-
-test("kapora sonra kalan ödeme: son ödemede tek queued kayıt", async (t) => {
-  const { s, book, pay, save, invoices, advance, now } = await setup(t);
-  await save("draft");
-  advance();
-  const r = await book([1], { pay: 45000 });
-  assert.equal((await invoices()).length, 0, "kapora fatura açmaz");
-  advance(HOUR);
-  const paidAt = now();
-  await pay(r, 105000);
-  advance();
-  await s.invoicing.consider(r.reference);
-  const list = await invoices();
-  assert.equal(list.length, 1);
-  const [rec] = list;
-  assert.equal(rec._id, `test:${r.id}`);
+  const r = await book([1]);
+  await card(r, 45000);
+  const [rec] = await s.invoicing.recordsFor(r.id);
   assert.equal(rec.status, "queued");
-  assert.equal(rec.mode, "draft");
-  assert.equal(rec.paid_at, paidAt);
-  assert.equal(rec.created_at, paidAt);
-  assert.equal(rec.first_at, paidAt);
-  assert.equal(rec.next_attempt_at, paidAt);
-  assert.equal(rec.attempts, 0);
-  assert.equal(rec.uuid, invoiceUuid(r.id, "test"));
-  assert.equal(rec.billed_total, null);
-  assert.equal(rec.billed_key, null);
-  assert.equal(rec.number, null);
-});
-
-test("adminReserve tam tahsilatla açılan rezervasyon commit sonrası tek kayıt alır", async (t) => {
-  const { s, book, save, invoices, advance, now } = await setup(t);
-  await save("draft");
-  advance();
-  const calls = [];
-  s.workflow.useInvoicing(async (reference) => {
-    calls.push({ reference, inTransaction: s.db.inTransaction() });
-    await s.invoicing.consider(reference);
-  });
-  const r = await book([1], { pay: 150000, mode: "full", confirm: true });
-  assert.equal(r.status, "confirmed");
-  assert.deepEqual(calls, [{ reference: r.reference, inTransaction: false }]);
-  const list = await invoices();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].reservation_id, r.id);
-  assert.equal(list[0].status, "queued");
-  assert.equal(list[0].paid_at, now());
-  // Geri alınan işlemdeki tahsilat kancayı çalıştırmaz.
-  const other = await book([2], { pay: 45000 });
-  calls.length = 0;
-  await assert.rejects(
-    s.db.transaction(async () => {
-      await s.workflow.payment(other.reference, {
-        amount: 105000,
-        method: "cash",
-        by: AGENT,
-      });
-      throw new Error("işlem yarıda kaldı");
-    }),
-    /işlem yarıda kaldı/,
-  );
-  assert.deepEqual(calls, []);
-  assert.equal(await s.invoicing.recordFor(other.id), null);
-});
-
-test("elle indirim toplamı ödenmiş tutara indirince queued olur", async (t) => {
-  const { s, book, save, invoices, advance, now } = await setup(t);
-  // Kapora açılıştan önce alınır; açılışta tam ödenmiş değildir.
-  const r = await book([1], { pay: 45000 });
-  advance(HOUR);
-  await save("draft");
-  assert.equal((await invoices()).length, 0);
-  advance(HOUR);
-  const at = now();
-  const updated = await s.workflow.addDiscount(
-    r.reference,
-    { amount: 105000, reason: "Sadık müşteri indirimi" },
-    { by: AGENT, notify: false },
-  );
-  assert.equal(updated.total, 45000);
-  assert.equal(updated.net_paid, 45000);
-  const list = await invoices();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].status, "queued");
-  // Toplam düşerek tam ödendi: an, kapora değil indirimin yapıldığı andır.
-  assert.equal(list[0].paid_at, at);
 });
 
 test("toplamı 0'a inen rezervasyon kayıt da uyarı da üretmez", async (t) => {
@@ -352,92 +345,6 @@ test("toplamı 0'a inen rezervasyon kayıt da uyarı da üretmez", async (t) => 
   await s.workflow.cancel(r.reference);
   assert.equal((await invoices()).length, 0);
   assert.deepEqual(await invoiceAlerts(), []);
-});
-
-test("pre_launch rezervasyona ekstra eklenince düzeltme uyarısı gider, fatura kesilmez", async (t) => {
-  // Düzeltme ve faturasız tahsilat uyarıları yalnız canlıda gider (test ortamı uyarı üretmez).
-  const { s, book, pay, save, invoices, alerts, advance } = await setup(t, {
-    NES_ENV: "production",
-  });
-  const r = await book([1], { pay: 150000, mode: "full", confirm: true });
-  advance(HOUR);
-  await save("draft");
-  advance(HOUR);
-  const extra = await s.workflow.addExtra(
-    r.reference,
-    { type: "other", label: "Öğle yemeği", amount: 25000 },
-    { by: AGENT, notify: false },
-  );
-  assert.equal(extra.total, 175000);
-  const [alert] = await alerts("invoice_correction");
-  assert.ok(alert, "düzeltme uyarısı kuyrukta");
-  assert.match(alert.subject, new RegExp(r.reference));
-  assert.match(
-    alert.body,
-    /Faturada 1\.500,00 TL var, rezervasyon şimdi 1\.750,00 TL\. Düzeltmeyi NES Portal'da yapın\./,
-  );
-  assert.equal(
-    alert.dedupe_key,
-    `agency:ekip@rotakars.test:invoice-correction:production:${r.reference}:175000:false`,
-  );
-  assert.doesNotMatch(alert.subject, /Test ortamı/);
-  assert.match(alert.action_url, new RegExp(`ref=${r.reference}$`));
-  // Fark ödenince ek fatura kesilmez; kayıt pre_launch kalır, uyarı tekrarlanmaz.
-  await pay(r, 25000);
-  const list = await invoices();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].status, "pre_launch");
-  assert.equal(list[0].billed_key, "150000:false");
-  assert.equal((await alerts("invoice_correction")).length, 1);
-  // Mod kapalıyken de düzeltme uyarısı gider (yalnız kuyruğa alma durur).
-  await save("off");
-  await s.workflow.cancel(r.reference);
-  const all = await alerts("invoice_correction");
-  assert.equal(all.length, 2);
-  assert.ok(
-    all.some((m) =>
-      /Rezervasyon iptal edildi\. Faturayı NES Portal'da iptal edin ya da iade faturası kesin\./.test(
-        m.body,
-      ),
-    ),
-  );
-});
-
-test("kaporası alıkonarak iptal edilen rezervasyon faturasız tahsilat uyarısı üretir", async (t) => {
-  const { s, book, pay, save, invoices, alerts, advance } = await setup(t, {
-    NES_ENV: "production",
-  });
-  // Açılıştan önce kapora alınmış kayıt: tahsilat startsAt'tan önce, uyarı yok.
-  const old = await book([2], { pay: 45000 });
-  advance(HOUR);
-  await save("draft");
-  advance(HOUR);
-  const r = await book([1], { pay: 45000 });
-  await s.workflow.cancel(r.reference);
-  await s.workflow.cancel(old.reference);
-  let list = await alerts("invoice_unbilled");
-  assert.equal(list.length, 1);
-  assert.match(list[0].subject, new RegExp(r.reference));
-  assert.match(list[0].body, /Faturasız tahsilat: 450,00 TL/);
-  assert.equal(
-    list[0].dedupe_key,
-    `agency:ekip@rotakars.test:invoice-unbilled:production:${r.reference}:45000`,
-  );
-  assert.equal((await invoices()).length, 0, "fatura kaydı açılmaz");
-  await s.invoicing.consider(r.reference);
-  assert.equal(
-    (await alerts("invoice_unbilled")).length,
-    1,
-    "aynı tutar için tek uyarı",
-  );
-  // Kısmi iade: kalan tahsilat için yeni uyarı; tam iade: uyarı yok.
-  advance();
-  await pay(r, 20000, "refund");
-  list = await alerts("invoice_unbilled");
-  assert.equal(list.length, 2);
-  assert.ok(list.some((m) => /Faturasız tahsilat: 250,00 TL/.test(m.body)));
-  await pay(r, 25000, "refund");
-  assert.equal((await alerts("invoice_unbilled")).length, 2);
 });
 
 test("direct modu test ortamında 409, boş KDV oranıyla açma 409", async (t) => {
@@ -546,56 +453,16 @@ test("direct modu test ortamında 409, boş KDV oranıyla açma 409", async (t) 
   );
 });
 
-test("özel iş tutarı ödenen tutara indirilince queued olur", async (t) => {
-  const { s, save, invoices, advance, now } = await setup(t);
-  await save("draft");
-  advance();
-  const start = new Date(now() + 72 * HOUR + 3 * HOUR).toISOString();
-  const fields = {
-    type: "private_transfer",
-    title: "Havalimanı → Ani Ören Yeri",
-    startDate: start.slice(0, 10),
-    startTime: start.slice(11, 16),
-    pickup: "Kars Harakani Havalimanı",
-    destination: "Ani Ören Yeri",
-    pax: 3,
-    vehicle: "VIP Vito, şoförlü",
-    amount: 350000,
-    paymentMode: "deposit",
-    name: "Ayşe Yılmaz",
-    phone: "05551112233",
-    email: "ayse@example.com",
-  };
-  const job = await s.customJobs.create(
-    { ...fields, payment: { amount: 100000, method: "cash" } },
-    AGENT,
-  );
-  assert.equal((await invoices()).length, 0);
-  advance();
-  await s.customJobs.update(
-    job.reference,
-    { ...fields, amount: 100000 },
-    AGENT,
-    {
-      notify: false,
-    },
-  );
-  const list = await invoices();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].reservation_id, job.id);
-  assert.equal(list[0].status, "queued");
-});
-
 test("consider hatası ödeme kaydını bozmaz", async (t) => {
-  const { s, book, pay, save } = await setup(t);
+  const { s, book, card, save } = await setup(t);
   await save("draft");
   const errors = t.mock.method(console, "error", () => {});
   s.invoicing.consider = async () => {
     throw new Error("fatura işi çöktü");
   };
-  const r = await book([1], { pay: 45000 });
-  assert.equal(r.net_paid, 45000);
-  const paid = await pay(r, 105000);
+  const r = await book([1]);
+  await card(r, 45000);
+  const { r: paid } = await card(r, 105000);
   assert.equal(paid.net_paid, 150000);
   assert.equal(await s.db.count("payment_ledger", { reservation_id: r.id }), 2);
   const logged = errors.mock.calls
@@ -610,501 +477,244 @@ test("consider hatası ödeme kaydını bozmaz", async (t) => {
   assert.equal(logged.length, 2, "her iki tahsilatta da hata loglanır");
   assert.equal(logged[0].level, "error");
   assert.equal(logged[0].message, "fatura işi çöktü");
-  assert.equal(await s.invoicing.recordFor(r.id), null);
+  assert.deepEqual(await s.invoicing.recordsFor(r.id), []);
 });
 
-test("panelden iadeyle iptal faturasız tahsilat uyarısı üretmez; kapora alıkonarak iptal üretir", async (t) => {
-  let now = Date.parse("2026-10-17T06:00:00Z");
-  const env = {
-      ADMIN_PASSWORD: "ilk-kurulum-parolasi",
-      SITE_URL: "https://rotakarsturizm.com",
-      PAYMENT_PROVIDER: "test",
-      AGENCY_EMAIL: "ekip@rotakars.test",
-      // Faturasız tahsilat uyarısı yalnız canlıda gider.
-      NES_ENV: "production",
-    },
-    store = await openStore(":memory:", { clock: () => now, env }),
-    server = createApp(store, { env }).listen(0, "127.0.0.1");
-  await once(server, "listening");
-  t.after(async () => {
-    await new Promise((r) => server.close(r));
-    await store.db.close();
-  });
-  const base = `http://127.0.0.1:${server.address().port}/api`;
-  let cookie = "";
-  const call = async (path, body) => {
-    const r = await fetch(base + path, {
-      method: "POST",
-      body: JSON.stringify(body),
-      headers: {
-        "Content-Type": "application/json",
-        "X-Rota-Client": "web",
-        Cookie: cookie,
-      },
-    });
-    return {
-      status: r.status,
-      json: await r.json().catch(() => null),
-      cookie: r.headers.get("set-cookie")?.split(";")[0],
-    };
-  };
-  cookie = (await call("/admin/login", { password: "ilk-kurulum-parolasi" }))
-    .cookie;
-  cookie = (
-    await call("/admin/users", {
-      email: "sahip@rotakars.test",
-      name: "Sahip",
-      password: "sahip-parolasi-2026",
-      role: "owner",
-    })
-  ).cookie;
-  const d = await store.departures.save({
-    tourId: "ani-cildir",
-    date: "2026-10-20",
-    startTime: "09:00",
-    pickup: "Kars Garı",
-    guideName: "Rehber",
-    guidePhone: "05550000000",
-    price: 150000,
-    vehicleModel: "vip-midibus",
-    passengerSeats: 18,
-    active: true,
-  });
-  await store.invoicing.saveSettings({ mode: "draft", vat: VAT }, OWNER);
-  now += MINUTE;
-  const book = (seat) =>
-    store.adminReserve(
-      {
-        departureId: d.id,
-        seats: [seat],
-        name: "Ayşe Yılmaz",
-        phone: "05551112233",
-        email: "ayse@example.com",
-        passengers: ["Yolcu " + seat],
-        paymentMode: "deposit",
-        notes: "",
-        confirm: false,
-        payment: { amount: 45000, method: "cash" },
-      },
-      AGENT,
-    );
-  const unbilled = async () =>
-    (await store.db.find("notification_outbox", {})).filter(
-      (m) => m.kind === "agency_invoice_unbilled",
-    );
-  const refunded = await book(1),
-    kept = await book(2);
-  // Kontrol anında kayıttaki net tahsilat.
-  const calls = [];
-  store.workflow.useInvoicing(async (reference) => {
-    const r = await store.workflow.get(reference, { fresh: false });
-    calls.push([reference, r.net_paid]);
-    await store.invoicing.consider(reference);
-  });
-  // Kapora nakit olarak tümüyle iade edilir: kontrol, kapora kayıttayken hiç çalışmaz.
-  const cancelled = await call(
-    `/admin/reservations/${refunded.reference}/cancel`,
-    { refund: { amount: 45000, method: "cash" } },
-  );
-  assert.equal(cancelled.status, 200, JSON.stringify(cancelled.json));
-  assert.equal(cancelled.json.reservation.status, "cancelled");
-  assert.equal(cancelled.json.reservation.net_paid, 0);
-  assert.equal(cancelled.json.refund.status, "succeeded");
-  assert.ok(calls.length >= 1);
-  assert.deepEqual(
-    calls.filter(([ref, net]) => ref !== refunded.reference || net !== 0),
-    [],
-  );
-  assert.deepEqual(await unbilled(), []);
-  // İadesiz iptal: kapora alıkonur, uyarı gider.
-  calls.length = 0;
-  const retained = await call(
-    `/admin/reservations/${kept.reference}/cancel`,
-    {},
-  );
-  assert.equal(retained.status, 200, JSON.stringify(retained.json));
-  assert.deepEqual(calls, [[kept.reference, 45000]]);
-  const list = await unbilled();
-  assert.equal(list.length, 1);
-  assert.match(list[0].subject, new RegExp(kept.reference));
-  assert.match(list[0].body, /Faturasız tahsilat: 450,00 TL/);
-});
-
-// İkinci sefer: aynı tur, başka gün ve fiyat (taşıma toplamı değiştirir).
-const secondDeparture = (s) =>
-  s.departures.save({
-    tourId: "ani-cildir",
-    date: "2026-10-21",
-    startTime: "09:00",
-    pickup: "Kars Garı",
-    guideName: "Rehber",
-    guidePhone: "05550000000",
-    price: 160000,
-    vehicleModel: "vip-midibus",
-    passengerSeats: 18,
-    active: true,
-  });
-
-test("açılıştan önce tam ödenip toplamı artan rezervasyon açılışta eski tutarla pre_launch olur; fark sonra ödenince fatura kesilmez, düzeltme uyarısı gider", async (t) => {
-  const { s, book, pay, save, invoices, alerts, advance } = await setup(t, {
+test("faturalanmış kart ödemesinin iadesi uyarı verir; Düzeltildi kaldırır; ikinci iade yeniden uyarır", async (t) => {
+  const { s, book, pay, card, save, issue, alerts, advance } = await setup(t, {
     NES_ENV: "production",
   });
-  // Açılıştan önce tam ödendi (muhasebeci faturayı elle kesti), sonra ekstra eklendi.
-  const r = await book([1], { pay: 150000, mode: "full", confirm: true });
-  advance(HOUR);
-  await s.workflow.addExtra(
-    r.reference,
-    { type: "other", label: "Yemek", amount: 25000 },
-    { by: AGENT, notify: false },
-  );
-  advance(HOUR);
   await save("draft");
-  const rec = await s.invoicing.recordFor(r.id);
-  assert.equal(rec.status, "pre_launch");
-  assert.equal(rec.billed_total, 150000);
-  assert.equal(rec.billed_key, "150000:false");
-  // Fark açılıştan sonra ödenir: ikinci (otomatik) fatura yok, düzeltme uyarısı var.
-  advance(HOUR);
-  await pay(r, 25000);
-  assert.deepEqual(
-    (await invoices()).map((x) => [x.reservation_id, x.status, x.billed_total]),
-    [[r.id, "pre_launch", 150000]],
-  );
-  const [alert] = await alerts("invoice_correction");
-  assert.ok(alert, "düzeltme uyarısı kuyrukta");
-  assert.match(
-    alert.body,
-    /Faturada 1\.500,00 TL var, rezervasyon şimdi 1\.750,00 TL\./,
-  );
-  assert.deepEqual(await s.invoicing.processBatch(), { processed: 0 });
-});
-
-test("açılışta işaretlenmemiş, açılıştan önce tam ödenmiş rezervasyon tam ödenince kuyruğa girmez; o anki tutarla pre_launch olur", async (t) => {
-  const { s, book, pay, save, invoices, alerts, advance } = await setup(t, {
-    NES_ENV: "production",
+  advance();
+  const r = await book([1]);
+  const deposit = await card(r, 45000);
+  await pay(r, 30000);
+  // Sırada (kesilmemiş) kayıt varken iade uyarı vermez.
+  await card(r, 1000, "refund");
+  assert.deepEqual(await alerts("invoice_refund"), []);
+  let state = await s.invoicing.refundState(await s.workflow.get(r.reference));
+  assert.deepEqual(state, {
+    billedOnline: 0,
+    refundedOnline: 1000,
+    acknowledged: 0,
+    pending: 0,
   });
-  // Açılıştan önce tam ödenip ekstra eklenen rezervasyon; açılış kaydı (ör. bu düzeltmeden önceki
-  // bir açılış) onu işaretlememiş: kontrol tam ödeme anında toplam geçmişine bakar.
-  const r = await book([1], { pay: 150000, mode: "full", confirm: true });
-  // Açılıştan önce tam ödenip tümüyle iade edilen: açılışta net tahsilatı yok, işaretlenmez.
-  const refunded = await book([2], {
-    pay: 150000,
-    mode: "full",
-    confirm: true,
-  });
-  advance(HOUR);
-  await s.workflow.addExtra(
-    r.reference,
-    { type: "other", label: "Yemek", amount: 25000 },
-    { by: AGENT, notify: false },
-  );
-  await pay(refunded, 150000, "refund");
-  advance(HOUR);
-  await save("draft");
-  await s.db.remove("invoices", { reservation_id: r.id });
-  assert.equal(await s.invoicing.recordFor(refunded.id), null);
-  advance(HOUR);
-  await pay(r, 25000);
-  const rec = await s.invoicing.recordFor(r.id);
-  assert.equal(rec.status, "pre_launch");
-  assert.equal(rec.billed_total, 150000);
-  assert.equal(rec.billed_key, "150000:false");
-  assert.equal((await alerts("invoice_correction")).length, 1);
-  // Yeniden ödenen: aynı tutarla pre_launch, düzeltme uyarısı yok, kuyruk yok.
-  await pay(refunded, 150000);
-  const again = await s.invoicing.recordFor(refunded.id);
-  assert.equal(again.status, "pre_launch");
-  assert.equal(again.billed_total, 150000);
-  assert.equal((await alerts("invoice_correction")).length, 1);
-  assert.ok((await invoices()).every((x) => x.status === "pre_launch"));
-});
-
-test("kapora açılıştan önce, toplam değişiklikleri ve kalan ödeme sonra: kuyruğa girer", async (t) => {
-  const { s, d, book, pay, save, invoices, advance } = await setup(t);
-  const d2 = await secondDeparture(s);
-  const r = await book([1], { pay: 45000 });
-  advance(HOUR);
-  // Başka sefere taşıma (toplam 1.600,00 TL) ve ekstra açılıştan önce.
-  await s.workflow.move(r.reference, { departureId: d2.id, seats: [1] });
-  await s.workflow.addExtra(
-    r.reference,
-    { type: "other", label: "Yemek", amount: 25000 },
-    { by: AGENT, notify: false },
-  );
-  advance(HOUR);
-  await save("draft");
-  assert.equal((await invoices()).length, 0);
-  advance(HOUR);
-  // Açılıştan sonra ilk sefere geri taşınır (toplam 1.750,00 TL) ve kalan ödenir.
-  const back = await s.workflow.move(r.reference, {
-    departureId: d.id,
-    seats: [2],
-  });
-  assert.equal(back.total, 175000);
-  await pay(r, 175000 - 45000);
-  const list = await invoices();
+  // Fatura kesildi; işleyici kesince consider yeniden çağrılır ve uyarı çıkar.
+  await issue(deposit.entry);
+  await s.invoicing.consider(r.reference);
+  let list = await alerts("invoice_refund");
   assert.equal(list.length, 1);
-  assert.equal(list[0].status, "queued");
-});
-
-test("açılıştan önce ödemesi olup toplam geçmişi çıkarılamayan rezervasyon tam ödenince kuyruğa girmez, elle kontrole kalır", async (t) => {
-  const { s, book, pay, save, invoices, alerts, advance } = await setup(t);
-  const d2 = await secondDeparture(s);
-  const r = await book([1], { pay: 45000 });
-  advance(HOUR);
-  await s.workflow.move(r.reference, { departureId: d2.id, seats: [1] });
-  // Eski kayıt: sefer taşıma denetim kaydı tutarları yazmıyordu.
-  await s.db
-    .col("reservation_audit")
-    .updateMany(
-      { reservation_id: r.id, event: "moved" },
-      { $unset: { "details.totalBefore": "", "details.totalAfter": "" } },
-    );
-  advance(HOUR);
-  await save("draft");
-  assert.equal((await invoices()).length, 0, "açılışta işaretlenmez");
-  advance(HOUR);
-  await pay(r, 160000 - 45000);
-  const list = await invoices();
-  assert.equal(list.length, 1);
-  assert.equal(list[0].status, "manual");
-  assert.equal(
-    list[0].last_error,
-    "Açılıştan önce ödeme alınmıştı; NES Portal'da elle kesilmiş fatura olup olmadığını kontrol edin.",
-  );
-  const [problem] = await alerts("invoice_problem");
-  assert.ok(problem, "ekibe bildirim");
-  assert.match(problem.subject, new RegExp(r.reference));
+  assert.match(list[0].subject, new RegExp(r.reference));
   assert.ok(
-    problem.body.includes(
-      "Açılıştan önce ödeme alınmıştı; NES Portal'da elle kesilmiş fatura olup olmadığını kontrol edin.",
+    list[0].body.includes(
+      "Kartla ödenen 450,00 TL'nin faturası kesildi, 10,00 TL iade edildi. NES Portal'da faturayı iptal edin ya da iade faturası düzenleyin.",
+    ),
+    list[0].body,
+  );
+  assert.equal(
+    list[0].dedupe_key,
+    `agency:ekip@rotakars.test:invoice-refund:production:${r.reference}:1000`,
+  );
+  assert.doesNotMatch(list[0].subject, /Test ortamı/);
+  assert.match(list[0].action_url, new RegExp(`ref=${r.reference}$`));
+  // Nakit iade sayılmaz; yinelenen kontrol yeni bildirim üretmez.
+  advance();
+  await pay(r, 5000, "refund");
+  await s.invoicing.consider(r.reference);
+  assert.equal((await alerts("invoice_refund")).length, 1);
+  // Yeni kart iadesi: tutar değişti, yeni uyarı.
+  advance();
+  await card(r, 19000, "refund");
+  list = await alerts("invoice_refund");
+  assert.equal(list.length, 2);
+  assert.ok(
+    list.some((m) =>
+      m.body.includes(
+        "Kartla ödenen 450,00 TL'nin faturası kesildi, 200,00 TL iade edildi.",
+      ),
     ),
   );
-  // Elle kontroldeki kayıt kendiliğinden işlenmez.
-  assert.deepEqual(await s.invoicing.processBatch(), { processed: 0 });
-  // Ödemeleri açılıştan sonra olan aynı durumdaki rezervasyon etkilenmez.
-  const later = await book([3]);
-  await s.workflow.move(later.reference, { departureId: d2.id, seats: [3] });
-  await s.db
-    .col("reservation_audit")
-    .updateMany(
-      { reservation_id: later.id, event: "moved" },
-      { $unset: { "details.totalBefore": "", "details.totalAfter": "" } },
-    );
-  advance(HOUR);
-  await pay(later, 160000);
-  assert.equal((await s.invoicing.recordFor(later.id)).status, "queued");
+  state = await s.invoicing.refundState(await s.workflow.get(r.reference));
+  assert.deepEqual(state, {
+    billedOnline: 45000,
+    refundedOnline: 20000,
+    acknowledged: 0,
+    pending: 20000,
+  });
+  // Düzeltildi: onaylanan iade rezervasyonda tutulur, denetim kaydı yazılır.
+  advance();
+  await s.invoicing.markCorrected(
+    r.reference,
+    { note: "İade faturası kesildi" },
+    OWNER,
+  );
+  const stored = await s.db.one("reservations", { _id: r.id });
+  assert.equal(stored.invoice_refund_ack, 20000);
+  state = await s.invoicing.refundState(await s.workflow.get(r.reference));
+  assert.equal(state.acknowledged, 20000);
+  assert.equal(state.pending, 0);
+  const audit = (await s.workflow.audit(r.reference)).filter(
+    (a) => a.event === "invoice_refund_corrected",
+  );
+  assert.equal(audit.length, 1);
+  assert.equal(audit[0].details.note, "İade faturası kesildi");
+  assert.equal(audit[0].details.acknowledged, 20000);
+  assert.deepEqual(audit[0].details.by, { id: "owner-1", name: "Sahip" });
+  // Bekleyen düzeltme yokken 409.
+  await assert.rejects(
+    s.invoicing.markCorrected(r.reference, { note: "tekrar" }, OWNER),
+    (e) => e.status === 409,
+  );
+  await s.invoicing.consider(r.reference);
+  assert.equal((await alerts("invoice_refund")).length, 2);
+  // İkinci iade yeniden uyarır.
+  advance();
+  await card(r, 5000, "refund");
+  list = await alerts("invoice_refund");
+  assert.equal(list.length, 3);
+  assert.ok(
+    list.some((m) =>
+      m.body.includes(
+        "Kartla ödenen 450,00 TL'nin faturası kesildi, 250,00 TL iade edildi.",
+      ),
+    ),
+  );
+  state = await s.invoicing.refundState(await s.workflow.get(r.reference));
+  assert.equal(state.pending, 5000);
 });
 
-test("yeniden açılış kuyruktan çıkardığı ve duraklamada tam ödenen kayıtları tek bildirimle listeler; kişisel veri yazmaz", async (t) => {
-  const { s, book, pay, save, alerts, advance, now } = await setup(t);
-  const old = await book([1], { pay: 150000, mode: "full", confirm: true });
-  advance(HOUR);
-  const firstAt = now();
+test("iade uyarısı faturalanan tutarla sınırlı; test ortamında bildirim gitmez", async (t) => {
+  const { s, book, card, save, issue, invoiceAlerts, advance } = await setup(t);
   await save("draft");
-  let notices = await alerts("invoice_launch");
-  assert.equal(notices.length, 1, "açılış bildirimi");
-  assert.equal(
-    notices[0].dedupe_key,
-    `agency:ekip@rotakars.test:invoice-launch:test:${firstAt}`,
+  advance();
+  const r = await book([1]);
+  const deposit = await card(r, 45000);
+  await card(r, 105000);
+  // Yalnız kapora faturalandı (kalanın kaydı sırada); iade kalanınkini de aşıyor.
+  await issue(deposit.entry, "draft");
+  await card(r, 100000, "refund");
+  const state = await s.invoicing.refundState(
+    await s.workflow.get(r.reference),
   );
-  assert.ok(notices[0].body.includes(old.reference));
+  assert.deepEqual(state, {
+    billedOnline: 45000,
+    refundedOnline: 100000,
+    acknowledged: 0,
+    pending: 45000,
+  });
+  assert.deepEqual(await invoiceAlerts(), []);
+  await s.invoicing.markCorrected(r.reference, { note: "İptal edildi" }, OWNER);
   assert.equal(
-    (await s.invoicing.recordFor(old.id)).paused,
-    false,
-    "ilk açılışın kaydı duraklama kaydı değildir",
+    (await s.db.one("reservations", { _id: r.id })).invoice_refund_ack,
+    45000,
   );
-  advance(HOUR);
-  const waiting = await book([2], { pay: 150000, mode: "full", confirm: true });
-  assert.equal((await s.invoicing.recordFor(waiting.id)).status, "queued");
-  const partial = await book([3], { pay: 45000 });
-  advance(HOUR);
-  await save("off");
-  advance(HOUR);
-  await pay(partial, 105000);
-  advance(HOUR);
-  const resumedAt = now();
+});
+
+test("geçiş: eski kayıtlar superseded olur, kesilmiş kalır; startsAt ilerler; ikinci çalışma değişiklik yapmaz", async (t) => {
+  const { s, book, card, save, invoices, advance, now } = await setup(t);
   await save("draft");
-  notices = await alerts("invoice_launch");
-  assert.equal(notices.length, 2);
-  const notice = notices.find((n) => n.dedupe_key.endsWith(`:${resumedAt}`));
-  assert.match(notice.subject, /yeniden açıldı: 2 rezervasyon/);
-  assert.ok(notice.body.includes(waiting.reference));
-  assert.ok(notice.body.includes(partial.reference));
-  assert.ok(!notice.body.includes(old.reference));
-  assert.match(notice.body, /Şimdi kes/);
-  assert.doesNotMatch(
-    JSON.stringify(notice),
-    /Ayşe|Yılmaz|ayse@example\.com|05551112233/,
-  );
-  for (const r of [waiting, partial]) {
-    const rec = await s.invoicing.recordFor(r.id);
-    assert.equal(rec.status, "pre_launch");
-    assert.equal(rec.paused, true);
+  const startedAt = now();
+  advance(HOUR);
+  const rows = [];
+  for (const [seat, status] of [
+    [1, "failed"],
+    [2, "queued"],
+    [3, "pre_launch"],
+    [4, "issued"],
+    [5, "manual_issued"],
+    [6, "draft"],
+  ]) {
+    const r = await book([seat]);
+    rows.push({ r, status });
   }
-  // İşaretleme yapmayan açılış bildirim üretmez.
+  // Eski model: rezervasyon başına kayıt ve (reservation_id, env) benzersiz indeksi.
+  await s.db.col("invoices").dropIndex("payment_id_1_env_1");
+  await s.db
+    .col("invoices")
+    .createIndex({ reservation_id: 1, env: 1 }, { unique: true });
+  for (const { r, status } of rows)
+    await s.db.insert("invoices", `test:${r.id}`, {
+      reservation_id: r.id,
+      reference: r.reference,
+      env: "test",
+      uuid: invoiceUuid(r.id, "test"),
+      status,
+      billed_total: status === "queued" ? null : 150000,
+      note: null,
+      created_at: now(),
+    });
+  await s.db
+    .col("integration_settings")
+    .updateOne({ _id: "invoicing" }, { $unset: { "body.migratedAt": "" } });
+  assert.equal((await s.invoicing.settings()).migratedAt, null);
   advance(HOUR);
-  await save("off");
+  const migratedAt = now();
+  await s.invoicing.migrateToPaymentInvoices(migratedAt);
+  const byId = new Map((await invoices()).map((x) => [x.reservation_id, x]));
+  for (const { r, status } of rows) {
+    const rec = byId.get(r.id);
+    if (["issued", "manual_issued", "draft"].includes(status)) {
+      assert.equal(rec.status, status);
+      assert.equal(rec.note, null);
+    } else {
+      assert.equal(rec.status, "superseded", status);
+      assert.equal(rec.note, SUPERSEDED_NOTE);
+    }
+  }
+  const settings = await s.invoicing.settings();
+  assert.ok(migratedAt > startedAt);
+  assert.equal(settings.startsAt.test, migratedAt);
+  assert.equal(settings.migratedAt, migratedAt);
+  const indexes = (await s.db.col("invoices").indexes()).map((i) => i.name);
+  assert.ok(!indexes.includes("reservation_id_1_env_1"), indexes.join());
+  assert.ok(indexes.includes("payment_id_1_env_1"), indexes.join());
+  // İkinci çalışma hiçbir şeyi değiştirmez.
+  const before = await invoices();
   advance(HOUR);
-  await save("draft");
-  assert.equal((await alerts("invoice_launch")).length, 2);
-});
-
-test("test ortamında düzeltme ve faturasız tahsilat uyarısı gitmez; kart yine gösterir", async (t) => {
-  const { s, book, save, invoiceAlerts, advance } = await setup(t);
-  const billed = await book([1], { pay: 150000, mode: "full", confirm: true });
-  advance(HOUR);
-  await save("draft");
-  advance(HOUR);
-  await s.workflow.addExtra(
-    billed.reference,
-    { type: "other", label: "Yemek", amount: 25000 },
-    { by: AGENT, notify: false },
-  );
-  const kept = await book([2], { pay: 45000 });
-  await s.workflow.cancel(kept.reference);
+  await s.invoicing.migrateToPaymentInvoices(now());
+  assert.deepEqual(await invoices(), before);
+  assert.deepEqual(await s.invoicing.settings(), settings);
+  // Aynı rezervasyonun (eski kesilmiş kaydı olan) iki kart ödemesi ayrı kayıt açar.
+  advance();
+  const issuedRow = rows.find((x) => x.status === "issued").r;
+  await card(issuedRow, 45000);
+  advance();
+  await card(issuedRow, 105000);
+  const records = await s.invoicing.recordsFor(issuedRow.id);
   assert.deepEqual(
-    (await invoiceAlerts()).map((m) => m.kind),
-    ["agency_invoice_launch"],
+    records.map((x) => [x.status, x.payment_amount ?? null]),
+    [
+      ["issued", null],
+      ["queued", 45000],
+      ["queued", 105000],
+    ],
   );
+  // Eski kesilmiş kayıt (ödeme tutarı yok) faturalanan tutara girmez.
+  await card(issuedRow, 10000, "refund");
   assert.equal(
-    (await s.invoicing.cardFor(billed.reference)).needs_correction,
-    true,
+    (await s.invoicing.refundState(await s.workflow.get(issuedRow.reference)))
+      .billedOnline,
+    0,
   );
-  assert.equal((await s.invoicing.cardFor(kept.reference)).unbilled, true);
 });
 
-test("açılıştan önceki toplam geçmişi: aynı andaki kayıtlar birlikte; tutarı yazılmamış ya da kopuk değişiklik belirsiz", async () => {
-  const { paidBeforeLaunch } = await import("../server/invoicing.mjs");
-  const pay = (at, amount, kind = "payment") => ({
-    kind,
-    amount,
-    created_at: at,
-  });
-  const change = (at, before, after, event = "extra_added") => ({
-    event,
-    created_at: at,
-    details: { totalBefore: before, totalAfter: after },
-  });
-  // Ödeme yok ya da yalnız açılıştan sonra: etkilenmez.
-  assert.deepEqual(
-    paidBeforeLaunch({ total: 1000, ledger: [pay(20, 1000)], audits: [] }, 10),
-    { state: "none" },
-  );
-  // Kapora: hiç karşılanmadı.
-  assert.deepEqual(
-    paidBeforeLaunch(
-      { total: 1000, ledger: [pay(1, 300), pay(20, 700)], audits: [] },
-      10,
-    ),
-    { state: "none" },
-  );
-  // Tam ödendi, sonra toplam arttı: o anki toplam.
-  assert.deepEqual(
-    paidBeforeLaunch(
-      {
-        total: 1250,
-        ledger: [pay(1, 1000)],
-        audits: [change(2, 1000, 1250)],
-      },
-      10,
-    ),
-    { state: "held", total: 1000 },
-  );
-  // Aynı anda ödeme ve toplam artışı: anın sonundaki durum (karşılanmadı).
-  assert.deepEqual(
-    paidBeforeLaunch(
-      {
-        total: 1250,
-        ledger: [pay(1, 1000)],
-        audits: [change(1, 1000, 1250)],
-      },
-      10,
-    ),
-    { state: "none" },
-  );
-  // Aynı anda iki değişiklik, kayıt sırası ters: zincirden sıralanır.
-  assert.deepEqual(
-    paidBeforeLaunch(
-      {
-        total: 1500,
-        ledger: [pay(1, 1000), pay(5, 500)],
-        audits: [change(3, 1250, 1500), change(3, 1000, 1250)],
-      },
-      10,
-    ),
-    { state: "held", total: 1500 },
-  );
-  // Tutarı yazılmamış sefer taşıması ödemeden önce: sonraki toplam bilinir.
-  const moved = (at, from = "d1", to = "d2") => ({
-    event: "moved",
-    created_at: at,
-    details: { from, to, seats: [1] },
-  });
-  assert.deepEqual(
-    paidBeforeLaunch(
-      { total: 1600, ledger: [pay(3, 300)], audits: [moved(2)] },
-      10,
-    ),
-    { state: "none" },
-  );
-  // Ödemeden sonra: ödeme anındaki toplam bilinmez.
-  assert.deepEqual(
-    paidBeforeLaunch(
-      { total: 1600, ledger: [pay(1, 300)], audits: [moved(2)] },
-      10,
-    ),
-    { state: "unknown" },
-  );
-  // Aynı seferde koltuk değişikliği toplamı değiştirmez.
-  assert.deepEqual(
-    paidBeforeLaunch(
-      { total: 1600, ledger: [pay(1, 300)], audits: [moved(2, "d1", "d1")] },
-      10,
-    ),
-    { state: "none" },
-  );
-  // Açılıştan sonraki taşıma, araya tutarlı bir değişiklik girmişse önceki geçmişi bozmaz.
-  assert.deepEqual(
-    paidBeforeLaunch(
-      {
-        total: 1600,
-        ledger: [pay(1, 300)],
-        audits: [change(12, 1000, 1100), moved(15)],
-      },
-      10,
-    ),
-    { state: "none" },
-  );
-  assert.deepEqual(
-    paidBeforeLaunch(
-      { total: 1600, ledger: [pay(1, 300)], audits: [moved(15)] },
-      10,
-    ),
-    { state: "unknown" },
-  );
-  // Zincir kopuk (iki değişiklik arasında kaydı olmayan bir değişiklik): o aradaki toplam belirsiz.
-  assert.deepEqual(
-    paidBeforeLaunch(
-      {
-        total: 1600,
-        ledger: [pay(3, 1100)],
-        audits: [change(2, 1000, 1100), change(4, 1200, 1600)],
-      },
-      10,
-    ),
-    { state: "unknown" },
-  );
-  // Belirsizlikten önce tam ödendiyse o tutar alınır (çift fatura kesilmez).
-  assert.deepEqual(
-    paidBeforeLaunch(
-      {
-        total: 1600,
-        ledger: [pay(1, 1000)],
-        audits: [change(2, 1000, 1100), moved(3)],
-      },
-      10,
-    ),
-    { state: "held", total: 1000 },
-  );
+test("geçiş mod kapalıyken startsAt'a dokunmaz; ilk kurulumda bir kez çalışır", async (t) => {
+  const { s, save, advance, now } = await setup(t);
+  // Kurulumda çalıştı: ayarlar yoksa varsayılanlarla geçiş anı yazılır.
+  const fresh = await s.invoicing.settings();
+  assert.equal(fresh.migratedAt, now());
+  assert.equal(fresh.mode, "off");
+  advance();
+  await save("draft");
+  advance();
+  await save("off");
+  const offStart = (await s.invoicing.settings()).startsAt.test;
+  await s.db
+    .col("integration_settings")
+    .updateOne({ _id: "invoicing" }, { $unset: { "body.migratedAt": "" } });
+  advance(HOUR);
+  await s.invoicing.migrateToPaymentInvoices(now());
+  const after = await s.invoicing.settings();
+  assert.equal(after.startsAt.test, offStart);
+  assert.equal(after.migratedAt, now());
 });
