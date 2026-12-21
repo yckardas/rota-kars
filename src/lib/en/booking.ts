@@ -404,8 +404,8 @@ export const booking: Record<string, string> = {
     "Your documents",
   "Faturayı indir":
     "Download invoice",
-  "Fatura no":
-    "Invoice no",
+  "Faturayı indir · {no}":
+    "Download invoice · {no}",
   "Fatura indirilemedi. Lütfen yeniden deneyin.":
     "The invoice could not be downloaded. Please try again.",
   // Ödeme durumuna göre metinler

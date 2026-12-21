@@ -294,8 +294,15 @@ export type InvoiceInfo =
       city: string;
     };
 export type Reservation = {
-  // Canlıda kesilip imzalanmış fatura varsa available true olur.
-  invoice?: { available: boolean; number: string | null };
+  // Canlıda kesilip imzalanmış her online kart ödemesinin faturası (ödeme başına bir kayıt).
+  invoice?: {
+    invoices: {
+      id: string;
+      number: string | null;
+      amount: number;
+      issued_at: string | null;
+    }[];
+  };
   invoice_info?: InvoiceInfo | { type: "company"; title: string } | null;
   ticket_token: string;
   // Onaylanan yasal belgeler (server/legal.mjs); Türkçe düz metin.
@@ -512,3 +519,243 @@ export const ARTICLE_CATEGORIES: Record<Article["category"], string> = {
 // Seferin varsayılan buluşma bilgisi (sunucudaki server/departures.mjs ile aynı).
 export const DEFAULT_PICKUP =
   "Kars merkezde ev, otel ve yakın noktalardan alıp bırakma";
+
+// Otomatik fatura (server/invoicing.mjs): kayıt ödeme başınadır. Tutarlar kuruştur.
+export type InvoiceStatus =
+  | "queued"
+  | "sending"
+  | "dry"
+  | "draft"
+  | "issued"
+  | "manual"
+  | "failed"
+  | "manual_issued"
+  | "superseded"
+  | "void"
+  | "refunded"
+  | "pre_launch";
+export type InvoiceDocType = "earsiv" | "efatura";
+// Kalem: matrah (net), KDV oranı ve KDV; ödemeye oranla bölünmüş tutarlar.
+export type InvoiceLine = {
+  name?: string;
+  rate?: number;
+  net?: number;
+  vat?: number;
+  gross?: number;
+  discount?: number;
+};
+export type InvoiceRowAction = "retry" | "queue" | "manual" | "pdf" | "checked";
+// Rezervasyon kartındaki fatura satırı (bir kart ödemesi).
+export type InvoiceRow = {
+  id: string;
+  status: InvoiceStatus;
+  doc_type: InvoiceDocType | null;
+  env: "test" | "production";
+  number: string | null;
+  amount: number | null;
+  payment_at: number | null;
+  issued_at: number | null;
+  last_error: string | null;
+  draft_stale: boolean;
+  lines: InvoiceLine[] | null;
+  note: string | null;
+  // Kural öncesi eski kayıt NES'e yüklenmeye başlamıştı: NES Portal'da kontrol bekler.
+  nes_check: boolean;
+  actions: InvoiceRowAction[];
+};
+export type InvoiceRefund = {
+  billedOnline: number;
+  refundedOnline: number;
+  // Düzeltme bekleyen iade ("Düzeltildi" ile kapanır).
+  pending: number;
+};
+export type InvoiceCardData = {
+  invoices: InvoiceRow[];
+  refund: InvoiceRefund;
+  actions: ("corrected" | "edit_info")[];
+};
+export type InvoiceBuyer = {
+  type: "company" | "individual";
+  name: string;
+  taxNo?: string;
+  taxOffice?: string;
+};
+// Faturalar listesinin satırı (GET /api/admin/invoices).
+export type InvoiceListRow = {
+  id: string;
+  issued_at: number | null;
+  payment_at: number | null;
+  number: string | null;
+  reference: string;
+  buyer: InvoiceBuyer | null;
+  doc_type: InvoiceDocType | null;
+  amount: number | null;
+  vat: number | null;
+  status: InvoiceStatus;
+  env: "test" | "production";
+};
+export type InvoiceList = {
+  rows: InvoiceListRow[];
+  // Süzgece uyan bütün kayıtların toplamı (yalnız bu sayfanın değil).
+  total: { count: number; amount: number; vat: number };
+  // Süzgece uyan kayıtlardan yalnız kesilmiş ve elle kesilmiş faturaların toplamı (taslak hariç).
+  billed: { count: number; amount: number; vat: number };
+  page: number;
+  pages: number;
+};
+// Satır ayrıntısı (GET /api/admin/invoices/:id).
+export type InvoiceDetail = InvoiceListRow & {
+  lines: InvoiceLine[] | null;
+  payment: {
+    method: string | null;
+    at: number | null;
+    amount: number | null;
+  } | null;
+  uuid: string | null;
+  last_error: string | null;
+  note: string | null;
+  nes_check: boolean;
+  pdf: boolean;
+  correction:
+    | (InvoiceRefund & {
+        acknowledged: number;
+        last: {
+          note: string | null;
+          by: { name?: string } | null;
+          at: number;
+        } | null;
+      })
+    | null;
+};
+// Faturalar "Kontrol" (GET /api/admin/invoices/reconcile): online kart ödemesi başına fatura
+// durumu. auto: kendi otomatik faturası (kesilmiş ya da elle kesilmiş); matched: NES'te elle
+// kesilmiş tek fatura; pending: aday yok ya da kendi taslağımız NES Portal onayı bekliyor (draft);
+// unsure: emin olunamayan aday (bkz. ReconcileReason).
+export type ReconcileState = "auto" | "matched" | "pending" | "unsure";
+// "Emin değilim"in nedeni: referansla bulunan belgenin tutarı farklı, birden çok aday, belge başka
+// ödemeyle de eşleşiyor, aynı kişinin aynı tutarda nakit/havale ödemesi var.
+export type ReconcileReason =
+  | "amount_mismatch"
+  | "multiple_candidates"
+  | "shared_document"
+  | "other_payment_same_amount";
+export type ReconcileMatch = {
+  uuid: string;
+  number: string | null;
+  doc_type: InvoiceDocType;
+  // Belge tarihi (YYYY-AA-GG); onaylı eşleşmede yok.
+  issue_date: string | null;
+  payable: number | null;
+  buyer_name: string | null;
+  confidence: "reference" | "heuristic" | "confirmed";
+};
+export type ReconcileRow = {
+  payment_id: string;
+  reference: string | null;
+  amount: number;
+  payment_at: number;
+  buyer: InvoiceBuyer | null;
+  state: ReconcileState;
+  // Yalnız unsure satırda.
+  reason: ReconcileReason | null;
+  // Kendi taslağımız NES Portal'da onay bekliyor (pending satırda; Kesildi sayılmaz).
+  draft: boolean;
+  // Rezervasyonun kartla iade edilen toplamı (kuruş).
+  refunded: number;
+  // Rezervasyon toplamı (kuruş): "Bu fatura"da tutar karşılaştırması için.
+  reservation_total: number | null;
+  // Kendi fatura kaydı (auto ve taslak).
+  invoice: {
+    id: string;
+    number: string | null;
+    doc_type: InvoiceDocType | null;
+    status: InvoiceStatus;
+    pdf: boolean;
+  } | null;
+  matches: ReconcileMatch[];
+};
+export type ReconcileData = {
+  from: string;
+  to: string;
+  // refresh=1 istendi ve NES listesi yeniden çekildi (süreç başına 30 saniyede bir).
+  refreshed: boolean;
+  // NES listesi sayfa sınırına takıldı: bazı faturalar karşılaştırılmadı.
+  truncated: boolean;
+  // Referans araması 50 ödemeyle sınırlandı.
+  search_limited: boolean;
+  counts: { issued: number; pending: number; unsure: number };
+  groups: {
+    issued: ReconcileRow[];
+    pending: ReconcileRow[];
+    unsure: ReconcileRow[];
+  };
+};
+// NES'teki (elle kesilmiş) faturanın panel PDF yolu.
+export const nesPdfPath = (m: { doc_type: InvoiceDocType; uuid: string }) =>
+  "/admin/invoices/nes/" +
+  (m.doc_type === "efatura" ? "einvoice" : "earchive") +
+  "/" +
+  encodeURIComponent(m.uuid) +
+  "/pdf";
+// Panelde fatura durumlarının adları.
+export const INVOICE_STATUS: Record<InvoiceStatus, string> = {
+  queued: "Sırada",
+  sending: "Sırada",
+  dry: "Kuru (anahtar yok)",
+  draft: "Taslak, NES'te onay bekliyor",
+  issued: "Kesildi",
+  failed: "Hata",
+  manual: "Elle kesilmeli",
+  manual_issued: "Elle kesildi",
+  superseded: "Kural öncesi (gönderilmedi)",
+  void: "Ödeme kaydı yok",
+  refunded: "Faturalanmadan iade edildi",
+  pre_launch: "Açılıştan önce",
+};
+export const INVOICE_DOC: Record<InvoiceDocType, string> = {
+  efatura: "e-Fatura",
+  earsiv: "e-Arşiv",
+};
+// Kapanmış kayıtlar: NES'e gönderilmez, işlem yapılmaz (NES kontrolü bekleyen eski kayıt hariç).
+export const INVOICE_CLOSED: InvoiceStatus[] = [
+  "superseded",
+  "void",
+  "refunded",
+];
+export const invoiceStatusLabel = (x: {
+  status: InvoiceStatus;
+  nes_check?: boolean;
+}) =>
+  x.status === "superseded" && x.nes_check
+    ? "Kural öncesi — NES Portal'da kontrol edin"
+    : INVOICE_STATUS[x.status] || x.status;
+// Durum etiketinin rengi (.status-tag): kesilen yeşil, ilgilenilmesi gereken kırmızı, kapanan gri,
+// süreçte olan (sırada, taslak, kuru) varsayılan hardal.
+export const invoiceStatusTone = (x: {
+  status: InvoiceStatus;
+  nes_check?: boolean;
+}) =>
+  x.status === "issued" || x.status === "manual_issued"
+    ? "status-confirmed"
+    : x.status === "failed" ||
+        x.status === "manual" ||
+        (x.status === "superseded" && x.nes_check)
+      ? "status-alert"
+      : INVOICE_CLOSED.includes(x.status)
+        ? "inactive"
+        : "";
+// Fatura kaydının panel yolu (işlemler ve PDF kayıt kimliğiyle çalışır).
+export const invoicePath = (id: string) =>
+  "/admin/invoices/" + encodeURIComponent(id);
+// Fatura ve ödeme anı (İstanbul saatiyle): "21 Ara 2026 14:05".
+export const invoiceStamp = (ms: number | null | undefined) =>
+  ms
+    ? new Date(ms).toLocaleString("tr-TR", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "Europe/Istanbul",
+      })
+    : "";

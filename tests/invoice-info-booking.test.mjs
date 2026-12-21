@@ -316,7 +316,6 @@ test("fatura kesildikten sonra invoice-info 409", async (t) => {
     ["draft", {}, 409],
     ["issued", {}, 409],
     ["manual_issued", {}, 409],
-    ["pre_launch", {}, 409],
     // Gönderiliyor ya da yükleme izi varsa NES'te eski alıcıyla belge olabilir.
     ["sending", {}, 409],
     ["queued", { uploaded_at: NOW }, 409],
@@ -325,6 +324,8 @@ test("fatura kesildikten sonra invoice-info 409", async (t) => {
     ["queued", {}, 200],
     ["manual", {}, 200],
     ["failed", {}, 200],
+    // Geçişte bırakılan eski kayıt NES'e gönderilmedi.
+    ["superseded", {}, 200],
   ];
   for (const [status, extra, expected] of cases) {
     await store.db.remove("invoices", { _id: key });
@@ -335,7 +336,10 @@ test("fatura kesildikten sonra invoice-info 409", async (t) => {
       status,
       ...extra,
     });
-    assert.equal((await store.invoicing.recordFor(id)).status, status);
+    assert.deepEqual(
+      (await store.invoicing.recordsFor(id)).map((x) => x.status),
+      [status],
+    );
     await store.db.update("reservations", { _id: id }, { invoice_info: null });
     const out = await call(url, COMPANY);
     assert.equal(

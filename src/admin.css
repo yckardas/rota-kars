@@ -1167,6 +1167,61 @@
   background: var(--tufa);
   color: #fff;
 }
+/* Fatura: rezervasyon kartında ödeme başına satırlar, Faturalar listesi ve ayrıntısı */
+.rk-admin .status-tag.status-alert {
+  background: var(--red-wash);
+  color: var(--red-deep);
+}
+.rk-admin .invoice-rows {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+}
+.rk-admin .invoice-rows > li {
+  padding: 10px 0;
+  border-top: 1px solid var(--mortar-soft);
+}
+.rk-admin .invoice-rows p {
+  margin: 0 0 4px;
+  overflow-wrap: anywhere;
+}
+.rk-admin .invoice-rows .desk-action-buttons {
+  gap: 8px;
+  margin: 8px 0 0;
+}
+.rk-admin .invoice-refund {
+  align-items: flex-start;
+  margin: 8px 0;
+}
+.rk-admin .invoice-refund p {
+  margin: 0 0 8px;
+}
+.rk-admin .invoice-totals {
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  margin: 12px 0;
+}
+.rk-admin .invoice-totals strong {
+  overflow-wrap: anywhere;
+}
+/* Faturalar ayrıntı penceresi: .modal'ın iç boşluğu yok; içerik, yükleniyor ve hata metni burada */
+.rk-admin .modal .invoice-detail {
+  padding: 18px 22px 22px;
+}
+.rk-admin .invoice-detail > p:first-child {
+  margin-top: 0;
+}
+/* Rezervasyon detayında Fatura kartı özet ızgarasının hemen altında başlamasın */
+.rk-admin .invoice-card {
+  margin-top: 18px;
+}
+.rk-admin .invoice-detail dd {
+  min-width: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.rk-admin .invoice-pager {
+  justify-content: center;
+}
 .rk-admin .ledger-history {
   border-top: 1px solid var(--mortar);
   font-size: 13px;
@@ -1631,6 +1686,9 @@
   }
   .rk-admin .modal-top {
     padding: 10px 14px;
+  }
+  .rk-admin .modal .invoice-detail {
+    padding: 14px 14px 18px;
   }
   .rk-admin .admin-login {
     padding-top: 40px;

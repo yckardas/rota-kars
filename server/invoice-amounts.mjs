@@ -130,7 +130,6 @@ export function invoiceLines(r, { vat, abroad = false } = {}) {
   const lines = rated.map((i, n) => {
     const payable = i.gross - discounts[n];
     if (payable < 0) throw new AmountError("invoice_total_mismatch");
-    const net = Math.round((payable * 100) / (100 + i.rate));
     return {
       name: i.name,
       category: i.category,
@@ -138,14 +137,22 @@ export function invoiceLines(r, { vat, abroad = false } = {}) {
       exemption: i.exemption,
       gross: i.gross,
       discount: discounts[n],
-      net,
-      vat: payable - net,
+      ...splitVat(payable, i.rate),
     };
   });
 
   const payable = lines.reduce((s, l) => s + l.gross - l.discount, 0);
   if (payable !== total) throw new AmountError("invoice_total_mismatch");
+  return summarize(lines, payable);
+}
 
+// KDV dahil tutarı net ve KDV'ye ayırır.
+function splitVat(payable, rate) {
+  const net = Math.round((payable * 100) / (100 + rate));
+  return { net, vat: payable - net };
+}
+
+function summarize(lines, payable) {
   const byRate = new Map();
   for (const l of lines) {
     const b = byRate.get(l.rate) ?? { rate: l.rate, net: 0, vat: 0 };
@@ -160,4 +167,40 @@ export function invoiceLines(r, { vat, abroad = false } = {}) {
     payable,
     byRate: [...byRate.values()].sort((a, b) => a.rate - b.rate),
   };
+}
+
+// Ödeme tutarına orantılı kalemler: önce rezervasyonun tam kalemleri çıkarılır, sonra her
+// kalemin ödenecek tutarı (gross - discount) ödeme payına göre yeniden hesaplanır. Pay
+// taban değerdir; artan kuruşlar sondan başa, payı kalemin tutarını aşmayanlara eklenir.
+export function paymentLines(r, amount, { vat, abroad = false } = {}) {
+  if (!Number.isInteger(amount) || amount <= 0)
+    throw new AmountError("invalid_amount");
+  const full = invoiceLines(r, { vat, abroad });
+  if (amount > full.payable) throw new AmountError("payment_exceeds_total");
+
+  const payables = full.lines.map((l) => l.gross - l.discount);
+  const shares = payables.map((p) => Math.floor((amount * p) / full.payable));
+  let remainder = amount - shares.reduce((s, x) => s + x, 0);
+  while (remainder > 0) {
+    let gave = false;
+    for (let n = shares.length - 1; n >= 0 && remainder > 0; n--) {
+      if (shares[n] < payables[n]) {
+        shares[n] += 1;
+        remainder -= 1;
+        gave = true;
+      }
+    }
+    if (!gave) throw new AmountError("invoice_total_mismatch");
+  }
+
+  const lines = full.lines.map((l, n) => ({
+    name: l.name,
+    category: l.category,
+    rate: l.rate,
+    exemption: l.exemption,
+    gross: shares[n],
+    discount: 0,
+    ...splitVat(shares[n], l.rate),
+  }));
+  return summarize(lines, amount);
 }

@@ -2,6 +2,18 @@
 
 Bu belge, `2026-12-13-otomatik-fatura.md` planı uygulanırken plan ya da tasarım belgesinin cevap vermediği yerlerde verilen kararları listeler. Her kararın yanında, yanlışsa neye mal olacağı yazar. Kararları kullanıcı değil, uygulamayı yürüten Claude verdi; kontrol edip yanlış bulduklarınızı düzeltin.
 
+## 2026-12-21: Ödeme başına fatura
+
+Bu karar, aşağıdaki "tam ödenince tek fatura" kararlarının (özellikle 6, 8, 9 ve 11) yerine geçer. Ayrıntı: `docs/superpowers/specs/2026-12-21-odeme-basina-fatura-design.md`.
+
+- **Yalnız online kart ödemeleri faturalanır** (siteden VakıfBank sanal POS; yöntem `online:` ile başlar). Her kart ödemesine, o ödemenin tutarı kadar ayrı fatura kesilir. Nakit, havale/EFT ve ofis POS asla faturalanmaz; karışık ödemede yalnız kart kısmı faturalanır.
+- **Eski ödemeler yeniden gönderilmez.** 2026-12-21 öncesi kart ödemeleri ile o gün sırada ya da hatalı olan kayıtlar NES'e gönderilmez; muhasebeci gerekirse elle keser. Eski kayıtlar tek seferlik geçişle "Kural öncesi" kapatılır.
+- **Otomatik iptal ya da iade faturası yok.** Faturalanmış kart ödemesi iade edilirse panelde uyarı çıkar, ekibe bildirim gider; düzeltme NES Portal'da elle yapılır, sonra "Düzeltildi"ye basılır. *Sınır:* uyarı yalnız iade panelde kart (online) iadesi olarak girilirse çalışır; VakıfBank panelinden yapılıp nakit ya da havale girilen iade uyarıyı tetiklemez.
+- **Kaldırılanlar:** rezervasyon düzeyinde tam ödeme koşulu, "Açılıştan önce" işaretlemesi, toplam değişikliği, iptal ve faturasız tahsilat uyarıları. Fatura ödeme tutarına bağlı olduğu için rezervasyon toplamı değişse de doğru kalır.
+- **NES'e yüklemesi başlamış eski kayıtlar** "NES Portal'da kontrol edin" olarak işaretlenir ve "Kontrol edildi" ile kapatılır.
+- **Faturalar bölümü** eklendi (filtreler, toplamlar, ayrıntı, PDF); rehber hesapları göremez. Müşteri her fatura için ayrı "Faturayı indir · {no}" düğmesi görür.
+- **Dağıtım:** Canlıya alırken mod "Kapalı"ya çekilir (ya da eski ve yeni konteyner çakışmaz), sonra önceki moda dönülür; yoksa eski konteyner yeni kayıtları rezervasyon toplamı üzerinden faturalayabilir. *Yanlışsa:* yanlış tutarlı fatura kesilir; e-Arşiv iptali NES Portal'da elle yapılır.
+
 ## Verilen kararlar
 
 ### Kapsam ve veri

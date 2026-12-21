@@ -223,7 +223,10 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
     }
   }
   // Fatura PDF'i: üye oturumundan açılan kayıtta e-posta sorulmaz.
-  async function downloadInvoice() {
+  async function downloadInvoice(invoice: {
+    id: string;
+    number: string | null;
+  }) {
     if (!result) return;
     setError("");
     const res = await fetch(
@@ -235,8 +238,12 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
         headers: { "Content-Type": "application/json", "X-Rota-Client": "web" },
         body: JSON.stringify(
           viaMember
-            ? { reference: result.reference }
-            : { reference: result.reference, email: credentials.email },
+            ? { reference: result.reference, invoiceId: invoice.id }
+            : {
+                reference: result.reference,
+                email: credentials.email,
+                invoiceId: invoice.id,
+              },
         ),
       },
     ).catch(() => null);
@@ -249,7 +256,7 @@ export function Lookup({ catalog }: { catalog: Catalog }) {
     const url = URL.createObjectURL(await res.blob());
     const a = document.createElement("a");
     a.href = url;
-    a.download = `Fatura-${result.reference}.pdf`;
+    a.download = `Fatura-${invoice.number || result.reference}.pdf`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -805,12 +812,15 @@ function ReservationDocuments({
   onDownloadInvoice,
 }: {
   reservation: Reservation;
-  onDownloadInvoice: () => Promise<void>;
+  onDownloadInvoice: (invoice: {
+    id: string;
+    number: string | null;
+  }) => Promise<void>;
 }) {
   const { t } = useLang();
-  const [downloading, setDownloading] = useState(false),
+  const [downloading, setDownloading] = useState(""),
     [invoiceError, setInvoiceError] = useState("");
-  const invoice = reservation.invoice?.available ? reservation.invoice : null;
+  const invoices = reservation.invoice?.invoices ?? [];
   const docs = [
     [
       reservation.kind === "transfer"
@@ -820,7 +830,7 @@ function ReservationDocuments({
     ],
     [t("Ön Bilgilendirme Formu"), reservation.pre_info_text],
   ].filter((d): d is [string, string] => Boolean(d[1]));
-  if (!docs.length && !invoice) return null;
+  if (!docs.length && !invoices.length) return null;
   return (
     <section className="reservation-documents" aria-label={t("Belgeleriniz")}>
       <h2>{t("Belgeleriniz")}</h2>
@@ -832,36 +842,36 @@ function ReservationDocuments({
           </div>
         </details>
       ))}
-      {invoice && (
+      {invoices.length > 0 && (
         <div className="invoice-download">
-          <button
-            type="button"
-            className="btn btn-outline"
-            disabled={downloading}
-            onClick={async () => {
-              setDownloading(true);
-              setInvoiceError("");
-              try {
-                await onDownloadInvoice();
-              } catch (e) {
-                setInvoiceError((e as Error).message);
-              } finally {
-                setDownloading(false);
-              }
-            }}
-          >
-            {downloading ? (
-              <LoaderCircle className="spin" size={17} />
-            ) : (
-              <Download size={17} />
-            )}
-            {t("Faturayı indir")}
-          </button>
-          {invoice.number && (
-            <span className="muted">
-              {t("Fatura no")}: {invoice.number}
-            </span>
-          )}
+          {invoices.map((invoice) => (
+            <button
+              key={invoice.id}
+              type="button"
+              className="btn btn-outline"
+              disabled={Boolean(downloading)}
+              onClick={async () => {
+                setDownloading(invoice.id);
+                setInvoiceError("");
+                try {
+                  await onDownloadInvoice(invoice);
+                } catch (e) {
+                  setInvoiceError((e as Error).message);
+                } finally {
+                  setDownloading("");
+                }
+              }}
+            >
+              {downloading === invoice.id ? (
+                <LoaderCircle className="spin" size={17} />
+              ) : (
+                <Download size={17} />
+              )}
+              {invoice.number
+                ? t("Faturayı indir · {no}", { no: invoice.number })
+                : t("Faturayı indir")}
+            </button>
+          ))}
           {invoiceError && (
             <p className="error" role="alert">
               {invoiceError}

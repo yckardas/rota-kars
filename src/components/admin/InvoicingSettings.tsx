@@ -39,7 +39,7 @@ const VAT_ROWS: [string, string][] = [
 ];
 const RATES = [0, 1, 10, 20];
 const PAUSE_WARNING =
-  "Kapalıyken tam ödenen ve sırada bekleyen faturalar otomatik kesilmez; yeniden açtığınızda 'Açılıştan önce' sayılır. Bu süre içinde faturaları NES Portal'dan elle kesmeniz gerekir.";
+  "Kapalıyken alınan kart ödemelerinin faturası otomatik kesilmez, modu yeniden açtığınızda da kesilmez. Bu süredeki faturaları NES Portal'dan elle kesmeniz gerekir. Kapatmadan önce sırada olan faturalar yeniden açınca gönderilir.";
 const MODE_LABEL: Record<Mode, string> = {
   off: "Kapalı",
   draft: "Taslak (NES'te onaylanır)",
@@ -169,9 +169,10 @@ export function InvoicingSettings({ owner }: { owner: boolean }) {
       <h3>Otomatik fatura (NES)</h3>
       {tag}
       <p>
-        Tam ödenen rezervasyonun faturası NES e-Arşiv / e-Fatura ile kesilir.
-        Taslak modda belge NES'te onayınızı bekler; direkt modda kesilip
-        imzalanır.
+        Online kartla alınan her ödemenin (site ya da ödeme bağlantısı)
+        faturası, ödeme tutarıyla NES e-Arşiv / e-Fatura olarak kesilir. Nakit,
+        havale ve POS tahsilatları faturalanmaz. Taslak modda belge NES'te
+        onayınızı bekler; direkt modda kesilip imzalanır.
       </p>
       {ov && !ov.configured && (
         <p className="row-note">

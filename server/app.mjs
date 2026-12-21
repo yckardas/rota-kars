@@ -667,7 +667,7 @@ export function createApp(
     r.on("finish", () => {
       if (!q.admin || r.statusCode >= 400) return;
       const path = q.baseUrl + q.path;
-      const exported = /manifest|export|\.csv|\.xlsx|\.pdf$/.test(path);
+      const exported = /manifest|export|\.csv|\.xlsx|[./]pdf$/.test(path);
       if (q.method === "GET" && !exported) return;
       if (/\/api\/admin\/(login|logout)$/.test(path)) return;
       store.adminAuth
@@ -1396,7 +1396,8 @@ export function createApp(
   // Müşteriye dönen rezervasyon belgesi. Etkin kayıtta "Rezervasyonum"daki iptal penceresi
   // için iade hesabı eklenir: iptal ve iade koşullarıyla aynı kural (server/legal.mjs);
   // iptal talebi varsa talebin ulaştığı ana göre.
-  // Fatura özeti (invoice): canlıda kesilip imzalanmış fatura "Faturayı indir" ile indirilir.
+  // Fatura özeti (invoice.invoices): canlıda kesilip imzalanmış her fatura "Faturayı indir" ile
+  // kayıt kimliğiyle indirilir.
   const customerReceipt = async (res, q) => {
     const out = {
       ...(await receipt(res, q, env, { customer: true })),

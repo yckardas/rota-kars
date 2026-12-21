@@ -278,11 +278,11 @@ export async function openStore(
     pii,
   });
   // Panelden serbest fiyatlı özel iş; talepten açılırsa talebe not düşer (api.updateRequest).
-  // Fatura NES'e yüklenmeye başlamışsa (taslak, kesilmiş, elle kesilmiş, canlı öncesi,
-  // gönderiliyor ya da yükleme izi var) fatura bilgisi panelden değişmez (invoiceInfoLocked;
+  // Rezervasyonun herhangi bir faturası NES'e yüklenmeye başlamışsa (taslak, kesilmiş, elle
+  // kesilmiş, gönderiliyor ya da yükleme izi var) fatura bilgisi panelden değişmez (invoiceInfoLocked;
   // panelin fatura kartı da "Fatura bilgisini düzenle"yi aynı kurala göre sunar).
   const assertInvoiceInfoEditable = async (r) => {
-    if (invoiceInfoLocked(await invoicing.recordFor(r.id)))
+    if ((await invoicing.recordsFor(r.id)).some(invoiceInfoLocked))
       throw new AppError(409, "Fatura kesildi; bilgi değişikliği NES Portal'dan elle yapılır.");
   };
   const customJobs = createCustomJobs(db, {

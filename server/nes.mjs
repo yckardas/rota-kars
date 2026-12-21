@@ -48,6 +48,47 @@ const EFATURA_FAILURES = new Set([
   "FileNotFound",
 ]);
 const EFATURA_DELIVERED = "EnvelopeHasBeenTransferredToReceiverSuccessfully";
+/**
+ * Yalnız listede (Kontrol) kesin hata sayılan e-Fatura durumu: GİB zarfı alıcıya iletemedi. Böyle
+ * bir belge elle kesilmiş fatura sayılmaz; find() (işleyicinin yoklaması) bunu değiştirmez.
+ */
+const EFATURA_LIST_FAILURES = new Set([
+  ...EFATURA_FAILURES,
+  "EnvelopeCouldNotTransferredToReceiverByGib",
+]);
+
+/**
+ * Liste öğesinin durumu, find() ile aynı kurallarla: iptal edilmiş `canceled`; e-Arşiv imzalıysa
+ * `issued`, imzalanamadıysa `failed`, değilse `pending`; e-Fatura alıcıya iletildiyse `issued`
+ * (alıcı ticari faturayı reddettiyse `rejected`), GİB/alıcı hatası ya da kayıt hatası `failed`,
+ * değilse `pending`. Tek fark: GİB'in alıcıya iletemediği e-Fatura listede `failed`tır.
+ */
+function listState(d, docType) {
+  if (d.isCanceled === true) return "canceled";
+  if (docType === "efatura") {
+    const status = str(d.outgoingStatus);
+    if (status === EFATURA_DELIVERED)
+      return str(d.documentAnswer) === "Rejected" ? "rejected" : "issued";
+    if (EFATURA_LIST_FAILURES.has(status) || str(d.recordStatus) === "Error")
+      return "failed";
+    return "pending";
+  }
+  const status = str(d.archiveDocumentStatus);
+  if (status === "Signed") return "issued";
+  return SIGNING_FAILURES.has(status) ? "failed" : "pending";
+}
+
+/**
+ * Elle kesilmiş fatura sayılabilecek liste öğesi: kesilmiş ya da süreçte (imza/iletim bekleyen),
+ * iptal edilmemiş, iade türünde olmayan (IADE, TEVKIFATIADE, YTBIADE…) ve TL belge. Hatalı,
+ * reddedilmiş ve iptal belgeler hiçbir zaman sayılmaz.
+ */
+export const saleInvoice = (x) =>
+  Boolean(x) &&
+  (x.state === "issued" || x.state === "pending") &&
+  x.canceled !== true &&
+  !/IADE$/.test(x.typeCode || "") &&
+  (!x.currency || x.currency === "TRY");
 
 export class NesError extends Error {
   constructor(message, status, code, permanent) {
@@ -127,13 +168,15 @@ export function createNesClient(config, send = globalThis.fetch) {
   const { apiKey, baseUrl } = config;
   const clean = (text) => scrub(text, apiKey);
 
-  async function request(method, path, { body, headers } = {}) {
+  // `signal`: çağıranın ek kesme sinyali (ör. isteğin toplam süre sınırı).
+  async function request(method, path, { body, headers, signal } = {}) {
+    const timeout = AbortSignal.timeout(TIMEOUT_MS);
     try {
       return await send(`${baseUrl}${path}`, {
         method,
         headers: { Authorization: `Bearer ${apiKey}`, ...headers },
         body,
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: signal ? AbortSignal.any([timeout, signal]) : timeout,
       });
     } catch {
       // Asıl hata metni bilerek atılır: istek başlıklarını yansıtmış olabilir.
@@ -292,6 +335,90 @@ export function createNesClient(config, send = globalThis.fetch) {
         state: "rejected",
         ...base,
         reason: clean(reason ? `${status}: ${reason}` : status),
+      };
+    },
+
+    /**
+     * Kesilmiş faturaların bir sayfası (NES Portal'dan elle kesilenler dahil). Parametre adları
+     * NES şemasındaki gibidir; `sort` NES'te zorunludur. İptaller yalnız e-Arşivde süzülür
+     * (e-Fatura giden listesinde `includeCanceledDocuments` yoktur); `includeCanceled` ile
+     * (ör. ETTN aramasında) iptaller de gelir. Zarf `{ page, pageSize, totalCount, data }`;
+     * okunamayan yanıt geçici bad_response. Döner: `{ items: [{ uuid, number, issueDate,
+     * createdAt, payable (kuruş), buyerName, buyerId, canceled, state, typeCode, currency }],
+     * page, pages }`. `buyerName` firma adı, yoksa ad + soyad; `state` için bkz. listState.
+     */
+    async listInvoices(
+      docType,
+      {
+        startDate,
+        endDate,
+        page = 1,
+        pageSize = 100,
+        query,
+        uuid,
+        includeCanceled = false,
+        signal,
+      } = {},
+    ) {
+      const params = new URLSearchParams({
+        sort: "CreatedAt desc",
+        page: String(page),
+        pageSize: String(pageSize),
+      });
+      if (startDate) params.set("startDate", startDate);
+      if (endDate) params.set("endDate", endDate);
+      if (query) params.set("query", query);
+      if (uuid) params.set("uuid", uuid);
+      if (docType === "earsiv")
+        params.set("includeCanceledDocuments", String(includeCanceled));
+      const res = await request("GET", `${pathsFor(docType).list}?${params}`, {
+        signal,
+      });
+      if (!res.ok) return fail(res);
+      let data;
+      try {
+        data = JSON.parse(await res.text());
+      } catch {
+        data = null;
+      }
+      if (!isObj(data) || !Array.isArray(data.data))
+        throw new NesError(
+          "NES invoice list response was not understood",
+          res.status,
+          "bad_response",
+          false,
+        );
+      const items = data.data.filter(isObj).map((d) => {
+        const party = isObj(d.accountingCustomerParty)
+          ? d.accountingCustomerParty
+          : {};
+        const person = [str(party.firstName), str(party.familyName)]
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .join(" ");
+        return {
+          uuid: str(d.id),
+          number: str(d.documentNumber) || null,
+          issueDate: str(d.issueDate) || null,
+          createdAt: str(d.createdAt) || null,
+          payable:
+            typeof d.payableAmount === "number"
+              ? Math.round(d.payableAmount * 100)
+              : null,
+          buyerName: str(party.partyName).trim() || person,
+          buyerId: str(party.partyIdentification) || null,
+          canceled: d.isCanceled === true,
+          state: listState(d, docType),
+          typeCode: str(d.invoiceTypeCode) || null,
+          currency: str(d.documentCurrencyCode) || null,
+        };
+      });
+      const size = Number(data.pageSize) || pageSize,
+        total = Number(data.totalCount) || 0;
+      return {
+        items: items.filter((x) => x.uuid),
+        page: Number(data.page) || page,
+        pages: Math.max(1, Math.ceil(total / size)),
       };
     },
 
