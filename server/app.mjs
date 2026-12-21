@@ -197,6 +197,20 @@ const bookingSchema = z.object({
 // Sitedeki görseller: paketlenmiş /images dosyaları veya bucket'a yüklenen /media dosyaları.
 const localImage = /^(\/images\/(?:[\w-]+\/)*[\w-][\w.-]*|\/media\/[a-f0-9-]{36}\.(jpg|png|webp|avif))$/;
 const localVideo = /^(\/videos\/[A-Za-z0-9_-]+\.(mp4|webm)|\/media\/[a-f0-9-]{36}\.(mp4|webm))$/;
+// Google Ads dönüşüm ayarı: "AW-123..." kimliği ve "tür:etiket" çiftleri (virgülle).
+// Yalnız bilinen türler (satın alma, talep, iletişim) ve düzgün biçimli etiketler
+// alınır; kimlik bozuksa ya da hiç etiket yoksa Google etiketi tamamen kapalıdır.
+const GOOGLE_ADS_KINDS = new Set(["purchase", "lead", "contact"]);
+export function parseGoogleAds(rawId, rawLabels) {
+  const id = String(rawId ?? "").trim();
+  if (!/^AW-\d{6,15}$/.test(id)) return null;
+  const labels = {};
+  for (const part of String(rawLabels ?? "").split(",")) {
+    const [kind, label] = part.split(":").map((s) => s?.trim());
+    if (GOOGLE_ADS_KINDS.has(kind) && /^[A-Za-z0-9_-]{6,64}$/.test(label ?? "")) labels[kind] = label;
+  }
+  return Object.keys(labels).length ? { id, labels } : null;
+}
 // Limitler için istemci anahtarı: IPv6'da tek kişi genelde bütün bir /64 bloğa
 // sahiptir; adres değiştirerek limit aşılmasın diye /64 öneki kullanılır.
 // İstemci IP'si: Railway uç sunucusu X-Real-IP başlığını her istekte gerçek istemci
@@ -457,16 +471,31 @@ export function createApp(
   // Piksel betiği connect.facebook.net'ten gelir; olaylar www.facebook.com/tr'ye
   // görsel, sendBeacon/fetch ya da (büyük yükte) gizli form ile gider.
   const meta = metaPixelId ? { script: " https://connect.facebook.net", send: " https://www.facebook.com" } : { script: "", send: "" };
+  // Google Ads dönüşüm etiketi (gtag.js): GOOGLE_ADS_ID (AW-...) ve en az bir dönüşüm
+  // etiketi (GOOGLE_ADS_LABELS="purchase:...,lead:...,contact:...") tanımlıysa Meta
+  // Pikseliyle aynı çerez onayıyla yüklenir. Tanımlı değilse site ve CSP değişmez.
+  const googleAds = parseGoogleAds(env.GOOGLE_ADS_ID, env.GOOGLE_ADS_LABELS);
+  // Google'ın etiket güvenlik (CSP) rehberindeki Google Ads dönüşüm alan adları; ölçüm
+  // istekleri ad., googleads.g. ve td.doubleclick.net gibi alt alan adlarına da gider.
+  const gads = googleAds
+    ? {
+        script:
+          " https://www.googletagmanager.com https://www.googleadservices.com https://googleads.g.doubleclick.net https://www.google.com",
+        send: " https://www.google.com https://www.google.com.tr https://google.com https://www.googleadservices.com https://*.doubleclick.net https://pagead2.googlesyndication.com https://www.googletagmanager.com",
+        frame: " https://td.doubleclick.net https://bid.g.doubleclick.net https://www.googletagmanager.com",
+      }
+    : { script: "", send: "", frame: "" };
   const csp = [
     "default-src 'self'",
     // Yalnız Cloudflare Turnstile betiği; Instagram gönderileri iframe (frame-src) ile gömülür.
-    "script-src 'self' https://challenges.cloudflare.com" + meta.script,
+    "script-src 'self' https://challenges.cloudflare.com" + meta.script + gads.script,
     "style-src 'self' 'unsafe-inline'",
     "img-src 'self' data: blob: https:",
     "media-src 'self' blob: https:",
     "font-src 'self' data:",
-    "connect-src 'self'" + meta.send,
-    "frame-src https://www.google.com https://maps.google.com https://www.instagram.com https://challenges.cloudflare.com",
+    "connect-src 'self'" + meta.send + gads.send,
+    "frame-src https://www.google.com https://maps.google.com https://www.instagram.com https://challenges.cloudflare.com" +
+      gads.frame,
     "frame-ancestors 'self'",
     "base-uri 'self'",
     "form-action 'self'" + meta.send,
@@ -1250,6 +1279,7 @@ export function createApp(
       demo: env.DEMO_MODE === "1",
       turnstileSiteKey: turnstile.siteKey,
       metaPixelId,
+      googleAds,
     };
   };
   app.locals.catalog = catalogData;
