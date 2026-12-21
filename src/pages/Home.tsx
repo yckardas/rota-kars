@@ -81,7 +81,11 @@ export function Home({ catalog }: { catalog: Catalog }) {
   }
   return (
     <>
-      <HeroSlider tours={insetTours} title={t("Kars’tan selamlar.")}>
+      <HeroSlider
+        tours={insetTours}
+        titleLead={t("Kars çıkışlı turlar: ")}
+        title={t("Kars’tan selamlar.")}
+      >
         <HeroSearch catalog={catalog} formRef={heroCard} />
         <p className="rk-trust" ref={trustRow}>
           <span>
@@ -136,6 +140,12 @@ export function Home({ catalog }: { catalog: Catalog }) {
             {t("Bütün turları görün")} <ArrowRight size={17} />
           </Link>
         </div>
+        <p className="tours-section-lead rk-reveal">
+          {t(
+            "Bütün rotalarımız Kars’tan yola çıkar. Ani Harabeleri ve Çıldır Gölü’nü tek günde birleştiren Çıldır turu, Sarıkamış, Batum ve Van gibi günübirlik turlar sabah başlar, akşam biter.",
+          )}{" "}
+          <Link to="/gunubirlik-turlar">{t("Kars çıkışlı günübirlik turlar")}</Link>
+        </p>
         <div className="tour-filters">
           {["Tüm rotalar", ...TOUR_FILTERS].map((f) => (
             <button

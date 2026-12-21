@@ -23,8 +23,9 @@ test("tour pages get their own title, canonical and TouristTrip offer", () => {
   const m = pageMeta("/turlar/ani-cildir", BASE);
   assert.equal(m.status, 200);
   assert.equal(m.index, true);
-  assert.match(m.title, /Ani, Çıldır ve Kars/);
+  assert.match(m.title, /^Çıldır Turu: Ani, Çıldır Gölü ve Kars Günübirlik Turu/);
   assert.ok(m.description.length <= 158);
+  assert.match(m.description, /^Kars çıkışlı günübirlik Çıldır turu/);
   const html = renderHtml(TEMPLATE, m, BASE);
   assert.equal((html.match(/<title>/g) || []).length, 1);
   assert.ok(!html.includes("Eski") && !html.includes('content="eski"'));
@@ -96,7 +97,7 @@ test("HTTP: robots, sitemap, meta API and HTML statuses", async (t) => {
   assert.equal(meta.canonical, BASE + "/turlar/batum");
   const html = await fetch(base + "/turlar/sarikamis", { headers: { Accept: "text/html" } });
   assert.equal(html.status, 200);
-  assert.match(await html.text(), /<title>Sarıkamış/);
+  assert.match(await html.text(), /<title>Kars Çıkışlı Sarıkamış Kayak Turu/);
   // Yayından sonra eski paket adları istenmesin: HTML önbellekten doğrulanmadan kullanılmaz.
   assert.equal(html.headers.get("cache-control"), "no-cache");
   const missing = await fetch(base + "/yok-boyle-sayfa", { headers: { Accept: "text/html" } });
@@ -124,7 +125,34 @@ test("tour titles do not repeat 'tur' or the duration", async () => {
     assert.ok(!/turu turu|tur turu/i.test(title), title);
     assert.ok(title.split(t.duration).length <= 2, title);
   }
-  assert.match(tourTitle(tours.find((t) => t.id === "ani-cildir")), /^Ani, Çıldır ve Kars turu · Günübirlik, ₺1\.000/);
+  assert.match(
+    tourTitle(tours.find((t) => t.id === "ani-cildir")),
+    /^Çıldır Turu: Ani, Çıldır Gölü ve Kars Günübirlik Turu, ₺1\.000 \| /,
+  );
+  // Arama kelimesi listesinde olmayan tur kendi adını kullanır.
+  assert.match(tourTitle(tours.find((t) => t.id === "karadeniz")), /^Karadeniz Turu · /);
+});
+
+test("target keywords: home, tour list and the day-trip landing page", () => {
+  const home = pageMeta("/", BASE);
+  assert.match(home.title, /Kars Turu/);
+  assert.match(home.title, /Kars Çıkışlı Günübirlik Turlar/);
+  assert.ok(home.description.length <= 160, home.description.length);
+  assert.match(pageMeta("/turlar", BASE).title, /^Kars Çıkışlı Turlar/);
+  const day = pageMeta("/gunubirlik-turlar", BASE);
+  assert.equal(day.status, 200);
+  assert.equal(day.index, true);
+  assert.match(day.title, /^Kars Günübirlik Turları/);
+  assert.ok(day.description.length <= 170, day.description.length);
+  // Sayfadaki liste yalnız günübirlik turlar.
+  const list = day.graph.find((g) => g["@type"] === "ItemList");
+  const ids = list.itemListElement.map((i) => i.url.split("/").pop());
+  assert.ok(ids.includes("ani-cildir") && ids.includes("batum"), ids.join());
+  assert.ok(!ids.includes("van") && !ids.includes("karadeniz"), ids.join());
+  assert.equal(pageMeta("/en/gunubirlik-turlar", BASE).index, true);
+  const xml = sitemapXml(BASE);
+  assert.ok(xml.includes(`${BASE}/gunubirlik-turlar</loc>`));
+  assert.ok(xml.includes(`${BASE}/en/gunubirlik-turlar</loc>`));
 });
 
 test("very long paths are rejected quickly instead of stalling the server", async () => {

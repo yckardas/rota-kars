@@ -118,10 +118,14 @@ function SlideVideo({
 export function HeroSlider({
   tours,
   title,
+  titleLead,
   children,
 }: {
   tours: Tour[];
   title: string;
+  // Başlığın görünmeyen ön eki: ekran okuyucu ve arama motoru sayfanın konusunu
+  // ("Kars çıkışlı turlar") okur, etiket görsel olarak kısa kalır.
+  titleLead?: string;
   children?: ReactNode;
 }) {
   const { t } = useLang();
@@ -149,7 +153,10 @@ export function HeroSlider({
         className="rk-hero rk-hero-empty container"
         aria-labelledby="rk-hero-title"
       >
-        <h1 id="rk-hero-title">{title}</h1>
+        <h1 id="rk-hero-title">
+          {titleLead && <span className="sr-only">{titleLead}</span>}
+          {title}
+        </h1>
         {children}
       </section>
     );
@@ -171,6 +178,7 @@ export function HeroSlider({
         }}
       >
         <h1 id="rk-hero-title" className="rk-hello">
+          {titleLead && <span className="sr-only">{titleLead}</span>}
           {title}
         </h1>
         {tours.map((tour, k) => {
