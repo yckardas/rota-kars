@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import { openStore } from "../server/store.mjs";
 import { createApp } from "../server/app.mjs";
 import { invoiceUuid } from "../server/invoice-ubl.mjs";
+import { spans } from "../server/invoice-reconcile.mjs";
 
 const KEY = "nes-test-key-SECRET-123";
 const MINUTE = 60000;
@@ -103,6 +104,22 @@ function fakeNes() {
     if (list) {
       const docType = list[1].startsWith("earchive") ? "earsiv" : "efatura";
       if (list[2]) return json(200, { data: [] });
+      // Canlı NES: tek istekte tarih aralığı en fazla 31 gün (2026-12-22 canlıda görüldü).
+      // Güvenli yorum: bitiş ile başlangıç arasında en çok 30 gün fark.
+      if (
+        p.startDate &&
+        p.endDate &&
+        (Date.parse(p.endDate) - Date.parse(p.startDate)) / 86400000 > 30
+      )
+        return json(400, {
+          message: "Maksimum tarih aralığı aşıldı",
+          errors: [
+            {
+              code: "MAX_DATE_RANGE",
+              description: "Tarih aralığı en fazla 31 gün olabilir",
+            },
+          ],
+        });
       let rows = docs[docType].filter(
         (d) =>
           (!p.uuid || d.id === p.uuid) &&
@@ -627,7 +644,8 @@ test("NES listesi 20 sayfayla sınırlı: truncated; NES hatası 502, anahtar s�
   const res = await reconcile();
   assert.equal(res.status, 200, JSON.stringify(res.json));
   assert.equal(res.json.truncated, true);
-  assert.equal(nes.lists("earsiv").length, 20);
+  // Varsayılan pencere iki parça (en çok 30 gün): her parça 20 sayfada kesilir.
+  assert.equal(nes.lists("earsiv").length, 40);
 
   nes.always("GET /einvoice/v1/outgoing/invoices", () =>
     json(500, { message: `boom ${KEY}` }),
@@ -823,22 +841,26 @@ test("NES penceresinin son günü dahil: endDate son günün ertesi; refresh=1 �
   const d = nes.add("earsiv", { partyName: "Ayşe Yılmaz", payable: 50000 });
   const res = await reconcile();
   assert.equal(rowOf(res, p.id).matches[0]?.uuid, d.id, "bugünkü belge");
-  const [first] = nes.lists("earsiv");
+  // Pencere 2026-09-14 → 2026-10-18 (son günün ertesi); NES'e en çok 30 günlük parçalarla gider.
+  const [first, second] = nes.lists("earsiv");
   assert.equal(first.params.startDate, "2026-09-14");
-  assert.equal(first.params.endDate, "2026-10-18");
+  assert.equal(first.params.endDate, "2026-10-14");
+  assert.equal(second.params.startDate, "2026-10-14");
+  assert.equal(second.params.endDate, "2026-10-18");
   assert.equal(res.json.refreshed, false);
 
+  // Her karşılaştırma iki parça ister.
   const n = () => nes.lists("earsiv").length;
   const before = n();
   const fresh = await reconcile("refresh=1");
   assert.equal(fresh.json.refreshed, true);
-  assert.equal(n(), before + 1);
+  assert.equal(n(), before + 2);
   const again = await reconcile("refresh=1");
   assert.equal(again.json.refreshed, false, "30 saniye dolmadı");
-  assert.equal(n(), before + 1);
+  assert.equal(n(), before + 2);
   advance(31000);
   assert.equal((await reconcile("refresh=1")).json.refreshed, true);
-  assert.equal(n(), before + 2);
+  assert.equal(n(), before + 4);
   assert.equal((await reconcile("refresh=x")).status, 400);
 });
 
@@ -847,7 +869,7 @@ test("NES süre sınırı: istek tümüyle sınırı aşarsa 502 ve Türkçe mes
     extraEnv: { NES_RECONCILE_DEADLINE_MS: "400" },
   });
   await pay(await book("Ayşe Yılmaz"), 50000);
-  // Önce gecikmeli ama sınır içinde yanıt: iki eşzamanlı istek NES'e tek liste çağrısı yapar.
+  // Önce gecikmeli ama sınır içinde yanıt: iki eşzamanlı istek NES listesini bir kez çeker.
   nes.always("GET /earchive/v1/invoices", async (real, c) => {
     if (!c.params.query) await new Promise((r) => setTimeout(r, 150));
     return real();
@@ -855,7 +877,8 @@ test("NES süre sınırı: istek tümüyle sınırı aşarsa 502 ve Türkçe mes
   const [a, b] = await Promise.all([reconcile(), reconcile()]);
   assert.equal(a.status, 200, JSON.stringify(a.json));
   assert.equal(b.status, 200, JSON.stringify(b.json));
-  assert.equal(nes.lists("earsiv").length, 1);
+  // Pencerenin iki parçası, iki istek için yine yalnız bir kez çekilir.
+  assert.equal(nes.lists("earsiv").length, 2);
 
   // Yanıt vermeyen NES: sınırda kesilir.
   nes.always(
@@ -1099,4 +1122,31 @@ test("Bekliyor satırı rezervasyonun kart iadelerini gösterir (refunded); naki
   assert.equal(row.state, "pending");
   assert.equal(row.refunded, 30000);
   assert.equal(rowOf(res, other.id).refunded, 0);
+});
+
+test("NES 31 gün sınırı: pencere en çok 30 gün farklı parçalara bölünür; 92 günlük aralıkta her parçadaki belge bulunur, sınırdaki belge tek sayılır", async (t) => {
+  assert.deepEqual(spans("2026-09-14", "2026-10-18"), [
+    { startDate: "2026-09-14", endDate: "2026-10-14" },
+    { startDate: "2026-10-14", endDate: "2026-10-18" },
+  ]);
+  assert.deepEqual(spans("2026-10-01", "2026-10-02"), [
+    { startDate: "2026-10-01", endDate: "2026-10-02" },
+  ]);
+  assert.deepEqual(spans(undefined, undefined), [
+    { startDate: undefined, endDate: undefined },
+  ]);
+  const { nes, book, pay, reconcile, rowOf } = await fixture(t);
+  const p = await pay(await book("Ayşe Yılmaz"), 50000);
+  const d = nes.add("earsiv", { partyName: "Ayşe Yılmaz", payable: 50000 });
+  // 92 gün: pencere 2026-07-14 → 2026-10-18, dört parça; hepsi NES sınırının içinde.
+  const res = await reconcile("from=2026-07-17&to=2026-10-17");
+  assert.equal(res.status, 200, JSON.stringify(res.json));
+  assert.equal(rowOf(res, p.id).matches[0]?.uuid, d.id);
+  const parts = nes.lists("earsiv").map((c) => c.params);
+  assert.ok(parts.length >= 4);
+  for (const x of parts)
+    assert.ok(
+      (Date.parse(x.endDate) - Date.parse(x.startDate)) / 86400000 <= 30,
+      JSON.stringify(x),
+    );
 });
