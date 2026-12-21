@@ -284,6 +284,10 @@ function eArchiveReference(id, issueDate, typeCode) {
 export function buildInvoiceUbl(input) {
   const { amounts, profile, online } = input;
   if (!PROFILES.includes(profile)) throw new UblError("invalid_profile");
+  // NES numarayı seri önekinden verir (3 büyük harf/rakam); boş numarayı reddeder. Seri yalnız
+  // kuru çalışmada (NES'e gitmeyen hazırlıkta) boş kalabilir.
+  if (input.series != null && !/^[A-Z0-9]{3}$/.test(input.series))
+    throw new UblError("invalid_series");
   // Ödenecek tutarı 0 olan kalemler XML'e yazılmaz; toplamlara katkıları zaten 0'dır.
   const lines = amounts.lines.filter((l) => l.gross - l.discount > 0);
   if (!lines.length) throw new UblError("empty_invoice");
@@ -345,7 +349,7 @@ export function buildInvoiceUbl(input) {
     el("cbc:UBLVersionID", "2.1") +
     el("cbc:CustomizationID", "TR1.2") +
     el("cbc:ProfileID", profile) +
-    "<cbc:ID></cbc:ID>" +
+    el("cbc:ID", input.series ?? "") +
     el("cbc:CopyIndicator", "false") +
     el("cbc:UUID", input.uuid) +
     el("cbc:IssueDate", issued.date) +

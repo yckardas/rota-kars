@@ -122,12 +122,30 @@ const vatEntry = lazy(() =>
   }),
 );
 const modeSchema = lazy(() => z.enum(MODES));
+// Belge serisi: NES'te tanımlı 3 haneli önek (büyük harf/rakam, GIB ile başlamaz). Boşsa NES'teki
+// etkin varsayılan seri kullanılır.
+const seriesValue = lazy(() =>
+  z
+    .string()
+    .trim()
+    .toUpperCase()
+    .refine(
+      (v) => v === "" || (/^[A-Z0-9]{3}$/.test(v) && !v.startsWith("GIB")),
+      "Fatura serisi 3 büyük harf ya da rakam olmalı (ör. RKT).",
+    ),
+);
 const stampSchema = lazy(() => z.number().int().nullable());
 // Panelden gelen ayar: startsAt sunucuda yazılır (gövdede gelirse yok sayılır); verilmeyen
 // KDV kalemleri olduğu gibi kalır.
 const inputSchema = lazy(() =>
   z.object({
     mode: z.enum(MODES),
+    series: z
+      .object({
+        earsiv: seriesValue().optional(),
+        efatura: seriesValue().optional(),
+      })
+      .optional(),
     vat: z
       .object(
         Object.fromEntries(VAT_KEYS.map((k) => [k, vatEntry().optional()])),
@@ -138,6 +156,7 @@ const inputSchema = lazy(() =>
 const defaultSettings = () => ({
   mode: "off",
   startsAt: { test: null, production: null },
+  series: { earsiv: "", efatura: "" },
   vat: Object.fromEntries(
     VAT_KEYS.map((k) => [
       k,
@@ -161,6 +180,10 @@ const readSettings = (body) => {
     startsAt: {
       test: field(stampSchema(), body?.startsAt?.test, null),
       production: field(stampSchema(), body?.startsAt?.production, null),
+    },
+    series: {
+      earsiv: field(seriesValue(), body?.series?.earsiv ?? "", ""),
+      efatura: field(seriesValue(), body?.series?.efatura ?? "", ""),
     },
     vat: Object.fromEntries(
       VAT_KEYS.map((k) => [
@@ -714,7 +737,8 @@ export async function createInvoicing(
       const value = inputSchema().parse(input);
       return tx(async () => {
         const current = await settings(),
-          vat = { ...current.vat };
+          vat = { ...current.vat },
+          series = { ...current.series, ...(value.series || {}) };
         for (const [key, entry] of Object.entries(value.vat || {}))
           if (entry) vat[key] = entry;
         if (value.mode === "direct" && nesEnv !== "production")
@@ -765,6 +789,7 @@ export async function createInvoicing(
             startsAt: launch
               ? { ...current.startsAt, [nesEnv]: now }
               : current.startsAt,
+            series,
             vat,
           },
           updated_at: now,

@@ -17,6 +17,7 @@ export const PATHS = {
     detail: (uuid) => `/earchive/v1/invoices/${uuid}`,
     pdf: (uuid) => `/earchive/v1/invoices/${uuid}/pdf`,
     email: "/earchive/v1/invoices/email/send",
+    series: "/earchive/v1/definitions/series?status=Active",
   },
   efatura: {
     upload: "/einvoice/v1/uploads/document",
@@ -25,6 +26,7 @@ export const PATHS = {
     detail: null,
     pdf: (uuid) => `/einvoice/v1/outgoing/invoices/${uuid}/pdf`,
     email: "/einvoice/v1/outgoing/invoices/email/send",
+    series: "/einvoice/v1/definitions/series?status=Active",
     alias: (taxNo, aliasType = "Pk") =>
       `/einvoice/v1/users/${taxNo}/${aliasType}`,
   },
@@ -306,6 +308,29 @@ export function createNesClient(config, send = globalThis.fetch) {
      * Mükellefin ilk etiketi: varsayılan Pk (posta kutusu), "Gb" ile gönderici kutusu. e-Fatura
      * mükellefi değilse (404) null.
      */
+    /**
+     * NES'te etkin varsayılan belge serisi (3 harf). Boş cbc:ID'yi NES "DOKUMAN NUMARASI
+     * GECERSIZ" diye reddeder; seri öneki gidince sıradaki numarayı NES verir. Yoksa null.
+     */
+    async defaultSeries(docType) {
+      const { status, data } = await getJson(pathsFor(docType).series);
+      if (!Array.isArray(data))
+        throw new NesError(
+          "NES series response was not understood",
+          status,
+          "bad_response",
+          false,
+        );
+      const found = data.find(
+        (s) =>
+          isObj(s) &&
+          s.isDefault === true &&
+          s.activeStatus === "Active" &&
+          /^[A-Z0-9]{3}$/.test(str(s.serie)),
+      );
+      return found ? found.serie : null;
+    },
+
     async eInvoiceAlias(taxNo, aliasType = "Pk") {
       const res = await request(
         "GET",

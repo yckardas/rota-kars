@@ -9,11 +9,18 @@ type VatEntry = {
   exemption_code: string;
   exemption_reason: string;
 };
+type Series = { earsiv: string; efatura: string };
+const NO_SERIES: Series = { earsiv: "", efatura: "" };
+const SERIES_RE = /^([A-Z0-9]{3})?$/;
 type Overview = {
   configured: boolean;
   env: "test" | "production";
   mode: Mode;
-  settings: { mode: Mode; vat: Record<string, VatEntry> };
+  settings: {
+    mode: Mode;
+    vat: Record<string, VatEntry>;
+    series?: Series;
+  };
   identity: { scheme: string; last4: string | null } | null;
   credits: { defined: number; used: number } | null;
   sellerMatches: boolean | null;
@@ -46,11 +53,13 @@ export function InvoicingSettings({ owner }: { owner: boolean }) {
     [failed, setFailed] = useState(false),
     [mode, setMode] = useState<Mode>("off"),
     [vat, setVat] = useState<Record<string, VatEntry>>({}),
+    [series, setSeries] = useState<Series>(NO_SERIES),
     [busy, setBusy] = useState<"" | "load" | "save">("load");
   const apply = (o: Overview) => {
     setOv(o);
     setMode(o.settings.mode);
     setVat(o.settings.vat);
+    setSeries(o.settings.series ?? NO_SERIES);
   };
   const load = useCallback(async () => {
     setBusy("load");
@@ -96,6 +105,14 @@ export function InvoicingSettings({ owner }: { owner: boolean }) {
         zeroBad.join(", ") +
         ".",
     );
+  for (const [key, label] of [
+    ["earsiv", "e-Arşiv"],
+    ["efatura", "e-Fatura"],
+  ] as const)
+    if (!SERIES_RE.test(series[key]) || series[key].startsWith("GIB"))
+      blockers.push(
+        `${label} serisi 3 büyük harf ya da rakam olmalı (ör. RKT) ya da boş bırakılmalı.`,
+      );
   if (ov && mode === "direct" && ov.env !== "production")
     blockers.push(
       "Direkt mod yalnız canlı ortamda (NES_ENV=production) seçilebilir.",
@@ -119,7 +136,7 @@ export function InvoicingSettings({ owner }: { owner: boolean }) {
       return;
     setBusy("save");
     try {
-      await post("/admin/invoicing", { mode, vat });
+      await post("/admin/invoicing", { mode, vat, series });
       feedback.ok("Fatura ayarları kaydedildi.");
       await load();
     } catch (err) {
@@ -197,6 +214,27 @@ export function InvoicingSettings({ owner }: { owner: boolean }) {
               ))}
             </select>
           </label>
+          {(["earsiv", "efatura"] as const).map((key) => (
+            <label className="field" key={key}>
+              {key === "earsiv" ? "e-Arşiv serisi" : "e-Fatura serisi"}
+              <input
+                value={series[key]}
+                disabled={disabled}
+                maxLength={3}
+                placeholder="NES varsayılanı"
+                onChange={(e) =>
+                  setSeries((v) => ({
+                    ...v,
+                    [key]: e.target.value.toUpperCase().trim(),
+                  }))
+                }
+              />
+            </label>
+          ))}
+          <p className="row-note">
+            Boş bırakılırsa NES'te varsayılan olarak işaretli seri kullanılır;
+            fatura numarasını NES bu seriden verir.
+          </p>
           <table className="invoicing-vat">
             <thead>
               <tr>
