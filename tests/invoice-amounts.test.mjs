@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   invoiceLines,
+  paymentLines,
   AmountError,
   VAT_KEYS,
 } from "../server/invoice-amounts.mjs";
@@ -180,4 +181,78 @@ test("ana kalem eksiye düşerse invoice_total_mismatch", () => {
     () => run({ transfer_amount: 90000, total: 50000 }),
     code("invoice_total_mismatch"),
   );
+});
+
+const R468 = {
+  subtotal: 400000,
+  discount_amount: 40000,
+  transfer: { amount: 60000 },
+  extras: [{ type: "accommodation", label: "Otel", amount: 100000 }],
+  manual_discount_amount: 52000,
+  total: 468000,
+};
+const pay = (r, amount) => paymentLines(r, amount, { vat: VAT, abroad: false });
+
+test("paymentLines: 140400'lük ödeme kalemlere %30 orantılı dağılır", () => {
+  const x = pay(R468, 140400);
+  assert.deepEqual(
+    x.lines.map((l) => [l.category, l.gross, l.discount]),
+    [
+      ["tour_domestic", 97200, 0],
+      ["transfer", 16200, 0],
+      ["accommodation", 27000, 0],
+    ],
+  );
+  assert.equal(x.payable, 140400);
+  assert.equal(x.net + x.vat, 140400);
+  assert.deepEqual(
+    x.lines.map((l) => l.net + l.vat),
+    [97200, 16200, 27000],
+  );
+});
+
+test("paymentLines: kalan kuruş sondan başa pozitif kalemlere eklenir", () => {
+  const r = {
+    total: 300,
+    transfer: { amount: 100 },
+    extras: [{ type: "other", label: "X", amount: 100 }],
+  };
+  const x = pay(r, 100);
+  assert.deepEqual(
+    x.lines.map((l) => l.gross),
+    [33, 33, 34],
+  );
+  assert.equal(x.payable, 100);
+  const y = pay(r, 101);
+  assert.deepEqual(
+    y.lines.map((l) => l.gross),
+    [33, 34, 34],
+  );
+});
+
+test("paymentLines: ödeme toplamı aşarsa ya da geçersizse hata", () => {
+  assert.throws(() => pay(R468, 468001), code("payment_exceeds_total"));
+  assert.throws(() => pay(R468, 0), code("invalid_amount"));
+  assert.throws(() => pay(R468, -5), code("invalid_amount"));
+  assert.throws(() => pay(R468, 10.5), code("invalid_amount"));
+  assert.throws(() => pay(R468, "100"), code("invalid_amount"));
+});
+
+test("paymentLines: invoiceLines hataları geçer", () => {
+  assert.throws(
+    () => paymentLines(R468, 1000, { vat: {}, abroad: false }),
+    code("vat_missing:tour_domestic"),
+  );
+});
+
+test("paymentLines: ödeme toplama eşitse invoiceLines ile aynı tutarlar", () => {
+  const full = pay(R468, 468000);
+  const inv = run(R468);
+  assert.deepEqual(
+    full.lines.map((l) => [l.category, l.gross, l.net, l.vat]),
+    inv.lines.map((l) => [l.category, l.gross - l.discount, l.net, l.vat]),
+  );
+  assert.equal(full.net, inv.net);
+  assert.equal(full.vat, inv.vat);
+  assert.deepEqual(full.byRate, inv.byRate);
 });
