@@ -1461,7 +1461,9 @@ export function Information({ catalog }: { catalog: Catalog }) {
                   olduğunda o sayfanın adresi, rezervasyon tutarı, rezervasyon
                   numaranızdan türetilmiş tek yönlü bir kod, tıkladığınız Google
                   reklamının kimliği, IP adresi ile tarayıcı ve cihaz bilgileri
-                  aktarılır. Gezdiğiniz diğer sayfalar Google’a bildirilmez ve
+                  aktarılır. Ayrıca Google etiketi yüklendiğinde açık olan
+                  sayfanın adresi ve başlığı da gider; site içinde gezdiğiniz
+                  diğer sayfalar Google’a ayrıca bildirilmez. Bu veriler
                   kişiselleştirilmiş reklam (yeniden pazarlama) için kullanılmaz.
                 </>
               )}{" "}
