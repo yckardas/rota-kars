@@ -92,10 +92,26 @@ const fields = lazy(() =>
     lang: z.enum(["tr", "en"]).optional(),
     // Ekip bildirimi: işten kaç gün önce (gönderilmezse açarken 3, düzenlemede kayıttaki).
     reminderDays: reminderDaysSchema().optional(),
+    // Dış transfer: işi başka firmaya / şoföre verince ona ödenen tutar (kuruş; 0 = yok).
+    // Müşterinin toplamı değişmez; Finans'ta ciro toplam − bu tutardır. Gönderilmezse açarken
+    // 0, düzenlemede kayıttaki.
+    externalCost: z.number().int().min(0).max(100000000).optional(),
     // Şirket faturası bilgisi; düzenlemede gönderilmezse kayıttaki korunur.
     invoiceInfo: invoiceInfoSchema().optional(),
   }),
 );
+// Dış transfere verilen tutar işin fiyatını aşamaz (yazım hatası).
+const externalWithinAmount = (x, ctx) => {
+  if ((x.externalCost || 0) > x.amount)
+    ctx.addIssue({
+      code: "custom",
+      path: ["externalCost"],
+      message: "Dış transfere verilen tutar işin fiyatını aşamaz.",
+    });
+};
+// Kayıtta dış transfere verilen tutar (kuruş); özel iş dışında 0.
+export const externalCostOf = (r) =>
+  r?.kind === "custom" ? Math.max(0, Number(r.custom_job?.externalCost) || 0) : 0;
 const endAfterStart = (x, ctx) => {
   const start = startOf(x),
     end = endOf(x);
@@ -124,9 +140,12 @@ export const customJobSchema = lazy(() =>
       confirm: z.boolean().default(false),
       belowDeposit: z.boolean().default(false),
     })
-    .superRefine(endAfterStart),
+    .superRefine(endAfterStart)
+    .superRefine(externalWithinAmount),
 );
-const customJobUpdateSchema = lazy(() => fields().superRefine(endAfterStart));
+const customJobUpdateSchema = lazy(() =>
+  fields().superRefine(endAfterStart).superRefine(externalWithinAmount),
+);
 
 const trDate = (text) => {
   const [y, m, d] = String(text || "").split("-");
@@ -252,6 +271,7 @@ const recordFields = (input, pii, previous = null) => ({
     endTime: input.endTime || null,
     reminderDays:
       input.reminderDays ?? previous?.custom_job?.reminderDays ?? DEFAULT_REMINDER_DAYS,
+    externalCost: input.externalCost ?? previous?.custom_job?.externalCost ?? 0,
   },
   service_date: input.startDate,
   service_time: input.startTime,

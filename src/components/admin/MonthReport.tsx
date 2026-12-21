@@ -12,6 +12,8 @@ type Report = {
     guests: number;
     reservations: number;
     revenue: number;
+    // Özel işte dış transfere verilen (ciroya girmez).
+    externalTransfer?: number;
     outstanding: number;
     cancelled: number;
     noShow: number;
@@ -79,7 +81,10 @@ export function MonthReport() {
             <div>
               <span>Ciro (tur tarihine göre)</span>
               <strong>{currency(data.totals.revenue)}</strong>
-              <small>Kalan alacak: {currency(data.totals.outstanding)}</small>
+              <small>
+                Kalan alacak: {currency(data.totals.outstanding)}
+                {data.totals.externalTransfer ? ` · dış transfere verilen ${currency(data.totals.externalTransfer)}` : ""}
+              </small>
             </div>
             <div>
               <span>Doluluk</span>

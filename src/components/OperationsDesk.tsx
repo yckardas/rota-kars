@@ -1698,6 +1698,12 @@ function BookingControls({
                     {r.custom_job?.vehicle ? ` · ${r.custom_job.vehicle}` : ""}
                   </small>
                 </li>
+                {Boolean(r.custom_job?.externalCost) && (
+                  <li>
+                    <span>Dış transfer</span> {currency(r.custom_job!.externalCost!)} verildi · ciroya kalan{" "}
+                    {currency(Math.max(0, r.total - r.custom_job!.externalCost!))}
+                  </li>
+                )}
                 {r.customer_note && (
                   <li>
                     <span>Müşteri notu</span> {r.customer_note}
