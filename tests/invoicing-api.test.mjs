@@ -124,6 +124,10 @@ function fakeNes() {
     }
     if (/^\/einvoice\/v1\/users\/\d+\/(Pk|Gb)$/.test(path))
       return json(404, {});
+    if (/^\/(earchive|einvoice)\/v1\/definitions\/series$/.test(path))
+      return json(200, [
+        { serie: "RKA", isDefault: true, activeStatus: "Active" },
+      ]);
     if (path === "/general/v1/management/identifications")
       return json(200, nes.identity);
     if (path === "/general/v1/management/creditsummary")

@@ -352,3 +352,15 @@ test("hizmet tarihi bilinmiyorsa gönderim tarihi fatura tarihi olur; internet s
   );
   assert.ok(!efatura.includes("<cac:Delivery>"));
 });
+
+test("seri verilince cbc:ID seri öneki olur (numarayı NES verir); geçersiz seri reddedilir; verilmezse boş", () => {
+  assert.match(
+    buildInvoiceUbl(input({ series: "RKT" })),
+    /<cbc:ProfileID>EARSIVFATURA<\/cbc:ProfileID><cbc:ID>RKT<\/cbc:ID>/,
+  );
+  assert.throws(
+    () => buildInvoiceUbl(input({ series: "rk" })),
+    (e) => e instanceof UblError && e.code === "invalid_series",
+  );
+  assert.match(buildInvoiceUbl(input()), /<cbc:ID><\/cbc:ID>/);
+});

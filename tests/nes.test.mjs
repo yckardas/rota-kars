@@ -504,3 +504,43 @@ test("şematron reddinde NES'in detail ve data alanları hata metnine girer, ana
   assert.doesNotMatch(e.message, /secret-key-123/);
   assert.ok(e.message.length <= 300);
 });
+
+test("defaultSeries: etkin ve varsayılan seriyi türüne göre döner; yoksa null; okunamazsa geçici hata", async () => {
+  const series = (list) => client(() => json(200, list));
+  const row = (serie, isDefault, activeStatus = "Active") => ({
+    id: "x",
+    createdAt: "2026-12-19T00:00:00+03:00",
+    activeStatus,
+    serie,
+    isDefault,
+    isPortal: true,
+    counters: [],
+  });
+  const a = series([
+    row("ABC", false),
+    row("RKT", true),
+    row("OLD", true, "Passive"),
+  ]);
+  assert.equal(await a.nes.defaultSeries("earsiv"), "RKT");
+  assert.equal(
+    a.calls[0].url,
+    "https://apitest.nes.com.tr/earchive/v1/definitions/series?status=Active",
+  );
+  const e = series([row("EFT", true)]);
+  assert.equal(await e.nes.defaultSeries("efatura"), "EFT");
+  assert.equal(
+    e.calls[0].url,
+    "https://apitest.nes.com.tr/einvoice/v1/definitions/series?status=Active",
+  );
+  assert.equal(
+    await series([row("ABC", false)]).nes.defaultSeries("earsiv"),
+    null,
+  );
+  const bad = await caught(series({ nope: 1 }).nes.defaultSeries("earsiv"));
+  assert.equal(bad.code, "bad_response");
+  assert.equal(bad.permanent, false);
+  const denied = client(() => json(403, { message: "Forbidden" }));
+  const e403 = await caught(denied.nes.defaultSeries("earsiv"));
+  assert.equal(e403.status, 403);
+  assert.equal(e403.permanent, true);
+});

@@ -55,6 +55,7 @@ const UBL_MESSAGES = {
   vat_exemption_missing: "%0 KDV oranlı kalemde istisna kodu eksik",
   empty_invoice: "Faturalanacak kalem yok",
   invoice_total_mismatch: "Fatura toplamı rezervasyon tutarıyla eşleşmiyor",
+  invalid_series: "Fatura serisi geçersiz; panelde 3 haneli seriyi düzeltin",
 };
 
 const log = (fields) =>
@@ -91,6 +92,13 @@ const paymentMethodOf = (method) =>
     : method === "bank_transfer"
       ? "EFT/HAVALE"
       : "DIGER";
+
+const NO_SERIES = {
+  earsiv:
+    "NES'te etkin varsayılan e-Arşiv serisi yok; NES Portal'da seri tanımlayın ya da panelde fatura serisini girin",
+  efatura:
+    "NES'te etkin varsayılan e-Fatura serisi yok; NES Portal'da seri tanımlayın ya da panelde fatura serisini girin",
+};
 
 /** NES'in kendi açıklaması, "NES HTTP 422:" öneki olmadan. */
 function nesText(err) {
@@ -301,8 +309,9 @@ export function createInvoicingWorker(
       buyer: { type: buyer.type, name: buyer.name },
     };
     const online = onlineOf(r);
-    const build = (docType, issuedAt) =>
+    const build = (docType, issuedAt, series = null) =>
       buildInvoiceUbl({
+        series,
         profile: docType === "efatura" ? "TEMELFATURA" : "EARSIVFATURA",
         uuid: rec.uuid,
         issueDate: new Date(issuedAt),
@@ -376,11 +385,34 @@ export function createInvoicingWorker(
       if (!senderAlias) return manual(NO_SENDER_ALIAS);
     }
 
+    // Belge serisi: panelde girilmişse o, yoksa NES'teki etkin varsayılan seri (geçiş başına bir
+    // kez sorulur). NES boş belge numarasını "DOKUMAN NUMARASI GECERSIZ" diye reddeder; seri öneki
+    // gidince sıradaki numarayı kendisi verir.
+    let series = run.settings.series?.[docType] || null;
+    if (!series) {
+      run.series ??= {};
+      run.series[docType] ??= run.nes.defaultSeries(docType);
+      try {
+        series = await run.series[docType];
+      } catch (e) {
+        if (e instanceof NesError && e.permanent)
+          return failed(
+            `NES belge serileri okunamadı (${nesText(e)}); panelde fatura serisini girin`.slice(
+              0,
+              300,
+            ),
+            snapshot,
+          );
+        throw e;
+      }
+      if (!series) return failed(NO_SERIES[docType], snapshot);
+    }
+
     // (7) Fatura tarihi yükleme anıdır. Direkt gönderim yalnız canlıda ve o anki ayarla.
     const issuedAt = clock();
     let xml;
     try {
-      xml = build(docType, issuedAt);
+      xml = build(docType, issuedAt, series);
     } catch (e) {
       if (e instanceof UblError)
         return failed(

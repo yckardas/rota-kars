@@ -66,6 +66,8 @@ function fakeNes() {
     identity: [{ id: "i-1", schemeId: "VKN", value: SELLER_VKN }],
     registered: new Map(),
     gb: GB,
+    // NES'te tanımlı belge serileri (GET .../definitions/series?status=Active).
+    series: [{ serie: "RKA", isDefault: true, activeStatus: "Active" }],
     on: (route, ...fns) => (once[route] ||= []).push(...fns),
     always: (route, fn) => (always[route] = fn),
     uploads: () => calls.filter((c) => c.route.endsWith("/uploads/document")),
@@ -98,6 +100,18 @@ function fakeNes() {
       method = init.method || "GET";
     const upload = /^\/(earchive|einvoice)\/v1\/uploads\/document$/.exec(path);
     if (method === "POST" && upload) {
+      // Canlı NES boş belge numarasını şematron hatasıyla reddeder (2026-12-19).
+      if (!/^[A-Z0-9]{3}$/.test(tag(call.xml, "cbc:ID") ?? ""))
+        return json(422, {
+          message: "HATALI ISTEK",
+          errors: [
+            {
+              code: "1000",
+              description: "SCHEMATRON_CHECK_RESULT_HAS_FAILED",
+              detail: "DOKUMAN NUMARASI (<cbc:ID>) GECERSIZ",
+            },
+          ],
+        });
       const uuid = uuidOf(call.xml);
       if (docs.has(uuid))
         return json(422, {
@@ -131,6 +145,11 @@ function fakeNes() {
         doc && doc.docType === docType && doc.draft === Boolean(found[2]);
       return json(200, { data: hit ? [list(doc)] : [] });
     }
+    if (
+      method === "GET" &&
+      /^\/(earchive|einvoice)\/v1\/definitions\/series$/.test(path)
+    )
+      return json(200, nes.series);
     const alias = /^\/einvoice\/v1\/users\/(\d+)\/(Pk|Gb)$/.exec(path);
     if (alias) {
       const value =
@@ -292,6 +311,7 @@ test("bireysel e-Arşiv test ortamında taslak yüklenir ve draft olur", async (
     "GET /earchive/v1/invoices",
     "GET /earchive/v1/invoices/drafts",
     "GET /general/v1/management/identifications",
+    "GET /earchive/v1/definitions/series",
     "POST /earchive/v1/uploads/document",
   ]);
   const [up] = nes.uploads();
@@ -305,6 +325,8 @@ test("bireysel e-Arşiv test ortamında taslak yüklenir ve draft olur", async (
   assert.equal(up.form.SourceAppRecordId, r.reference);
   assert.equal(up.form.ReceiverAlias, undefined);
   assert.equal(tag(up.xml, "cbc:ProfileID"), "EARSIVFATURA");
+  // Belge numarası yerine NES'teki varsayılan seri öneki gider; numarayı NES verir.
+  assert.equal(tag(up.xml, "cbc:ID"), "RKA");
   assert.equal(uuidOf(up.xml), invoiceUuid(r.id, "test"));
   assert.equal(tag(up.xml, "cbc:PayableAmount"), "1500.00");
   // Fatura tarihi yükleme anıdır (İstanbul saati).
@@ -1168,4 +1190,51 @@ test("tarama kaydı kaçan tam ödenmiş rezervasyonu kuyruğa alır", async (t)
   await s.invoicing.saveSettings({ mode: "off", vat: VAT }, OWNER);
   await s.invoicing.sweep();
   assert.equal(await record(r), null);
+});
+
+test("belge serisi: panelde girilen seri NES varsayılanından önce gelir; seri yoksa ya da okunamazsa belge gönderilmez", async (t) => {
+  const { s, nes, book, record } = await setup(t);
+  // Panelde seri girilir: NES'e seri sorulmaz, belge numarası o seriyle gider.
+  await s.invoicing.saveSettings(
+    { mode: "draft", series: { earsiv: "web" } },
+    OWNER,
+  );
+  assert.equal((await s.invoicing.settings()).series.earsiv, "WEB");
+  const a = await book([1]);
+  await s.invoicing.processBatch();
+  assert.equal(tag(nes.uploads()[0].xml, "cbc:ID"), "WEB");
+  assert.ok(!nes.routes().includes("GET /earchive/v1/definitions/series"));
+  assert.equal((await record(a)).status, "draft");
+  await assert.rejects(
+    s.invoicing.saveSettings(
+      { mode: "draft", series: { earsiv: "GIB" } },
+      OWNER,
+    ),
+  );
+
+  // Panelde seri yok, NES'te de varsayılan yok: belge gönderilmez, sebep yazılır.
+  await s.invoicing.saveSettings(
+    { mode: "draft", series: { earsiv: "" } },
+    OWNER,
+  );
+  nes.series = [{ serie: "ESK", isDefault: false, activeStatus: "Active" }];
+  const b = await book([2]);
+  await s.invoicing.processBatch();
+  const rb = await record(b);
+  assert.equal(rb.status, "failed");
+  assert.match(rb.last_error, /varsayılan e-Arşiv serisi yok/);
+  assert.equal(nes.uploads().length, 1);
+});
+
+test("belge serisi okunamazsa (yetki) fatura failed olur, yükleme yapılmaz", async (t) => {
+  const { nes, book, record, s } = await setup(t);
+  nes.always("GET /earchive/v1/definitions/series", () =>
+    json(403, { message: "Forbidden" }),
+  );
+  const r = await book([3]);
+  await s.invoicing.processBatch();
+  const rec = await record(r);
+  assert.equal(rec.status, "failed");
+  assert.match(rec.last_error, /NES belge serileri okunamadı/);
+  assert.equal(nes.uploads().length, 0);
 });
