@@ -185,3 +185,62 @@
 - [ ] **Adım 1:** Değişiklikleri yapın.
 - [ ] **Adım 2:** `npm run typecheck`, `npm run build` ve `npm test` temiz olmalı.
 - [ ] **Adım 3:** Commit: "Müşteri sayfasında ödeme başına fatura ve belgeler".
+
+### Task 7: Elle kesilen faturalarla eşleştirme ("Kontrol")
+
+Kullanıcı isteği (2026-12-21, yan sohbette onaylı): Faturalar bölümünde elle kesilen faturalar da görünür ve hangi online ödemenin faturalandığı, hangisinin beklediği kontrol edilir. Bunun için NES'teki tüm faturalar (portaldan elle kesilenler dahil) çekilir ve kart ödemeleriyle eşleştirilir.
+
+**Dosyalar:**
+- `server/nes.mjs`
+- yeni `server/invoice-reconcile.mjs`
+- `server/invoicing-api.mjs`
+- `src/components/admin/InvoiceList.tsx`
+- testler: `tests/nes.test.mjs` ve yeni `tests/invoice-reconcile.test.mjs`
+
+**Arayüzler:**
+- `nes.listInvoices(docType, { startDate, endDate, page, pageSize, query })`:
+  - Uçlar: e-Arşivde `GET /earchive/v1/invoices`, e-Faturada `GET /einvoice/v1/outgoing/invoices`.
+  - Parametre adları NES şemasındaki gibidir: `startDate`, `endDate`, `page`, `pageSize`, `query`, `includeCanceledDocuments=false`.
+  - Döner: `{ items: [{ uuid, number, issueDate, payable (kuruş), buyerName, buyerId, canceled }], page, pages }`.
+  - `buyerName` = `partyName`, yoksa `firstName + " " + familyName`.
+  - Okunamayan yanıt geçici `bad_response` hatasıdır.
+- `reconcile({ from, to })`:
+  - Aralıktaki online ödemeleri tarar (`online:` yöntemli; varsayılan aralık NES canlı açılışından, yani `startsAt.production` ya da geçiş öncesi değeri ile bugün arası).
+  - Her ödeme için sonuç `{ payment_id, reference, amount, payment_at, buyer, state, matches }`. `state` şu değerlerden biridir:
+    - `auto`: ödemenin kendi otomatik faturası var (`issued`, `draft` ya da `manual_issued`).
+    - `matched`: NES'te elle kesilmiş bir fatura bulundu (`matches[0]`, `confidence: "reference" | "heuristic"`).
+    - `pending`: aday yok.
+    - `unsure`: birden çok aday var.
+  - **Kesin eşleşme:** NES'te `query` = rezervasyon referansı (RK-…) ile arandığında, referansı içeren tek belge.
+  - **Sezgisel eşleşme:** Bir belge sezgisel aday olması için, kendi otomatik faturalarımızın UUID'leri dışarıda kalarak şu koşulların hepsini sağlamalı:
+    - `payable` = ödeme tutarı ya da rezervasyon toplamı,
+    - Türkçe büyük/küçük harf ve boşluk normalleştirilmiş alıcı adı rezervasyon sahibinin adıyla ya da şirket unvanıyla aynı,
+    - `issueDate`, ödeme tarihinden 3 gün önce ile 45 gün sonrası arasında.
+    - Tek aday → `matched` (heuristic); birden çok aday → `unsure`.
+  - NES listesi çağrı başına sayfalanır (`pageSize` 100), aralık başına bir kez çekilir ve önbelleğe alınır. Ödeme başına `query` araması yalnız sezgisel aday yoksa ya da birden çoksa yapılır, en çok 50 ödeme.
+- `confirmMatch(paymentId, nesUuid, actor)`: `invoice_matches` koleksiyonuna `{ payment_id, nes_uuid, number, confidence: "confirmed", by, at }` yazar. Onaylanmış eşleşme her zaman `matched` sayılır.
+- Mevcut "Faturası elle kesildi" işareti (`manual_issued`) `auto` grubunda sayılır.
+- **API:**
+  - `GET /api/admin/invoices/reconcile?from&to`: üç grup ve sayıları döner (`auto` + `matched` → "Kesildi"; `pending` → "Bekliyor"; `unsure` → "Emin değilim").
+  - `POST /api/admin/invoices/reconcile/confirm` gövdesi `{ paymentId, nesUuid }`.
+  - NES PDF'i eşleşen elle kesilmiş fatura için `GET /api/admin/invoices/nes/:docType/:uuid/pdf` ile alınır.
+  - Owner ve operations erişebilir.
+- **UI** (Faturalar bölümü, ikinci sekme "Kontrol"):
+  - Tarih aralığı seçilir.
+  - Üç liste gösterilir:
+    - "Kesildi": rezervasyon, tutar, fatura no, otomatik ya da elle etiketi, PDF.
+    - "Bekliyor": rezervasyon, ödeme tarihi, tutar, müşteri; rezervasyonu açma bağlantısı.
+    - "Emin değilim": adaylar listelenir, her aday için "Bu fatura" onay düğmesi.
+  - Eşleşmenin sezgisel olduğu satırda "ad + tutar + tarih eşleşmesi" notu görünür.
+
+- [ ] **Adım 1:** Başarısız testleri yazın (sahte NES listesiyle).
+  - Referansla kesin eşleşme.
+  - Ad + tutar + tarihle tek aday → `matched`; iki aday → `unsure`; aday yok → `pending`.
+  - Kendi otomatik faturamız elle kesilmiş sayılmaz.
+  - `manual_issued` ve otomatik fatura `auto` sayılır.
+  - Onaylanan eşleşme `matched` olur.
+  - Nakit ödemeler listede yer almaz.
+- [ ] **Adım 2:** Testlerin kırmızı olduğunu görün.
+- [ ] **Adım 3:** Kodu ve UI'ı yazın.
+- [ ] **Adım 4:** `npm test`, `npm run typecheck` ve `npm run build` temiz olmalı.
+- [ ] **Adım 5:** Commit: "Faturalar: elle kesilen faturalarla eşleştirme".
