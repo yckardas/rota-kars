@@ -120,6 +120,10 @@ export async function createWorkflow(
             pickup: d.pickup,
             guide_name: d.guide_name,
             guide_phone: d.guide_phone,
+            // Aynı tarihte birden çok araç varsa panel koltuğu "2. araç · koltuk 5" diye yazar.
+            vehicle_no: d.vehicle_no,
+            vehicle_count: Math.max(1, await db.count("departures", { group_id: d.group_id })),
+            vehicle_plate: d.vehicle?.unit?.plate || "",
           }
         : r.kind === "custom"
           ? customInfo(r)
@@ -1611,6 +1615,10 @@ export async function createWorkflow(
         ...info,
         // Sefere bağlı okutmada başka seferin bileti ayırt edilir.
         departureId: r.departure_id || null,
+        // İki araçlı seferde biletin hangi araca ait olduğu.
+        vehicleNo: r.vehicle_no || null,
+        vehicleCount: r.vehicle_count || null,
+        vehiclePlate: r.vehicle_plate || "",
         contactName: r.name,
         phone: r.phone,
         whatsapp: waLink(r.phone) || null,
