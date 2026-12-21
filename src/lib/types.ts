@@ -262,8 +262,15 @@ export type InvoiceInfo =
       city: string;
     };
 export type Reservation = {
-  // Canlıda kesilip imzalanmış fatura varsa available true olur.
-  invoice?: { available: boolean; number: string | null };
+  // Canlıda kesilip imzalanmış her online kart ödemesinin faturası (ödeme başına bir kayıt).
+  invoice?: {
+    invoices: {
+      id: string;
+      number: string | null;
+      amount: number;
+      issued_at: string | null;
+    }[];
+  };
   invoice_info?: InvoiceInfo | { type: "company"; title: string } | null;
   ticket_token: string;
   // Onaylanan yasal belgeler (server/legal.mjs); Türkçe düz metin.

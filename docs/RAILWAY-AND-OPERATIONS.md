@@ -123,7 +123,17 @@ BUCKET="${{buffered-basket.BUCKET}}"
 
 ## Otomatik fatura (NES)
 
-Ödeme tamamlandığında rezervasyon sahibi adına (talep edilmişse şirket adına) NES e-Arşiv, e-Fatura mükellefi şirketlerde e-Fatura düzenlenir. Panelde Bağlantılar > "Otomatik fatura (NES)" kartı: mod (Kapalı/Taslak/Direkt) ve kategori başına KDV oranları (yurt içi tur, yurt dışı tur, transfer, konaklama, araç kiralama, diğer, iptal bedeli). Direkt mod yalnız `NES_ENV=production` iken seçilebilir. Rezervasyon kartında "Fatura" bölümü ve "Fatura sorunlu" filtresi vardır; fatura kesilip imzalanınca müşteri "Rezervasyonum" sayfasından "Faturayı indir" ile alır. NES anahtarının e-Arşiv yükleme, iptal ve e-posta yetkileri olmalı (e-Fatura mükellefi şirketler için e-Fatura yükleme de); anahtar doğrudan Railway Variables'a girilir, sohbette paylaşılmaz.
+Her online kart ödemesi için, ödeme alındığı anda rezervasyon sahibi adına (talep edilmişse şirket adına) NES e-Arşiv, e-Fatura mükellefi şirketlerde e-Fatura düzenlenir. Panelde Bağlantılar > "Otomatik fatura (NES)" kartı: mod (Kapalı/Taslak/Direkt) ve kategori başına KDV oranları (yurt içi tur, yurt dışı tur, transfer, konaklama, araç kiralama, diğer, iptal bedeli). Direkt mod yalnız `NES_ENV=production` iken seçilebilir. Rezervasyon kartında "Fatura" bölümü (kart ödemesi başına bir satır) ve "Fatura sorunlu" filtresi vardır; fatura kesilip imzalanınca müşteri "Rezervasyonum" sayfasından her fatura için ayrı "Faturayı indir · {fatura no}" düğmesiyle alır. NES anahtarının e-Arşiv yükleme, iptal ve e-posta yetkileri olmalı (e-Fatura mükellefi şirketler için e-Fatura yükleme de); anahtar doğrudan Railway Variables'a girilir, sohbette paylaşılmaz.
+
+**Kurallar (2026-12-21 kararı; önceki "tam ödenince tek fatura" kuralının yerine geçer)**
+- Yalnız siteden VakıfBank sanal POS ile alınan online kart ödemeleri faturalanır. Her kart ödemesine, o ödemenin tutarı kadar ayrı bir fatura kesilir. Kapora kartla ödenirse kapora faturası hemen kesilir; kalan da kartla ödenirse ikinci bir fatura kesilir.
+- Nakit, havale/EFT ve ofis POS ödemelerine hiçbir zaman fatura kesilmez. Karışık ödemede yalnız kart kısmı faturalanır.
+- 2026-12-21 öncesindeki kart ödemeleri ile o tarihte sırada ya da hatalı (`failed`) olan kayıtlar yeniden gönderilmez; gerekirse muhasebeci elle keser. Bu eski kayıtlar "Kural öncesi" olarak kapatılır, uyarı üretmez.
+- Otomatik iptal ya da iade faturası yoktur. Faturası kesilmiş bir kart ödemesi iade edilirse panelde uyarı çıkar ve ekibe bildirim gider. Düzeltme (e-Arşiv iptali ya da iade faturası) NES Portal'da elle yapılır, sonra rezervasyon kartında "Düzeltildi"ye basılır. Uyarı yalnız iade panelde kart iadesi (online) olarak kaydedilirse çalışır: VakıfBank panelinden yapılıp panele nakit ya da havale olarak girilen iade uyarıyı tetiklemez; bu durumda fatura düzeltmesini ekibin kendisi hatırlamalıdır.
+- NES'e yüklemesi başlamış eski (rezervasyon başına) kayıtlar "NES Portal'da kontrol edin" olarak işaretlenir. Portalda belge olup olmadığına bakıldıktan sonra "Kontrol edildi" ile kapatılır.
+- Mod Kapalı iken alınan kart ödemeleri faturalanmaz ve mod yeniden açılınca da geriye dönük kesilmez; bu faturaları muhasebeci NES Portal'dan elle keser.
+
+**Faturalar bölümü** (panel, Satış grubu): tüm fatura kayıtlarını en yeni üstte listeler. Süzgeçler: tarih aralığı, durum (Kesildi, Taslak, Hata, Elle kesilmeli, Elle kesildi, Sırada, Kuru), belge türü ve arama (referans, müşteri adı, fatura no). Üstte seçili aralığın toplamı görünür: adet, KDV dahil toplam ve KDV toplamı. Bir satıra tıklayınca ayrıntı açılır: kalemler (matrah, KDV oranı, KDV), alıcı bilgisi, ödeme tarihi ve yöntemi, NES belge no ve ETTN, son hata ve PDF. Referansa tıklanınca rezervasyon açılır. Bölümden NES'e işlem yapılmaz; Tekrar dene, "Faturası elle kesildi" gibi işlemler rezervasyon kartında kalır. Faturalar bölümünü yalnız yönetici ve operasyon hesapları görür; rehber hesapları göremez.
 
 **Açılış adımları**
 1. `NES_API_KEY` olmadan yayına alın; mod Kapalı kalır.
@@ -131,7 +141,9 @@ BUCKET="${{buffered-basket.BUCKET}}"
 3. Canlı anahtar ve `NES_ENV=production` tanımlayın, ardından panelde modu Taslak'ta bırakarak ayarları bir kez kaydedin: bu, üretim başlangıcını belirler ve zaten tam ödenmiş her şeyi "Açılıştan önce" olarak işaretler (işaretlenenlerin listesi ekibe bildirim olarak gelir). İlk hafta Taslak'ta kalın; muhasebeci taslakları NES Portal'da onaylar.
 4. Sorun görülmezse modu Direkt'e alın.
 
-Modu Kapalı'ya almak otomatik faturayı duraklatır: kapalıyken tam ödenen ve sırada bekleyen faturalar kesilmez, muhasebeci bunları NES Portal'dan elle keser. Mod yeniden açılınca bunlar "Açılıştan önce" sayılır ve ekibe listelenir; elle kesilmemiş olanı rezervasyonun Fatura kartındaki "Şimdi kes" keser.
+Modu Kapalı'ya almak otomatik faturayı duraklatır; kapalıyken alınan kart ödemeleri sonradan kesilmez (yukarıdaki kurala bakın). Kapatmadan önce sırada olan kayıtlar mod yeniden açılınca gönderilir.
+
+**Bu değişikliğin canlıya alınması (önemli):** Ödeme başına fatura değişikliğini canlıya alırken önce modu "Kapalı"ya çekin (ya da eski ve yeni konteynerin aynı anda çalışmadığından emin olun), dağıtım bittikten sonra modu önceki değerine geri alın. Aksi hâlde eski konteyner yeni ödeme başına kayıtları alıp rezervasyonun tam toplamı üzerinden fatura kesebilir.
 
 ## E-posta, hesap güvenliği ve bildirimler
 
