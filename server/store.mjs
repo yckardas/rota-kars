@@ -2,6 +2,7 @@ import { connectDatabase, fromJson } from "./database.mjs";
 import { readFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { tours, vehicle } from "./catalog.mjs";
+import { birthDateRequired } from "./passenger-id.mjs";
 import { createOperations } from "./operations.mjs";
 import { createMembers } from "./members.mjs";
 import { createCampaigns } from "./campaigns.mjs";
@@ -529,6 +530,16 @@ export async function openStore(
             400,
             "Her yolcu için kimlik bilgilerini girin.",
           );
+        // Konaklamalı turda sitedeki rezervasyon her yolcunun doğum tarihini ister
+        // (panelden telefonla alınan kayıtta sonradan tamamlanabilir).
+        if (!agent && birthDateRequired(tours.find((t) => t.id === d.tour_id))) {
+          const missing = passengerDetails.findIndex((p) => !p?.birthDate);
+          if (missing >= 0)
+            throw new AppError(
+              400,
+              `${missing + 1}. yolcu: konaklamalı turda doğum tarihi zorunludur.`,
+            );
+        }
         const id = randomUUID(),
           reference = "RK-" + randomBytes(5).toString("hex").toUpperCase(),
           priced = priceParty(

@@ -16,7 +16,8 @@ import {
 } from "./legal.mjs";
 import { pickupOf, pointLabel, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
 import { CUSTOM_JOB_TYPES, customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
-import { countryName } from "./passenger-id.mjs";
+import { birthDateRequired, countryName } from "./passenger-id.mjs";
+import { splitName } from "./uetds.mjs";
 import { buildXlsx } from "./xlsx.mjs";
 import { openInvoiceInfo } from "./invoice-info.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
@@ -2058,127 +2059,145 @@ export async function createWorkflow(
       };
       return "\uFEFF" + rows.map((row) => row.map(cell).join(",")).join("\r\n");
     },
-    // Excel yolcu listesi: bir sefer (departureId) ya da tarih aralığındaki bütün seferler
-    // (varsayılan bugün ve sonrası: süren ve gelecek turlar). Kitapta "Seferler" özeti,
-    // "Tüm yolcular" ve yolcusu olan her sefer için ayrı sayfa bulunur.
-    async passengerWorkbook({ departureId, from, to, tourId } = {}) {
-      const STATUS = { pending_agency: "Onay bekliyor", confirmed: "Onaylı", completed: "Tamamlandı", no_show: "Gelmedi" };
-      const tourOf = (id) => tours.find((t) => t.id === id)?.name || id;
+    // Yolcu listeleri paneli ve Excel çıktıları. Seferler tarih aralığından (varsayılan
+    // bugün ve sonrası: süren ve gelecek turlar) ya da seçilen kimliklerden gelir.
+    async _passengerSet({ ids, from, to, tourId } = {}) {
       let list;
-      if (departureId) list = [await departures.get(departureId, { allowClosed: true, allowPast: true })];
-      else {
+      if (ids?.length) {
+        list = [];
+        for (const id of ids) list.push(await departures.get(id, { allowClosed: true, allowPast: true }));
+        list.sort((a, b) => (a.date + a.start_time).localeCompare(b.date + b.start_time) || (a.vehicle_no || 1) - (b.vehicle_no || 1));
+      } else {
         from ||= localDate(clock());
         list = (await departures.list(tourId ? { tourId } : {})).filter((d) => d.date >= from && (!to || d.date <= to));
       }
-      const ids = new Set(list.map((d) => d.id));
-      const dates = list.map((d) => d.date).sort();
+      const set = new Set(list.map((d) => d.id)),
+        dates = list.map((d) => d.date).sort();
       const bookings = list.length
-        ? (await api.list({ from: dates[0], to: dates.at(-1), all: true })).filter(
-            (r) => ids.has(r.departure_id) && !["cancelled", "expired"].includes(r.status),
-          )
+        ? (await api.list({ from: dates[0], to: dates.at(-1), all: true }))
+            .filter((r) => set.has(r.departure_id) && !["cancelled", "expired"].includes(r.status))
+            .sort((a, b) => Math.min(...a.seats) - Math.min(...b.seats))
         : [];
-      const vehicleLabel = (d) => {
-        const n = list.filter((x) => (x.group_id || x.id) === (d.group_id || d.id)).length;
-        return n > 1 ? `${d.vehicle_no || 1}. araç` : "";
-      };
-      const tl = (k) => Math.round(k || 0) / 100;
-      const head = [
-        "Koltuk",
-        "Yolcu",
-        "Uyruk",
-        "T.C. kimlik / pasaport no",
-        "Cinsiyet",
-        "Referans",
-        "İletişim kişisi",
-        "Telefon",
-        "E-posta",
-        "Durum",
-        "Biniş",
-        "Alınış yeri",
-        "Karşılama / transfer",
-        "Çocuk",
-        "Müşteri notu",
-        "Kapıda tahsil (TL)",
-      ];
-      const passengerRows = (d) => {
-        const rows = [];
-        const own = bookings
-          .filter((r) => r.departure_id === d.id)
-          .sort((a, b) => Math.min(...a.seats) - Math.min(...b.seats));
-        for (const r of own) {
-          const boarded = new Set(boardedSeats(r));
-          const seats = r.seats.length ? r.seats : [null];
-          seats.forEach((seat, i) => {
-            const p = (r.passenger_details || [])[i] || {};
-            rows.push([
-              seat,
-              r.passengers?.[i] || (i === 0 ? r.name : ""),
-              p.nationality ? `${countryName(p.nationality)} (${p.nationality})` : "",
-              p.idNumber || "",
-              p.gender || "",
-              r.reference,
-              r.name,
-              r.phone,
-              r.email || "",
-              STATUS[r.status] || r.status,
-              seat !== null && boarded.has(seat) ? "Bindi" : "",
-              // Rezervasyon bilgisi yalnız ilk yolcunun satırında (aynı kayıt tekrar yazılmaz).
-              i === 0 ? r.pickup_address || "" : "",
-              i === 0 && r.transfer ? transferLine(r.transfer) : "",
-              i === 0 ? childrenDetail(r.children) || "" : "",
-              i === 0 ? r.customer_note || "" : "",
-              i === 0 && r.balance_due ? tl(r.balance_due) : "",
-            ]);
-          });
-        }
-        return rows;
-      };
-      const summary = [
-        ["Tarih", "Saat", "Tur", "Araç", "Plaka", "Buluşma yeri", "Rehber", "Rehber telefonu", "Kapasite", "Yolcu", "Rezervasyon", "Kapıda tahsil (TL)"],
-      ];
-      const all = [["Tarih", "Saat", "Tur", "Araç", ...head]];
-      const perDeparture = [];
-      for (const d of list) {
-        const rows = passengerRows(d),
-          own = bookings.filter((r) => r.departure_id === d.id),
-          vehicle = vehicleLabel(d);
-        summary.push([
-          d.date,
-          d.start_time,
-          tourOf(d.tour_id),
-          vehicle,
-          d.vehicle?.unit?.plate || "",
-          d.pickup || "",
-          d.guide_name || "",
-          d.guide_phone || "",
-          d.vehicle?.sellableSeats || "",
-          rows.length,
-          own.length,
-          tl(own.reduce((n, r) => n + (r.balance_due || 0), 0)),
-        ]);
-        for (const row of rows) all.push([d.date, d.start_time, tourOf(d.tour_id), vehicle, ...row]);
-        if (rows.length || departureId)
-          perDeparture.push({
-            name: `${d.date.slice(8, 10)}.${d.date.slice(5, 7)} ${d.start_time.replace(":", ".")} ${vehicle ? vehicle.replace(". ", ".") + " " : ""}${tourOf(d.tour_id)}`,
-            rows: [head, ...rows],
-            money: [15],
-          });
-      }
-      if (departureId) {
-        const d = list[0];
+      // Aynı tarih/saatte birden çok araç varsa sayfa ve satır "2. araç" diye ayrılır.
+      const groupSize = new Map();
+      for (const g of new Set(list.map((d) => d.group_id || d.id)))
+        groupSize.set(g, Math.max(1, await db.count("departures", { group_id: g })));
+      return list.map((d) => ({
+        d,
+        tour: tours.find((t) => t.id === d.tour_id),
+        vehicle: groupSize.get(d.group_id || d.id) > 1 ? `${d.vehicle_no || 1}. araç` : "",
+        bookings: bookings.filter((r) => r.departure_id === d.id),
+      }));
+    },
+    // Panel: seçilen aralıktaki seferler ve yolcu/kimlik eksikleri.
+    async passengerLists(input) {
+      return (await api._passengerSet(input)).map(({ d, tour, vehicle, bookings: own }) => {
+        const pax = own.flatMap((r) => r.seats.map((_, i) => (r.passenger_details || [])[i] || null));
         return {
-          filename: `yolcu-listesi-${d.date}-${d.start_time.replace(":", "")}.xlsx`,
-          buffer: buildXlsx(perDeparture),
+          id: d.id,
+          date: d.date,
+          startTime: d.start_time,
+          tourId: d.tour_id,
+          tourName: tour?.name || d.tour_id,
+          vehicle,
+          plate: d.vehicle?.unit?.plate || "",
+          guideName: d.guide_name || "",
+          capacity: d.vehicle?.sellableSeats || 0,
+          reservations: own.length,
+          passengers: pax.length,
+          confirmedPassengers: own
+            .filter((r) => ["confirmed", "completed"].includes(r.status))
+            .reduce((n, r) => n + r.seats.length, 0),
+          missingId: pax.filter((p) => !p?.idNumber).length,
+          missingBirthDate: pax.filter((p) => !p?.birthDate).length,
+          birthDateRequired: birthDateRequired(tour),
+          paid: own.reduce((n, r) => n + (r.net_paid || 0), 0),
+          balance: own.reduce((n, r) => n + (r.balance_due || 0), 0),
         };
-      }
-      return {
-        filename: `yolcu-listeleri-${from}${to ? "_" + to : "-sonrasi"}.xlsx`,
-        buffer: buildXlsx([
-          { name: "Seferler", rows: summary, money: [11] },
-          { name: "Tüm yolcular", rows: all, money: [19] },
-          ...perDeparture,
-        ]),
-      };
+      });
+    },
+    // İki şablon:
+    //   uetds     – U-ETDS'e yükleme: Uyruk/Ülke, Yolcu Adı, Yolcu Soyadı, TC/Pasaport No,
+    //               Cinsiyet, Telefon, Koltuk No. Yalnız onaylı (ve tamamlanmış) rezervasyonlar.
+    //   operasyon – iç kullanım: ad, soyad, kimlik, doğum tarihi, telefon, alınma yeri ve
+    //               saati, ödenen ve kalan tutar (iptal/süresi dolan hariç bütün kayıtlar).
+    // Her sefer ayrı sayfa; tek sefer seçilirse tek sayfalık dosya.
+    async passengerWorkbook({ template = "operasyon", ids, departureId, from, to, tourId } = {}) {
+      const set = await api._passengerSet({ ids: departureId ? [departureId] : ids, from, to, tourId });
+      const uetds = template === "uetds";
+      const tl = (k) => Math.round(k || 0) / 100;
+      const trDate = (v) => (v ? `${v.slice(8, 10)}.${v.slice(5, 7)}.${v.slice(0, 4)}` : "");
+      const sheets = set.map(({ d, tour, vehicle, bookings: own }) => {
+        const rows = [];
+        if (uetds) {
+          rows.push(["Uyruk/Ülke", "Yolcu Adı", "Yolcu Soyadı", "TC/Pasaport No", "Cinsiyet", "Telefon", "Koltuk No"]);
+          for (const r of own.filter((r) => ["confirmed", "completed"].includes(r.status)))
+            r.seats.forEach((seat, i) => {
+              const p = (r.passenger_details || [])[i] || {},
+                n = splitName(r.passengers?.[i] || "");
+              rows.push([p.nationality || "", n.adi, n.soyadi, p.idNumber || "", p.gender || "", r.phone || "", seat]);
+            });
+        } else {
+          rows.push([
+            "Koltuk No",
+            "Yolcu Adı",
+            "Yolcu Soyadı",
+            "TC/Pasaport No",
+            "Doğum Tarihi",
+            "Telefon",
+            "Alınma Yeri",
+            "Alınma Saati",
+            "Ödenen (TL)",
+            "Kalan (TL)",
+            "Referans",
+            "Durum",
+            "Not",
+          ]);
+          const STATUS = { pending_agency: "Onay bekliyor", confirmed: "Onaylı", completed: "Tamamlandı", no_show: "Gelmedi" };
+          let paid = 0,
+            balance = 0;
+          for (const r of own) {
+            paid += r.net_paid || 0;
+            balance += r.balance_due || 0;
+            r.seats.forEach((seat, i) => {
+              const p = (r.passenger_details || [])[i] || {},
+                n = splitName(r.passengers?.[i] || "");
+              // Tutarlar rezervasyonun ilk yolcusunun satırında (toplam iki kez sayılmasın).
+              rows.push([
+                seat,
+                n.adi,
+                n.soyadi,
+                p.idNumber || "",
+                trDate(p.birthDate),
+                r.phone || "",
+                r.pickup_address || d.pickup || "",
+                d.start_time,
+                i === 0 ? tl(r.net_paid) : "",
+                i === 0 ? tl(r.balance_due) : "",
+                r.reference,
+                STATUS[r.status] || r.status,
+                i === 0
+                  ? [r.transfer ? transferLine(r.transfer) : "", childrenDetail(r.children) || "", r.customer_note || ""]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : "",
+              ]);
+            });
+          }
+          if (own.length) rows.push(["", "TOPLAM", "", "", "", "", "", "", tl(paid), tl(balance), "", "", ""]);
+        }
+        return {
+          name: `${d.date.slice(8, 10)}.${d.date.slice(5, 7)} ${d.start_time.replace(":", ".")} ${vehicle ? vehicle.replace(". ", ".") + " " : ""}${tour?.name || d.tour_id}`,
+          rows,
+          money: uetds ? [] : [8, 9],
+        };
+      });
+      const kind = uetds ? "uetds" : "operasyon";
+      let filename;
+      if (set.length === 1) filename = `yolcu-${kind}-${set[0].d.date}-${set[0].d.start_time.replace(":", "")}.xlsx`;
+      else if (set.length) filename = `yolcu-${kind}-${set[0].d.date}_${set.at(-1).d.date}.xlsx`;
+      else filename = `yolcu-${kind}.xlsx`;
+      return { filename, buffer: buildXlsx(sheets.length ? sheets : [{ name: "Yolcu listesi", rows: [["Seçilen aralıkta sefer yok."]] }]) };
     },
     async audit(reference) {
       const r = await api.get(reference);

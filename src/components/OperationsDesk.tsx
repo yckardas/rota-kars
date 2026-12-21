@@ -111,8 +111,6 @@ export function DepartureManager({
     // Telefonla satılan koltukları bu seferde kapatma (panelden rezervasyon).
     [closing, setClosing] = useState(""),
     [showPast, setShowPast] = useState(false),
-    // Toplu Excel yolcu listesi penceresi (tarih aralığı seçimi).
-    [exporting, setExporting] = useState(false),
     [view, setView] = useState<"calendar" | "list">("calendar"),
     // Talep tarihlerinin ön kayıt sayıları (tarihin 1. aracının id'si) ve tur eşikleri.
     [demandInfo, setDemandInfo] = useState<{ counts: Record<string, number>; thresholds: Record<string, number> }>({
@@ -325,22 +323,7 @@ export function DepartureManager({
             <span>Geçmiş seferleri de göster</span>
           </label>
         )}
-        {!isNativeApp() && (
-          <div className="desk-toolbar-actions">
-            <button className="btn btn-outline" onClick={() => setExporting(true)}>
-              <FileSpreadsheet size={16} />
-              Yolcu listeleri (Excel)
-            </button>
-          </div>
-        )}
       </div>
-      {exporting && (
-        <PassengerExport
-          catalog={catalog}
-          initialTourId={tourFilter}
-          onClose={() => setExporting(false)}
-        />
-      )}
       {editing !== false && (
         <DepartureEditor
           key={editing?.id || "new"}
@@ -477,7 +460,7 @@ export function DepartureManager({
                   {!isNativeApp() && (
                     <a
                       className="text-link"
-                      href={"/api/admin/departures/" + d.id + "/passengers.xlsx"}
+                      href={"/api/admin/departures/" + d.id + "/passengers.xlsx?template=operasyon"}
                     >
                       <FileSpreadsheet size={14} />
                       Excel
@@ -504,99 +487,6 @@ export function DepartureManager({
         {!listed.length && <p className="admin-empty">Gösterilecek sefer yok.</p>}
       </div>
     </>
-  );
-}
-// Süren ve gelecek seferlerin yolcu listeleri tek Excel dosyasında: "Seferler" özeti,
-// "Tüm yolcular" ve her sefer için ayrı sayfa. Bitiş boşsa bugünden sonraki bütün seferler.
-function PassengerExport({
-  catalog,
-  initialTourId,
-  onClose,
-}: {
-  catalog: Catalog;
-  initialTourId: string;
-  onClose: () => void;
-}) {
-  const [from, setFrom] = useState(today()),
-    [to, setTo] = useState(""),
-    [tourId, setTourId] = useState(initialTourId);
-  const shift = (days: number) =>
-    new Date(Date.parse(today() + "T12:00:00Z") + days * 86400000).toISOString().slice(0, 10);
-  const params = new URLSearchParams();
-  if (from) params.set("from", from);
-  if (to) params.set("to", to);
-  if (tourId) params.set("tourId", tourId);
-  const invalid = Boolean(from && to && from > to);
-  return (
-    <Modal title="Yolcu listeleri (Excel)" onClose={onClose}>
-      <div className="admin-editor cancel-dialog passenger-export">
-        <p className="muted">
-          Seçilen aralıktaki seferlerin yolcuları tek dosyada iner: seferler özeti, bütün yolcular ve her
-          sefer için ayrı sayfa. Kimlik numarası gibi kişisel veriler içerir; indirme denetim kaydına yazılır.
-        </p>
-        <div className="status-filters" role="group" aria-label="Hazır aralıklar">
-          {(
-            [
-              ["Bugün ve sonrası", today(), ""],
-              ["Bugün", today(), today()],
-              ["7 gün", today(), shift(6)],
-              ["30 gün", today(), shift(29)],
-            ] as const
-          ).map(([label, f, t]) => (
-            <button
-              key={label}
-              type="button"
-              className={"chip" + (from === f && to === t ? " active" : "")}
-              aria-pressed={from === f && to === t}
-              onClick={() => {
-                setFrom(f);
-                setTo(t);
-              }}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <div className="desk-toolbar">
-          <label className="field">
-            Başlangıç
-            <input type="date" value={from} max={to || undefined} onChange={(e) => setFrom(e.target.value)} />
-          </label>
-          <label className="field">
-            Bitiş (boşsa bütün gelecek seferler)
-            <input type="date" value={to} min={from || undefined} onChange={(e) => setTo(e.target.value)} />
-          </label>
-          <label className="field">
-            Tur
-            <select value={tourId} onChange={(e) => setTourId(e.target.value)}>
-              <option value="">Bütün turlar</option>
-              {catalog.tours.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.name}
-                </option>
-              ))}
-            </select>
-          </label>
-        </div>
-        <div className="desk-toolbar-actions">
-          {invalid ? (
-            <span className="muted">Başlangıç tarihi bitişten sonra olamaz.</span>
-          ) : (
-            <a
-              className="btn"
-              href={"/api/admin/passengers.xlsx?" + params.toString()}
-              onClick={() => setTimeout(onClose, 300)}
-            >
-              <Download size={16} />
-              Excel indir
-            </a>
-          )}
-          <button type="button" className="text-link" onClick={onClose}>
-            Vazgeç
-          </button>
-        </div>
-      </div>
-    </Modal>
   );
 }
 function DepartureEditor({
@@ -2509,7 +2399,7 @@ export function DailyReport({
                       {!isNativeApp() && !guide && (
                         <a
                           className="text-link"
-                          href={"/api/admin/departures/" + d.id + "/passengers.xlsx"}
+                          href={"/api/admin/departures/" + d.id + "/passengers.xlsx?template=operasyon"}
                         >
                           <FileSpreadsheet size={15} />
                           Excel indir

@@ -737,25 +737,49 @@ export function attachAdvancedApi(
         "Cache-Control": "no-store",
       })
       .send(buffer);
+  // Yolcu listeleri paneli: aralıktaki seferler (varsayılan bugün ve sonrası) ya da
+  // seçilen seferler; iki Excel şablonu (uetds, operasyon).
+  const listQuery = (query) =>
+    z
+      .object({
+        from: dateParam.optional(),
+        to: dateParam.optional(),
+        tourId: z.string().trim().max(80).optional(),
+        ids: z
+          .string()
+          .max(4000)
+          .transform((s) => [...new Set(s.split(",").map((x) => x.trim()).filter(Boolean))])
+          .pipe(z.array(z.string().max(120)).max(200))
+          .optional(),
+        template: z.enum(["uetds", "operasyon"]).default("operasyon"),
+      })
+      .refine((x) => !x.from || !x.to || x.from <= x.to, { message: "Başlangıç tarihi bitişten sonra olamaz." })
+      .parse(Object.fromEntries(Object.entries(query).filter(([, v]) => v !== "")));
+  app.get(
+    "/api/admin/passenger-lists",
+    requireAdmin,
+    route(async (q, r) => {
+      const { template: _t, ...input } = listQuery(q.query);
+      r.json(await store.workflow.passengerLists(input));
+    }),
+  );
   app.get(
     "/api/admin/passengers.xlsx",
     requireAdmin,
-    route(async (q, r) => {
-      const input = z
-        .object({
-          from: dateParam.optional(),
-          to: dateParam.optional(),
-          tourId: z.string().trim().max(80).optional(),
-        })
-        .refine((x) => !x.from || !x.to || x.from <= x.to, { message: "Başlangıç tarihi bitişten sonra olamaz." })
-        .parse({ ...q.query, from: q.query.from || undefined, to: q.query.to || undefined, tourId: q.query.tourId || undefined });
-      sendXlsx(r, await store.workflow.passengerWorkbook(input));
-    }),
+    route(async (q, r) => sendXlsx(r, await store.workflow.passengerWorkbook(listQuery(q.query)))),
   );
   app.get(
     "/api/admin/departures/:id/passengers.xlsx",
     requireAdmin,
-    route(async (q, r) => sendXlsx(r, await store.workflow.passengerWorkbook({ departureId: q.params.id }))),
+    route(async (q, r) =>
+      sendXlsx(
+        r,
+        await store.workflow.passengerWorkbook({
+          departureId: q.params.id,
+          template: z.enum(["uetds", "operasyon"]).default("operasyon").parse(q.query.template || undefined),
+        }),
+      ),
+    ),
   );
   app.get(
     "/api/admin/departures/:id/passengers.csv",
