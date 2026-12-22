@@ -353,8 +353,8 @@ export function Layout({
             <h3>{t("Yolculuğunuz için")}</h3>
             <Link to="/gunubirlik-turlar">{t("Kars çıkışlı günübirlik turlar")}</Link>
             <Link to="/turlar">{t("Kars çıkışlı bütün turlar")}</Link>
-            <Link to="/kesfet/cildir">{t("Çıldır Gölü rehberi")}</Link>
-            <Link to="/kesfet/ani">{t("Ani Harabeleri rehberi")}</Link>
+            <Link to="/kesfet/cildir">{t("Çıldır Gölü turu")}</Link>
+            <Link to="/kesfet/ani">{t("Ani Harabeleri turu")}</Link>
             <Link to="/konaklama">{t("Konaklama seçenekleri")}</Link>
             <Link to="/rehber">{t("Kars rehberi ve aktiviteler")}</Link>
             <Link to="/hakkimizda">{t("Rota Kars hakkında")}</Link>

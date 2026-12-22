@@ -1,5 +1,17 @@
 // İngilizce sözlük · keşif sayfaları (/kesfet/…).
 export const discover: Record<string, string> = {
+  "Çıldır Gölü turu": "Lake Çıldır tour",
+  "İlk hareket": "First departure",
+  "Ani Harabeleri turu": "Ani ruins tour",
+  "Günübirlik Çıldır Gölü turu": "Lake Çıldır day tour",
+  "Günübirlik Ani Harabeleri turu": "Ani ruins day tour",
+  "Günübirlik Sarıkamış kayak turu": "Sarıkamış ski day tour",
+  "Kars’tan sabah çıkıp Ani Harabeleri, Çıldır Gölü ve Kars şehir turunu aynı güne sığdırıyoruz. Göl buz tuttuğunda atlı kızağa da binebilirsiniz; kızak ücreti yerinde ödenir.":
+    "We leave Kars in the morning and fit the Ani ruins, Lake Çıldır and a Kars city tour into one day. When the lake is frozen you can also ride a horse sleigh, paid on the spot.",
+  "Kars’tan sabah çıkıp Ani’yi rehberimizin anlatımıyla geziyor, Çıldır Gölü ve Kars şehir turuyla günü tamamlıyoruz.":
+    "We leave Kars in the morning, explore Ani with our guide and round off the day with Lake Çıldır and a Kars city tour.",
+  "Kars’tan sabah çıkıp günü Sarıkamış’ın pistlerinde geçiriyor, akşam Kars’a dönüyoruz.":
+    "We leave Kars in the morning, spend the day on the slopes of Sarıkamış and return to Kars in the evening.",
   "Ani’yi keşfet":
     "Discover Ani",
   "Bin bir kilisenin sessiz şehri: tarihi, yürüyüş rotası ve gitmeden bilmeniz gerekenler.":

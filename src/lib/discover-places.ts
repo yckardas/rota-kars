@@ -21,13 +21,15 @@ export type Place = {
   highlights: { heading: string; items: { title: string; text: string; image?: string }[] };
   tips: PlaceTip[];
   articles: string[];
+  // Sayfanın üstündeki tur kutusu (fiyat ve saatler katalogdan gelir).
+  tour: { heading: string; text: string };
   cta: { heading: string; text: string };
 };
 
 export const PLACES: Record<string, Place> = {
   cildir: {
     slug: "cildir",
-    title: "Çıldır’ı keşfet",
+    title: "Çıldır Gölü turu",
     tagline: "Buzun üstünde bir kış masalı.",
     hero: { src: "/images/rehber/cildir-kizak.webp", alt: "Donmuş Çıldır Gölü’nde iki atlı kızak" },
     credit: "Fotoğraf: Linda M Caldwell, CC BY-SA 4.0",
@@ -87,6 +89,10 @@ export const PLACES: Record<string, Place> = {
       { icon: "camera", title: "Fotoğraf", text: "Karın yansıması güçlüdür; güneş gözlüğü hem gözü hem kadrajı korur. Telefon pilleri soğukta çabuk biter." },
     ],
     articles: ["cildir-golunde-atli-kizak", "kars-kis-gezisi-hazirlik"],
+    tour: {
+      heading: "Günübirlik Çıldır Gölü turu",
+      text: "Kars’tan sabah çıkıp Ani Harabeleri, Çıldır Gölü ve Kars şehir turunu aynı güne sığdırıyoruz. Göl buz tuttuğunda atlı kızağa da binebilirsiniz; kızak ücreti yerinde ödenir.",
+    },
     cta: {
       heading: "Çıldır’ı rehberle gezin.",
       text: "Ani, Çıldır Gölü ve Kars şehir turunu tek günde birleştiren rotamızda kışın buzun üstüne de çıkarsınız.",
@@ -166,6 +172,10 @@ export const PLACES: Record<string, Place> = {
       { icon: "shirt", title: "Kayak yapmayanlar", text: "Grubunuzda kayak yapmayanlar kar motoru, kızak ya da orman yürüyüşüyle günü geçirebilir." },
     ],
     articles: ["sarikamista-kar-motoru", "kars-kis-gezisi-hazirlik"],
+    tour: {
+      heading: "Günübirlik Sarıkamış kayak turu",
+      text: "Kars’tan sabah çıkıp günü Sarıkamış’ın pistlerinde geçiriyor, akşam Kars’a dönüyoruz.",
+    },
     cta: {
       heading: "Sarıkamış’a birlikte gidelim.",
       text: "Kars çıkışlı kayak turumuzda ulaşım, kayak, kıyafet, kask ve öğle yemeği dahildir; siz yalnız karın tadını çıkarın.",

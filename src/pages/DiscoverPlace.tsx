@@ -22,6 +22,7 @@ import { Link, localeOf, useLang } from "../lib/i18n";
 import { responsive } from "../lib/images";
 import { develop, useReveal } from "../lib/reveal";
 import { api } from "../lib/api";
+import { PlaceTour } from "../components/PlaceTour";
 import { TourCard } from "../components/TourCard";
 import { ArticleCard } from "../components/ArticleCard";
 import type { Place, PlaceTip } from "../lib/discover-places";
@@ -123,6 +124,7 @@ export function DiscoverPlace({ place: p, catalog }: { place: Place; catalog: Ca
       </section>
 
       <div className="container discover-layout">
+        {tour && <PlaceTour tour={tour} heading={p.tour.heading} text={p.tour.text} />}
         <section className="detail-content discover-intro">
           <figure className="discover-photo">
             <img

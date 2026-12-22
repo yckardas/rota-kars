@@ -6454,6 +6454,23 @@ html:has(.kp) {
 .kp .discover-cta .lead-copy {
   margin: 0 0 18px;
 }
+/* Keşif sayfasının üstündeki tur kutusu: solda fiyat ve düğmeler, sağda dahil olanlar. */
+.kp .discover-tour {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+}
+.kp .discover-tour-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 22px;
+}
+.kp .discover-tour-list {
+  margin: 0;
+}
+.kp .discover-tour dt::first-letter {
+  text-transform: uppercase;
+}
 /* Tur sayfasında "Ani'yi keşfet" bağlantısı: küçük manzara + kısa tanıtım. */
 .kp .discover-links {
   display: grid;
@@ -6503,6 +6520,7 @@ html:has(.kp) {
 }
 @media (max-width: 860px) {
   .kp .walk-grid,
+  .kp .discover-tour,
   .kp .discover-cta {
     grid-template-columns: minmax(0, 1fr);
   }

@@ -35,48 +35,49 @@ const lower = (s) => s.toLocaleLowerCase("tr-TR");
 // Aranan kelimelerle ("Çıldır turu", "Kars günübirlik turu", "Kars çıkışlı turlar")
 // yazılmış tur başlıkları; fiyat ve süre yine katalogdan gelir. name, tur adı kod
 // içindeki adıyla aynıyken başlığın yerine geçer; acente adı panelden değiştirdiyse
-// başlık yeni adla başlar ve sonuna keyword eklenir. lead açıklamanın başına gelir.
+// yeni adın önüne prefix gelir (Google uzun başlığın sonunu kestiği için kelime başta
+// durur). lead açıklamanın başına gelir.
 // Listede olmayan tur kendi adını kullanır.
 export const TOUR_SEO = {
   "ani-cildir": {
     name: "Çıldır Turu: Ani, Çıldır Gölü ve Kars Günübirlik Turu",
-    keyword: "Kars Çıkışlı Günübirlik Çıldır Turu",
+    prefix: "Günübirlik Çıldır Turu: ",
     lead: "Kars çıkışlı günübirlik Çıldır turu: Ani Harabeleri, Çıldır Gölü ve Kars şehir turu tek günde.",
   },
   sarikamis: {
     name: "Kars Çıkışlı Sarıkamış Kayak Turu",
-    keyword: "Kars Çıkışlı Günübirlik Kayak Turu",
+    prefix: "Kars Çıkışlı ",
     lead: "Kars çıkışlı günübirlik Sarıkamış kayak turu.",
   },
   batum: {
     name: "Kars Çıkışlı Günübirlik Batum Turu",
-    keyword: "Kars Çıkışlı Günübirlik Batum Turu",
+    prefix: "Kars Çıkışlı ",
     lead: "Kars çıkışlı günübirlik Batum turu.",
   },
   "van-gunubirlik": {
     name: "Kars Çıkışlı Günübirlik Van Turu",
-    keyword: "Kars Çıkışlı Günübirlik Van Turu",
+    prefix: "Kars Çıkışlı ",
     lead: "Kars çıkışlı günübirlik Van turu.",
   },
   nahcivan: {
     name: "Kars Çıkışlı Günübirlik Nahçıvan Turu",
-    keyword: "Kars Çıkışlı Günübirlik Nahçıvan Turu",
+    prefix: "Kars Çıkışlı ",
     lead: "Kars çıkışlı günübirlik Nahçıvan turu.",
   },
   "narman-tortum": {
     name: "Kars Çıkışlı Narman Peribacaları ve Tortum Şelalesi Turu",
-    keyword: "Kars Çıkışlı Günübirlik Tur",
+    prefix: "Kars Çıkışlı ",
     lead: "Kars çıkışlı günübirlik Narman ve Tortum turu.",
   },
   "savsat-karagol": {
     name: "Kars Çıkışlı Şavşat Karagöl Turu",
-    keyword: "Kars Çıkışlı Günübirlik Tur",
+    prefix: "Kars Çıkışlı ",
     lead: "Kars çıkışlı günübirlik Şavşat Karagöl turu.",
   },
-  tiflis: { name: "Kars Çıkışlı Tiflis Turu", keyword: "Kars Çıkışlı Tur", lead: "Kars çıkışlı Tiflis turu." },
+  tiflis: { name: "Kars Çıkışlı Tiflis Turu", prefix: "Kars Çıkışlı ", lead: "Kars çıkışlı Tiflis turu." },
   van: {
     name: "Kars Çıkışlı Konaklamalı Van Turu",
-    keyword: "Kars Çıkışlı Konaklamalı Tur",
+    prefix: "Kars Çıkışlı ",
     lead: "Kars çıkışlı konaklamalı Van turu.",
   },
 };
@@ -84,12 +85,11 @@ const tourSeo = (t) => (Object.hasOwn(TOUR_SEO, t.id) ? TOUR_SEO[t.id] : null);
 // "Konaklamalı Van Turu turu" veya "Günübirlik Batum · Günübirlik" gibi tekrarları önler.
 export function tourTitle(t) {
   const seo = tourSeo(t),
-    renamed = seo && builtInDefaults(t.id)?.name !== t.name;
-  const name = renamed
-    ? `${t.name} · ${seo.keyword}`
-    : /\btur/i.test(lower(seo?.name || t.name))
-      ? seo?.name || t.name
-      : `${t.name} turu`;
+    renamed = seo && builtInDefaults(t.id)?.name !== t.name,
+    base = seo && !renamed ? seo.name : t.name,
+    // Panelde yazılan ad kelimeyi zaten taşıyorsa ön ek tekrarlanmaz.
+    prefix = renamed && !lower(base).includes(lower(seo.prefix).replace(/[: ]+$/, "")) ? seo.prefix : "",
+    name = prefix + base + (/\btur/i.test(lower(prefix + base)) ? "" : " turu");
   const duration = lower(name).includes(lower(t.duration)) ? "" : ` · ${t.duration}`;
   // Fiyatı henüz girilmemiş turda (price 0) başlığa tutar yazılmaz.
   return `${name}${duration}${t.price > 0 ? `, ${tl(t.price)}` : ""} | ${SITE}`;
@@ -269,17 +269,19 @@ const STATIC = {
     crumb: "Rehber",
   },
   "/kesfet/ani": {
-    title: `Ani Harabeleri: tarihi, yürüyüş rotası ve gezi ipuçları | ${SITE}`,
+    title: `Ani Harabeleri Turu: Fiyat, Program ve Gezi Rehberi | ${SITE}`,
     description:
-      "Bin bir kilise şehri Ani: Bagratlılardan Selçuklulara bin yıllık hikâye, Aslanlı Kapı'dan Ebu'l Menucehr Camii'ne örnek yürüyüş rotası ve gitmeden bilmeniz gerekenler.",
-    crumb: "Ani'yi keşfet",
+      "Kars çıkışlı günübirlik Ani Harabeleri turu: rehberli gezi, yürüyüş rotası ve gitmeden bilmeniz gerekenler.",
+    tourId: "ani-cildir",
+    crumb: "Ani Harabeleri turu",
     image: "/images/tours/ani.webp",
   },
   "/kesfet/cildir": {
-    title: `Çıldır Gölü: atlı kızak, buz balıkçılığı ve gezi ipuçları | ${SITE}`,
+    title: `Çıldır Gölü Günübirlik Tur: Fiyat, Program, Atlı Kızak | ${SITE}`,
     description:
-      "Kışın donan Çıldır Gölü'nde atlı kızak ve buz balıkçıları, göl kıyısında bir gün, ay ay Çıldır takvimi ve gitmeden bilmeniz gerekenler.",
-    crumb: "Çıldır'ı keşfet",
+      "Kars çıkışlı günübirlik Çıldır Gölü turu: kışın atlı kızak ve buz balıkçıları, Ani ile aynı günde.",
+    tourId: "ani-cildir",
+    crumb: "Çıldır Gölü turu",
     image: "/images/rehber/cildir-kizak.webp",
   },
   "/kesfet/sarikamis": {
@@ -405,6 +407,11 @@ export function pageMeta(path, base) {
   const graph = [agency(base)];
   if (STATIC[p]) {
     const m = STATIC[p];
+    // Yer sayfası tur satışına bağlıysa açıklamada güncel fiyat da yazılır.
+    const placeTour = m.tourId && publicTours().find((t) => t.id === m.tourId && t.price > 0);
+    const description = placeTour
+      ? clip(`${m.description} Kişi başı ${tl(placeTour.price)}'den başlayan fiyatlarla.`)
+      : m.description;
     if (p === "/")
       graph.push({
         "@type": "WebSite",
@@ -421,7 +428,7 @@ export function pageMeta(path, base) {
       graph.push({
         "@type": "TouristAttraction",
         ...place,
-        description: m.description,
+        description,
         image: base + m.image,
         url: base + p,
         geo: { "@type": "GeoCoordinates", latitude: place.geo[0], longitude: place.geo[1] },
@@ -455,7 +462,7 @@ export function pageMeta(path, base) {
       path: p,
       alternate: EN_STATIC[p] ? "/en" + (p === "/" ? "" : p) : null,
       title: m.title,
-      description: m.description,
+      description,
       image: m.image || DEFAULT_IMAGE,
       lcp: p === "/" ? "/images/ani.webp" : m.image || null,
       graph,

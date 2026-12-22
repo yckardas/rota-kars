@@ -129,17 +129,21 @@ test("tour titles do not repeat 'tur' or the duration", async () => {
     tourTitle(tours.find((t) => t.id === "ani-cildir")),
     /^Çıldır Turu: Ani, Çıldır Gölü ve Kars Günübirlik Turu, ₺1\.000 \| /,
   );
-  // Panelden yeniden adlandırılan tur kendi adıyla başlar, arama kelimesi sona eklenir.
-  const ani = tours.find((t) => t.id === "ani-cildir"),
-    original = ani.name;
-  ani.name = "Ani Antik Kenti, Çıldır Gölü, Kars Gezisi";
-  try {
-    assert.equal(
-      tourTitle(ani),
-      "Ani Antik Kenti, Çıldır Gölü, Kars Gezisi · Kars Çıkışlı Günübirlik Çıldır Turu, ₺1.000 | Rota Kars Turizm",
-    );
-  } finally {
-    ani.name = original;
+  // Panelden yeniden adlandırılan turda arama kelimesi başa gelir, ad korunur; ad kelimeyi
+  // zaten taşıyorsa tekrarlanmaz.
+  for (const [id, name, expected] of [
+    ["ani-cildir", "Ani Antik Kenti, Çıldır Gölü, Kars Gezisi", /^Günübirlik Çıldır Turu: Ani Antik Kenti, Çıldır Gölü, Kars Gezisi, ₺1\.000 \| /],
+    ["ani-cildir", "Günübirlik Çıldır Turu ve Ani", /^Günübirlik Çıldır Turu ve Ani, ₺/],
+    ["tiflis", "Tiflis Turu (Noel Pazarları)", /^Kars Çıkışlı Tiflis Turu \(Noel Pazarları\) · 2 gün/],
+  ]) {
+    const tour = tours.find((t) => t.id === id),
+      original = tour.name;
+    tour.name = name;
+    try {
+      assert.match(tourTitle(tour), expected);
+    } finally {
+      tour.name = original;
+    }
   }
   // Arama kelimesi listesinde olmayan tur kendi adını kullanır.
   assert.match(tourTitle(tours.find((t) => t.id === "karadeniz")), /^Karadeniz Turu · /);
