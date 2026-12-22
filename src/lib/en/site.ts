@@ -186,8 +186,6 @@ export const site: Record<string, string> = {
     "Every route starts in Kars. Day trips such as Ani and Lake Çıldır in a single day, Sarıkamış, Batumi and Van leave in the morning and are back by evening.",
   "Kars çıkışlı günübirlik turlar": "Day trips from Kars",
   "Kars çıkışlı bütün turlar": "All tours from Kars",
-  "Çıldır Gölü rehberi": "Lake Çıldır guide",
-  "Ani Harabeleri rehberi": "Ani ruins guide",
   "Bir rota veya şehir arayın": "Search for a route or city",
   "Tur ara": "Search tours",
   "1 rota sizi bekliyor.": "1 route awaits you.",

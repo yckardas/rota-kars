@@ -61,7 +61,7 @@ test("tour content edits reach catalog, SEO title and can be reset", async (t) =
   assert.equal(ani.name, "Ani & Çıldır Kış Rotası");
   assert.deepEqual(ani.included, ["Rehber", "Ulaşım", "Sıcak çay"]);
   const html = await (await fetch(root + "/turlar/ani-cildir", { headers: { Accept: "text/html" } })).text();
-  assert.match(html, /<title>Ani &amp; Çıldır Kış Rotası/);
+  assert.match(html, /<title>Günübirlik Çıldır Turu: Ani &amp; Çıldır Kış Rotası/);
   assert.ok(!html.includes("<script>alert(1)"), "metin HTML'e kaçışlanarak yazılır");
 
   for (const bad of [

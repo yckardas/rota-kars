@@ -10,7 +10,7 @@ test("Ani discovery page has its own SEO, structured data and sitemap entry", ()
   const m = pageMeta("/kesfet/ani", BASE);
   assert.equal(m.status, 200);
   assert.equal(m.index, true);
-  assert.match(m.title, /^Ani Harabeleri: tarihi, yürüyüş rotası/);
+  assert.match(m.title, /^Ani Harabeleri Turu: Fiyat, Program/);
   assert.equal(m.image, "/images/tours/ani.webp");
   assert.equal(m.lcp, "/images/tours/ani.webp");
   const place = m.graph.find((g) => g["@type"] === "TouristAttraction");
@@ -28,7 +28,7 @@ test("Ani discovery page has its own SEO, structured data and sitemap entry", ()
 
 test("Çıldır and Sarıkamış discovery pages: own SEO, place data, English and sitemap", () => {
   for (const [path, name, title, en] of [
-    ["/kesfet/cildir", "Çıldır Gölü", /^Çıldır Gölü: atlı kızak/, /^Lake Çıldır: horse sleighs/],
+    ["/kesfet/cildir", "Çıldır Gölü", /^Çıldır Gölü Günübirlik Tur/, /^Lake Çıldır: horse sleighs/],
     ["/kesfet/sarikamis", "Sarıkamış", /^Sarıkamış: kristal kar/, /^Sarıkamış: crystal snow/],
   ]) {
     const m = pageMeta(path, BASE);

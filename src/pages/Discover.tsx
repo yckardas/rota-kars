@@ -9,6 +9,7 @@ import { ArrowRight, ChevronRight, Clock3, Footprints, MapPin, Shirt, Sun, Ticke
 import { Link, useLang } from "../lib/i18n";
 import { responsive } from "../lib/images";
 import { develop, useReveal } from "../lib/reveal";
+import { PlaceTour } from "../components/PlaceTour";
 import { TourCard } from "../components/TourCard";
 import type { Catalog } from "../lib/types";
 import { PLACES } from "../lib/discover-places";
@@ -72,7 +73,7 @@ function AniPage({ catalog }: { catalog: Catalog }) {
         <ChevronRight size={12} />
         <Link to="/turlar/ani-cildir">{tour?.name || "Ani"}</Link>
         <ChevronRight size={12} />
-        <span>{t("Ani’yi keşfet")}</span>
+        <span>{t("Ani Harabeleri turu")}</span>
       </div>
       <section className="container kp-detail-card discover-hero" aria-labelledby="discover-title">
         <div className="kp-card">
@@ -86,7 +87,7 @@ function AniPage({ catalog }: { catalog: Catalog }) {
                 fetchPriority="high"
               />
               <div className="kp-title">
-                <h1 id="discover-title">{t("Ani’yi keşfet")}</h1>
+                <h1 id="discover-title">{t("Ani Harabeleri turu")}</h1>
                 <p>{t("Bin bir kilisenin sessiz şehri.")}</p>
               </div>
             </div>
@@ -124,6 +125,13 @@ function AniPage({ catalog }: { catalog: Catalog }) {
       </section>
 
       <div className="container discover-layout">
+        {tour && (
+          <PlaceTour
+            tour={tour}
+            heading="Günübirlik Ani Harabeleri turu"
+            text="Kars’tan sabah çıkıp Ani’yi rehberimizin anlatımıyla geziyor, Çıldır Gölü ve Kars şehir turuyla günü tamamlıyoruz."
+          />
+        )}
         <section className="detail-content discover-intro">
           <figure className="discover-photo">
             <img
