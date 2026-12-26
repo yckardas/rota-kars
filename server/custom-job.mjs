@@ -27,6 +27,8 @@ export const CUSTOM_JOB_TYPES_EN = {
 // Ekip hatırlatması (server/service-reminders.mjs): işten kaç gün önce yönetim uygulamasına
 // bildirim gider; 0 = bildirim yok.
 export const DEFAULT_REMINDER_DAYS = 3;
+// Dış transfer listesine giren durumlar (Finans'taki kapsamla aynı: iptal ve süresi dolmuş yok).
+export const EXTERNAL_STATUSES = ["pending_agency", "confirmed", "completed", "no_show"];
 export const REMINDER_DAY_OPTIONS = [0, 1, 2, 3, 4, 5, 7, 10, 14];
 export const reminderDaysSchema = () =>
   z
@@ -96,6 +98,8 @@ const fields = lazy(() =>
     // Müşterinin toplamı değişmez; Finans'ta ciro toplam − bu tutardır. Gönderilmezse açarken
     // 0, düzenlemede kayıttaki.
     externalCost: z.number().int().min(0).max(100000000).optional(),
+    // İşin verildiği firma / şoför (iç bilgi). Gönderilmezse düzenlemede kayıttaki korunur.
+    externalCompany: z.string().trim().max(120).transform((x) => x.replace(/\s+/g, " ")).optional(),
     // Şirket faturası bilgisi; düzenlemede gönderilmezse kayıttaki korunur.
     invoiceInfo: invoiceInfoSchema().optional(),
   }),
@@ -112,6 +116,21 @@ const externalWithinAmount = (x, ctx) => {
 // Kayıtta dış transfere verilen tutar (kuruş); özel iş dışında 0.
 export const externalCostOf = (r) =>
   r?.kind === "custom" ? Math.max(0, Number(r.custom_job?.externalCost) || 0) : 0;
+// Dış firmaya ödenen ve ödenecek. Ödeme işareti o anki tutarla saklanır: tutar sonradan artarsa
+// yalnız fark "ödenecek"e döner.
+export const externalPaidOf = (r) =>
+  Math.min(externalCostOf(r), Math.max(0, Number(r?.custom_job?.externalPaid?.amount) || 0));
+export const externalDueOf = (r) => externalCostOf(r) - externalPaidOf(r);
+// Dış transfer alanları: tutar 0 ise firma ve ödeme işareti de silinir.
+const externalFields = (input, previous) => {
+  const old = previous?.custom_job || {},
+    externalCost = input.externalCost ?? old.externalCost ?? 0;
+  return {
+    externalCost,
+    externalCompany: externalCost ? (input.externalCompany ?? old.externalCompany ?? "") : "",
+    externalPaid: externalCost ? (old.externalPaid ?? null) : null,
+  };
+};
 const endAfterStart = (x, ctx) => {
   const start = startOf(x),
     end = endOf(x);
@@ -271,7 +290,7 @@ const recordFields = (input, pii, previous = null) => ({
     endTime: input.endTime || null,
     reminderDays:
       input.reminderDays ?? previous?.custom_job?.reminderDays ?? DEFAULT_REMINDER_DAYS,
-    externalCost: input.externalCost ?? previous?.custom_job?.externalCost ?? 0,
+    ...externalFields(input, previous),
   },
   service_date: input.startDate,
   service_time: input.startTime,
@@ -424,6 +443,34 @@ export function createCustomJobs(
           await db.remove("reservations", { _id: id });
           throw error;
         }
+      });
+    },
+    // Dış firmaya ödeme işareti (yalnız kayıt; para göndermez). İş tamamlandıktan sonra da
+    // değişir: firmaya ödeme çoğunlukla işten sonra yapılır.
+    markExternalPaid(reference, raw, agent) {
+      const { paid } = z.object({ paid: z.boolean() }).parse(raw);
+      return tx(async () => {
+        const r = await workflow.get(reference),
+          amount = externalCostOf(r);
+        if (!amount || !EXTERNAL_STATUSES.includes(r.status))
+          throw new AppError(409, "Bu kayıt dış transfere verilmiş açık bir iş değil.");
+        await db.update(
+          "reservations",
+          { _id: r.id },
+          {
+            custom_job: {
+              ...r.custom_job,
+              externalPaid: paid
+                ? { amount, at: clock(), by: { id: agent?.id || null, name: agent?.name || "" } }
+                : null,
+            },
+          },
+        );
+        await audit(r, paid ? "external_paid" : "external_unpaid", {
+          amount,
+          by: agent ? { id: agent.id || null, name: agent.name || "" } : null,
+        });
+        return workflow.get(reference);
       });
     },
     // Düzenleme önizlemesi: yeni toplam, kapora ve iade edilebilir tutar. Panel ucu iadeyi

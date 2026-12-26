@@ -38,7 +38,15 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   // eslint-disable-next-line no-unused-vars
   const { ledger, created_by, pay_token, ...safe } = reservation;
   // Özel işte notes acentenin iç notudur; müşteriye yalnız customer_note görünür.
-  if (customer && reservation.kind === "custom") delete safe.notes;
+  if (customer && reservation.kind === "custom") {
+    delete safe.notes;
+    // Dış transfer (kime, kaça verildi, ödendi mi) ve ekip bildirimi iç bilgidir.
+    if (safe.custom_job) {
+      // eslint-disable-next-line no-unused-vars
+      const { externalCost, externalCompany, externalPaid, reminderDays, ...job } = safe.custom_job;
+      safe.custom_job = job;
+    }
+  }
   // Manuel indirimin açıklaması ve yapan yönetici iç bilgidir; müşteriye yalnız toplam tutar gider.
   if (customer) delete safe.manual_discounts;
   // Fatura bilgisinden müşteriye yalnız tür ve unvan gider (vergi no, adres gitmez).
@@ -601,6 +609,12 @@ export function attachAdvancedApi(
       if (days > 731) throw new AppError(400, "En fazla iki yıllık aralık seçilebilir.");
       r.json(await store.workflow.services({ from, to }));
     }),
+  );
+  // Dış transfere verilen işler (kime, ne kadar, ödendi mi).
+  app.get(
+    "/api/admin/external-jobs",
+    requireAdmin,
+    route(async (_q, r) => r.json(await store.workflow.externalJobs())),
   );
   // Online transferin ekip bildirimi (işten kaç gün önce; özel işte süre işin kendisindedir).
   app.get(

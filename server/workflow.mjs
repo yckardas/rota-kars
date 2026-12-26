@@ -15,7 +15,18 @@ import {
   serviceFor,
 } from "./legal.mjs";
 import { pickupOf, pointLabel, transferDetailLines, transferEnglish, transferTitle } from "./transfer-booking.mjs";
-import { CUSTOM_JOB_TYPES, DEFAULT_REMINDER_DAYS, customInfo, customJobDetailLines, customJobEnglish, isService } from "./custom-job.mjs";
+import {
+  CUSTOM_JOB_TYPES,
+  DEFAULT_REMINDER_DAYS,
+  EXTERNAL_STATUSES,
+  customInfo,
+  customJobDetailLines,
+  customJobEnglish,
+  externalCostOf,
+  externalDueOf,
+  externalPaidOf,
+  isService,
+} from "./custom-job.mjs";
 import { birthDateRequired, countryName } from "./passenger-id.mjs";
 import { splitName } from "./uetds.mjs";
 import { buildXlsx } from "./xlsx.mjs";
@@ -1858,6 +1869,36 @@ export async function createWorkflow(
         }
       }
       return rows.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time) || a.id.localeCompare(b.id));
+    },
+    // Dış transfere verilen bütün işler, en yeni iş üstte (tutarlar kuruş).
+    async externalJobs() {
+      const found = await db.find(
+          "reservations",
+          { kind: "custom", "custom_job.externalCost": { $gt: 0 }, status: { $in: EXTERNAL_STATUSES } },
+          { projection: { reference: 1 } },
+        ),
+        rows = [];
+      for (const { reference } of found) {
+        const r = await api.get(reference, { fresh: false }),
+          job = r.custom_job;
+        rows.push({
+          reference: r.reference,
+          type: CUSTOM_JOB_TYPES[job.type] || "Özel iş",
+          title: job.title || "",
+          date: r.service_date,
+          time: r.service_time,
+          route: job.destination ? `${job.pickup} → ${job.destination}` : job.pickup || "",
+          name: r.name,
+          status: r.status,
+          company: job.externalCompany || "",
+          total: Number(r.total),
+          cost: externalCostOf(r),
+          paid: externalPaidOf(r),
+          due: externalDueOf(r),
+          paidAt: job.externalPaid?.at || null,
+        });
+      }
+      return rows.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time) || a.reference.localeCompare(b.reference));
     },
     async report(date) {
       const ds = await departures.list({ date }),

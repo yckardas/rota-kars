@@ -2067,6 +2067,19 @@ export function createApp(
       r.status(201).json(await receipt(created, q, env));
     }),
   );
+  // Dış firmaya yapılan ödemenin işareti (yalnız kayıt; para göndermez).
+  app.post(
+    "/api/admin/custom-jobs/:reference/external-payment",
+    requireAdmin,
+    route(async (q, r) => {
+      const updated = await store.customJobs.markExternalPaid(
+        q.params.reference,
+        q.body || {},
+        customJobAgent(q),
+      );
+      r.json({ reservation: await receipt(updated, q, env) });
+    }),
+  );
   // Düzenleme; tutar düşerse fazla tahsilat için isteğe bağlı iade, yazmadan önce hesaplanan
   // sınırla (ekstra kalem düzenlemesindeki gibi). Müşteriye görünen bir alan ya da tutar
   // değişirse müşteriye "Rezervasyonunuz güncellendi." e-postası gider (notify: false → gitmez).

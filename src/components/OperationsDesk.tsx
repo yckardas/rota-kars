@@ -852,6 +852,8 @@ const AUDIT_LABELS: Record<string, string> = {
   manual_discount_added: "İndirim uygulandı",
   manual_discount_removed: "İndirim geri alındı",
   custom_job_updated: "Özel iş güncellendi",
+  external_paid: "Dış transfer ödemesi yapıldı olarak işaretlendi",
+  external_unpaid: "Dış transfer ödeme işareti kaldırıldı",
   invoice_refund_corrected: "Kart iadesinin faturası NES Portal'da düzeltildi",
   invoice_nes_checked: "Kural öncesi fatura kaydı NES Portal'da kontrol edildi",
 };
@@ -1594,6 +1596,12 @@ function BookingControls({
                   <li>
                     <span>Dış transfer</span> {currency(r.custom_job!.externalCost!)} verildi · ciroya kalan{" "}
                     {currency(Math.max(0, r.total - r.custom_job!.externalCost!))}
+                    <small>
+                      {r.custom_job!.externalCompany || "Firma yazılmamış"} ·{" "}
+                      {(r.custom_job!.externalPaid?.amount || 0) >= r.custom_job!.externalCost!
+                        ? "ödendi"
+                        : `${currency(r.custom_job!.externalCost! - (r.custom_job!.externalPaid?.amount || 0))} ödenecek`}
+                    </small>
                   </li>
                 )}
                 {r.customer_note && (

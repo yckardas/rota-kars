@@ -2,7 +2,7 @@ import { CarFront } from "lucide-react";
 import { currency, dateLabel, reminderLabel, type ServiceJob } from "../../lib/types";
 import { telHref } from "../../lib/phone";
 
-const STATUS: Record<string, string> = {
+export const SERVICE_STATUS: Record<string, string> = {
   pending_agency: "Onay bekliyor",
   confirmed: "Onaylı",
   completed: "Tamamlandı",
@@ -79,7 +79,7 @@ export function ServiceJobs({
                   </small>
                 </td>
                 <td>
-                  <span className={"status-tag status-" + j.status}>{STATUS[j.status] || j.status}</span>
+                  <span className={"status-tag status-" + j.status}>{SERVICE_STATUS[j.status] || j.status}</span>
                   {j.checkedIn && <small>Bilet okutuldu</small>}
                   {Boolean(j.balanceDue) && <small>Kalan {currency(j.balanceDue || 0)}</small>}
                   {onOpen && (

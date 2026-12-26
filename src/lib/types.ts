@@ -258,6 +258,23 @@ export type ServiceJob = {
   // Özel işte ekip bildirimi (gün önce; 0 = yok); online transferde null (genel ayar geçerli).
   reminderDays?: number | null;
 };
+// Dış transfere verilen iş (/admin/external-jobs); tutarlar kuruş.
+export type ExternalJob = {
+  reference: string;
+  type: string;
+  title: string;
+  date: string;
+  time: string;
+  route: string;
+  name: string;
+  status: string;
+  company: string;
+  total: number;
+  cost: number;
+  paid: number;
+  due: number;
+  paidAt: number | null;
+};
 // Ekip bildirimi seçenekleri (server/custom-job.mjs REMINDER_DAY_OPTIONS ile aynı).
 export const REMINDER_DAY_OPTIONS = [0, 1, 2, 3, 4, 5, 7, 10, 14];
 export const reminderLabel = (days: number) =>
@@ -392,6 +409,9 @@ export type Reservation = {
     reminderDays?: number;
     // Dış transfere verilen tutar (kuruş; 0 = yok). Ciroya girmez.
     externalCost?: number;
+    // İşin verildiği firma / şoför ve ona yapılan ödemenin işareti (işaretlendiği andaki tutarla).
+    externalCompany?: string;
+    externalPaid?: { amount: number; at: number } | null;
   };
   // Tura sonradan eklenen ek hizmetler (kimin eklediği müşteriye gelmez) ve sunucunun
   // yazdığı satırlar ("(iptalde iade edilmez)" ibaresi dahil).

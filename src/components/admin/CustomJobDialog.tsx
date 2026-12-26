@@ -7,8 +7,10 @@ import {
   REMINDER_DAY_OPTIONS,
   reminderLabel,
   type Catalog,
+  type ExternalJob,
   type Reservation,
 } from "../../lib/types";
+import { companyNames } from "../../lib/external";
 import { toKurus, parseTl, tlText } from "../../lib/money";
 import { Modal } from "../Modal";
 import { InvoiceFields } from "../InvoiceFields";
@@ -92,6 +94,9 @@ export function CustomJobDialog({
     // Dış transfer: iş başka firmaya / şoföre verildiyse ona ödenen tutar (ciroya girmez).
     [external, setExternal] = useState(Boolean(cj?.externalCost)),
     [externalAmount, setExternalAmount] = useState(cj?.externalCost ? String(cj.externalCost / 100) : ""),
+    [externalCompany, setExternalCompany] = useState(cj?.externalCompany || ""),
+    // Daha önce iş verilen firmalar (yazarken öneri; aynı firma tek adla toplansın).
+    [companies, setCompanies] = useState<string[]>([]),
     // Düzenlemede tutar indirimsiz bedeldir (subtotal); manuel indirim sunucuda düşülür.
     [amount, setAmount] = useState(
       job ? String((job.subtotal ?? job.total) / 100) : "",
@@ -134,6 +139,12 @@ export function CustomJobDialog({
       editing && total > 0 && newTotal >= 0
         ? Math.max(0, netPaid - newTotal)
         : 0;
+  useEffect(() => {
+    if (!external) return;
+    api<ExternalJob[]>("/admin/external-jobs")
+      .then((rows) => setCompanies(companyNames(rows)))
+      .catch(() => setCompanies([]));
+  }, [external]);
   // Kartla tahsilat varsa karta iade seçeneği için iptal hesabındaki kart bilgisi alınır.
   useEffect(() => {
     if (!job || refundable <= 0 || cardInfo) return;
@@ -217,6 +228,7 @@ export function CustomJobDialog({
       vehicle: vehicle.trim(),
       reminderDays,
       externalCost,
+      externalCompany: external ? externalCompany.trim() : "",
       amount: total,
       paymentMode,
       name: name.trim(),
@@ -496,6 +508,24 @@ export function CustomJobDialog({
             <input type="checkbox" checked={external} onChange={(e) => setExternal(e.target.checked)} />
             <span>Dış transfer (iş başka firmaya / şoföre verildi)</span>
           </label>
+          {external && (
+            <label className="field">
+              Kime verildi (firma / şoför)
+              <input
+                value={externalCompany}
+                onChange={(e) => setExternalCompany(e.target.value)}
+                list="external-companies"
+                maxLength={120}
+                autoComplete="off"
+                placeholder="Firma veya şoför adı"
+              />
+              <datalist id="external-companies">
+                {companies.map((c) => (
+                  <option key={c} value={c} />
+                ))}
+              </datalist>
+            </label>
+          )}
           {external && (
             <label className="field">
               Dış transfere verilen (TL)
