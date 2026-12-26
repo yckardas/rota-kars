@@ -9,6 +9,7 @@ import {
   type ServiceJob,
 } from "../../lib/types";
 import { CustomJobDialog } from "./CustomJobDialog";
+import { ExternalJobs } from "./ExternalJobs";
 import { ServiceJobs } from "./ServiceJobs";
 import { useFeedback } from "./feedback";
 
@@ -17,6 +18,7 @@ const shift = (days: number) => new Date(Date.parse(today() + "T12:00:00Z") + da
 const PERIODS = [
   ["upcoming", "Yaklaşan"],
   ["past", "Geçmiş"],
+  ["external", "Dış transferler"],
 ] as const;
 const TYPES = ["Özel transfer", "Kiralık araç", "Diğer", "Online transfer"];
 
@@ -34,14 +36,17 @@ export function ServiceDesk({
   startCreating?: boolean;
 }) {
   const feedback = useFeedback();
-  const [period, setPeriod] = useState<"upcoming" | "past">("upcoming"),
+  const [period, setPeriod] = useState<(typeof PERIODS)[number][0]>("upcoming"),
     [type, setType] = useState(""),
     [query, setQuery] = useState(""),
     [jobs, setJobs] = useState<ServiceJob[] | null>(null),
     [creating, setCreating] = useState(startCreating),
     [transferDays, setTransferDays] = useState<number | null>(null),
-    [savingDays, setSavingDays] = useState(false);
+    [savingDays, setSavingDays] = useState(false),
+    // Yeni iş açılınca dış transfer listesi yeniden okunur.
+    [externalVersion, setExternalVersion] = useState(0);
   async function load() {
+    if (period === "external") return setExternalVersion((n) => n + 1);
     const range = period === "upcoming" ? `from=${today()}&to=${shift(365)}` : `from=${shift(-365)}&to=${shift(-1)}`;
     const rows = await api<ServiceJob[]>("/admin/services?" + range);
     // Geçmişte en yeni iş üstte; yaklaşanlarda en yakın iş üstte.
@@ -89,7 +94,7 @@ export function ServiceDesk({
         <button className="btn" onClick={() => setCreating(true)}>
           <Plus size={17} /> Yeni özel iş
         </button>
-        <div className="status-filters" role="group" aria-label="Dönem">
+        <div className="status-filters" role="group" aria-label="Liste">
           {PERIODS.map(([id, label]) => (
             <button
               key={id}
@@ -102,6 +107,7 @@ export function ServiceDesk({
             </button>
           ))}
         </div>
+        {period !== "external" && (<>
         <label className="field">
           Tür
           <select value={type} onChange={(e) => setType(e.target.value)}>
@@ -122,8 +128,11 @@ export function ServiceDesk({
             placeholder="Müşteri, telefon, referans, güzergâh"
           />
         </label>
+        </>)}
       </div>
-      {jobs === null ? (
+      {period === "external" ? (
+        <ExternalJobs key={externalVersion} onReservation={onReservation} />
+      ) : jobs === null ? (
         <p className="muted">Yükleniyor…</p>
       ) : shown.length ? (
         <ServiceJobs

@@ -265,6 +265,8 @@ test("açma: tam ödemeli özel transfer kayda, e-postaya ve panel listesine dü
     endTime: null,
     reminderDays: 3,
     externalCost: 0,
+    externalCompany: "",
+    externalPaid: null,
   });
   // Özel iş koltuk tutmaz: 24 saat kuralına girmez, başlangıç anında düşer.
   assert.equal(created.expires_at, now() + 72 * HOUR);
@@ -1611,4 +1613,54 @@ test("dış transfer: verilen tutar müşterinin toplamını değiştirmez, ciro
   const cleared = await call(`/admin/custom-jobs/${created.reference}`, { ...body, externalCost: 0 });
   assert.equal(cleared.json.reservation.custom_job.externalCost, 0);
   assert.equal((await call(`/admin/finance?from=${day}&to=${day}`)).json.summary.revenue, 700000);
+});
+
+test("dış transfer listesi: firma, ödeme işareti ve kalan; tutar artınca fark ödenecek olur", async (t) => {
+  const { call, now } = await fixture(t);
+  const a = await create(
+    call,
+    job(now(), { email: "ayse@example.com", externalCost: 200000, externalCompany: "  Kars   VIP " }),
+  );
+  const plain = await create(call, job(now(), { name: "Kendi Aracımız", externalCompany: "Yazılmaz" }));
+  assert.equal(plain.custom_job.externalCompany, "", "dış transfer yoksa firma saklanmaz");
+  const list = async () => (await call("/admin/external-jobs")).json;
+  const pay = (reference, paid) => call(`/admin/custom-jobs/${reference}/external-payment`, { paid });
+
+  let rows = await list();
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].reference, a.reference);
+  assert.equal(rows[0].company, "Kars VIP");
+  assert.deepEqual(
+    [rows[0].total, rows[0].cost, rows[0].paid, rows[0].due, rows[0].paidAt],
+    [350000, 200000, 0, 200000, null],
+  );
+
+  assert.equal((await pay(a.reference, true)).status, 200);
+  rows = await list();
+  assert.deepEqual([rows[0].paid, rows[0].due], [200000, 0]);
+  assert.equal(rows[0].paidAt, now());
+
+  // Düzenlemede firma ve ödeme işareti korunur; artan tutarın yalnız farkı ödenecek olur.
+  const body = job(START, { email: "ayse@example.com" });
+  const raised = await call(`/admin/custom-jobs/${a.reference}`, { ...body, externalCost: 250000 });
+  assert.equal(raised.status, 200, JSON.stringify(raised.json));
+  rows = await list();
+  assert.deepEqual([rows[0].company, rows[0].paid, rows[0].due], ["Kars VIP", 200000, 50000]);
+
+  await pay(a.reference, false);
+  assert.equal((await list())[0].due, 250000);
+
+  // Müşteriye dönen yanıtta dış transfer ve ekip bildirimi yok.
+  await pay(a.reference, true);
+  const mine = await call("/reservations/lookup", { reference: a.reference, email: "ayse@example.com" });
+  assert.equal(mine.status, 200);
+  assert.equal(mine.json.custom_job.title, a.custom_job.title);
+  for (const key of ["externalCost", "externalCompany", "externalPaid", "reminderDays"])
+    assert.ok(!(key in mine.json.custom_job), key + " müşteriye gitmemeli");
+  assert.doesNotMatch(JSON.stringify(mine.json), /Kars VIP/);
+
+  // Dış transfersiz işe ödeme işareti konmaz; dış transfer kaldırılınca iş listeden çıkar.
+  assert.equal((await pay(plain.reference, true)).status, 409);
+  await call(`/admin/custom-jobs/${a.reference}`, { ...body, externalCost: 0 });
+  assert.deepEqual(await list(), []);
 });
