@@ -2,8 +2,8 @@
 // gezi notları. Panelden yazılır, taslak/yayında durumu vardır. Gövde sade bir
 // Markdown alt kümesidir (başlık, paragraf, liste, alıntı, kalın, bağlantı, görsel);
 // istemci bunu güvenli biçimde (HTML'e dönüştürmeden) çizer.
-// Yayındaki yazıların özeti bellekte de tutulur: SEO başlıkları ve site haritası
-// (server/seo.mjs) eşzamanlı okur. (Tek sunucu örneği varsayılır.)
+// Yayındaki yazılar bellekte de tutulur: SEO başlıkları, site haritası (server/seo.mjs) ve
+// ilk HTML'deki sayfa metni (server/static-body.mjs) eşzamanlı okur. (Tek sunucu örneği varsayılır.)
 import { randomUUID } from "node:crypto";
 import { AppError } from "./store.mjs";
 
@@ -123,7 +123,11 @@ export async function createArticles(db, { clock, seed = [] }) {
     published.clear();
     for (const a of rows) {
       const en = enOf(a);
-      published.set(a.slug, { ...summaryOf(a), en: en ? { title: en.title, summary: en.summary } : null });
+      published.set(a.slug, {
+        ...summaryOf(a),
+        body: a.body,
+        en: en ? { title: en.title, summary: en.summary, body: en.body } : null,
+      });
     }
   }
   await refresh();

@@ -8,7 +8,7 @@ import { openStore } from "../server/store.mjs";
 import { seoHtmlHandler } from "../server/seo.mjs";
 import { slugify } from "../server/articles.mjs";
 
-const TEMPLATE = "<!doctype html><html><head><title>x</title></head><body></body></html>";
+const TEMPLATE = "<!doctype html><html lang=\"tr\"><head><title>x</title></head><body><div id=\"root\"></div></body></html>";
 async function fixture(t) {
   const store = await openStore(":memory:", { seed: false });
   const env = { ADMIN_PASSWORD: "ilk-kurulum-parolasi", SITE_URL: "https://rotakarsturizm.com" };
@@ -40,6 +40,25 @@ async function fixture(t) {
 test("Turkish titles become clean addresses", () => {
   assert.equal(slugify("Çıldır Gölü'nde atlı kızak: buzun üstünde"), "cildir-golunde-atli-kizak-buzun-ustunde");
   assert.equal(slugify("  Şile & Ağrı  "), "sile-agri");
+});
+
+test("the first HTML carries the full article text in both languages", async (t) => {
+  const { store, html } = await fixture(t);
+  const { articleSeed } = await import("../server/articles-seed.mjs");
+  const seed = articleSeed.find((a) => a.slug === "cildir-golunde-atli-kizak");
+  const page = async (path) => {
+    const s = await (await html(path)).text();
+    return s.slice(s.indexOf("<main>"), s.indexOf("</main>"));
+  };
+  const heading = (body) => body.match(/^## (.+)$/m)[1];
+  const tr = await page("/rehber/" + seed.slug);
+  assert.ok(tr.includes(`<h2>${heading(seed.body)}</h2>`), tr.slice(0, 300));
+  assert.ok(tr.includes('<a href="/turlar/ani-cildir">'));
+  assert.ok((await page("/en/rehber/" + seed.slug)).includes(`<h2>${heading(seed.en.body)}</h2>`));
+  // Yayından kaldırılan yazının metni ilk HTML'de kalmaz.
+  const row = (await store.articles.adminList()).find((a) => a.slug === seed.slug);
+  await store.articles.save({ ...row, status: "draft" });
+  assert.equal((await html("/rehber/" + seed.slug)).status, 404);
 });
 
 test("the first three articles are published once; drafts stay hidden until published", async (t) => {
