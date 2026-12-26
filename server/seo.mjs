@@ -5,6 +5,7 @@ import { publishedArticle, publishedArticles } from "./articles.mjs";
 import { business, tours, services } from "./catalog.mjs";
 import { builtInDefaults, currentEn } from "./content.mjs";
 import { legacyRedirects } from "./legacy-redirects.mjs";
+import { staticBody } from "./static-body.mjs";
 
 const SITE = "Rota Kars Turizm";
 const DEFAULT_DESCRIPTION =
@@ -644,7 +645,10 @@ export function renderHtml(template, meta, base, catalog = null) {
     .replace(/<title>[\s\S]*?<\/title>/i, "")
     .replace(/<meta\s+name="description"[^>]*>/i, "")
     // Fonksiyonla yerine koyma: içerikteki "$`" gibi diziler özel anlam kazanmaz.
-    .replace("</head>", () => headTags(meta, base) + data + "</head>");
+    .replace("</head>", () => headTags(meta, base) + data + "</head>")
+    .replace('<html lang="tr"', meta.lang === "en" ? '<html lang="en"' : '<html lang="tr"')
+    // Sayfanın metni JavaScript çalıştırmayan botlar için ilk HTML'de (bkz. static-body.mjs).
+    .replace('<div id="root"></div>', () => `<div id="root">${staticBody(meta, publicTours(), catalog)}</div>`);
 }
 
 export function robotsTxt(base, env) {
