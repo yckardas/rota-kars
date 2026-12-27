@@ -139,6 +139,8 @@ export function createPrivacy(db, { clock = Date.now, env = process.env, tx, pii
         ...(Array.isArray(r.manual_discounts) && r.manual_discounts.length
           ? { manual_discounts: r.manual_discounts.map((e) => ({ ...e, reason: ANON })) }
           : {}),
+        // İptal açıklaması serbest metindir; neden ve zaman kalır.
+        ...(r.cancellation?.note ? { cancellation: { ...r.cancellation, note: ANON } } : {}),
         member_id: null,
         // Onaylanan belge metinleri ad, e-posta ve telefon içerir; onay zamanı ve
         // sürümü (legal_version, pre_info_accepted_at, contract_at) kalır.

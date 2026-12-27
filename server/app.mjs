@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { cancelInputSchema } from "./cancellations.mjs";
 import { tourIdSchema } from "./tour-id.mjs";
 import { isIP } from "node:net";
 import express from "express";
@@ -1830,18 +1831,22 @@ export function createApp(
     });
     return { status: "succeeded", amount: refund.amount, message: "İade kaydedildi." };
   };
-  // İptal, isteğe bağlı olarak iadeyle birlikte. Karta iade bugün yapılamayacaksa iptal
+  // İptal; neden ve açıklama zorunlu, isteğe bağlı olarak iadeyle birlikte. Karta iade bugün yapılamayacaksa iptal
   // yapılmadan reddedilir.
   app.post(
     "/api/admin/reservations/:reference/cancel",
     requireAdmin,
     route(async (q, r) => {
-      const { refund } = z.object({ refund: refundInput }).parse(q.body || {});
+      const { refund } = z.object({ refund: refundInput }).parse(q.body || {}),
+        { reason, note } = cancelInputSchema().parse(q.body || {});
       const reference = q.params.reference,
         before = await store.workflow.get(reference);
       await checkRefund(q, reference, refund, before.net_paid);
       const cancelled = await store.workflow.cancel(reference, {
         refundNote: refundNote(refund),
+        reason,
+        note,
+        by: q.admin,
         // İadeli iptalde fatura kontrolü iade denemesinden sonra yapılır (başarılı ya da değil).
         invoicing: !refund,
       });

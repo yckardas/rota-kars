@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { CreditCard, LoaderCircle } from "lucide-react";
 import { api, post } from "../../lib/api";
+import { CANCEL_REASONS } from "../../lib/cancellation";
 import { currency, type Reservation } from "../../lib/types";
 import { Modal } from "../Modal";
 import { useFeedback } from "./feedback";
 
-// Rezervasyon iptali, isteğe bağlı iadeyle birlikte. İade tutarı iptal ve iade
+// Rezervasyon iptali; neden ve açıklama zorunlu, isteğe bağlı iadeyle birlikte. İade tutarı iptal ve iade
 // koşullarına göre önerilir (müşteri iptali: süre geçtiyse kapora düşülür; acente
 // iptali: tamamı). Karta iade bankaya gider; havale / nakit / POS iadesi dışarıda
 // yapılan işlemin kaydıdır. Karta iade bugün yapılamıyorsa iptal yapılmadan söylenir.
@@ -45,6 +46,9 @@ export function CancelDialog({
     [who, setWho] = useState<"customer" | "agency">(r.cancellation_requested_at ? "customer" : "agency"),
     [method, setMethod] = useState<Method>("later"),
     [amount, setAmount] = useState(""),
+    // İç bilgi: İptal raporunda görünür, müşteriye gitmez.
+    [reason, setReason] = useState(""),
+    [note, setNote] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
   useEffect(() => {
@@ -65,6 +69,8 @@ export function CancelDialog({
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!quote) return;
+    if (!reason) return setError("İptal nedenini seçin.");
+    if (note.trim().length < 3) return setError("İptal açıklamasını yazın.");
     const f = new FormData(e.currentTarget),
       refund =
         method === "later" || cents <= 0
@@ -95,7 +101,11 @@ export function CancelDialog({
     setBusy(true);
     setError("");
     try {
-      const res = await post<Result>("/admin/reservations/" + r.reference + "/cancel", refund ? { refund } : {});
+      const res = await post<Result>("/admin/reservations/" + r.reference + "/cancel", {
+        reason,
+        note: note.trim(),
+        ...(refund ? { refund } : {}),
+      });
       if (!res.refund || res.refund.status === "succeeded")
         feedback.ok(res.refund ? "Rezervasyon iptal edildi. " + res.refund.message : "Rezervasyon iptal edildi.");
       // İptal yapıldı ama iade askıda / reddedildi: uyarı olarak gösterilir.
@@ -121,6 +131,30 @@ export function CancelDialog({
         )}
         {quote && (
           <>
+            <label className="field">
+              İptal nedeni
+              <select value={reason} onChange={(e) => setReason(e.target.value)} required>
+                <option value="">Seçin</option>
+                {Object.entries(CANCEL_REASONS).map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="field">
+              Açıklama
+              <textarea
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                required
+                minLength={3}
+                maxLength={500}
+                rows={3}
+                placeholder="Ne oldu, neden iptal edildi?"
+              />
+              <small className="muted">İptal raporunda görünür; müşteriye gitmez.</small>
+            </label>
             {quote.netPaid > 0 && (
               <fieldset className="choice-row">
                 <legend>İptal eden</legend>

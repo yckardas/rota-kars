@@ -338,6 +338,8 @@ export type Reservation = {
   pickup?: string;
   guide_name?: string;
   cancellation_requested_at?: number;
+  // İptalin nedeni ve açıklaması (yalnız panelde gelir; eski iptallerde yok).
+  cancellation?: { reason: string | null; note: string; at: number; by: { name: string } | null };
   // Müşteri iptal ederse iptal ve iade koşullarına göre iade (server/app.mjs customerReceipt).
   cancellation_quote?: {
     net_paid: number;

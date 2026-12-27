@@ -52,6 +52,7 @@ import { SeatMap } from "./SeatMap";
 import { PassengerList } from "./admin/MobileApp";
 import { NewReservation } from "./admin/NewReservation";
 import { CardRefunds } from "./admin/CardRefunds";
+import { CANCEL_REASONS } from "../lib/cancellation";
 import { CancelDialog } from "./admin/CancelDialog";
 import { RemovePassengersDialog } from "./admin/RemovePassengersDialog";
 import { AddPassengersDialog } from "./admin/AddPassengersDialog";
@@ -1559,6 +1560,12 @@ function BookingControls({
             <h2>
               {r.name} <span className={"status-tag status-" + r.status}>{statusLabels[r.status] || r.status}</span>
             </h2>
+            {r.status === "cancelled" && r.cancellation?.reason && (
+              <p className="cancel-reason">
+                <strong>İptal nedeni:</strong> {CANCEL_REASONS[r.cancellation.reason] || "Müşteri siteden iptal etti"}
+                {r.cancellation.note && ` · ${r.cancellation.note}`}
+              </p>
+            )}
             {r.kind === "transfer" ? (
               <ul className="passenger-ids">
                 {r.transfer_booking?.legs.map((l) => (

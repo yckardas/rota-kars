@@ -27,6 +27,7 @@ import {
   externalPaidOf,
   isService,
 } from "./custom-job.mjs";
+import { cancellationRows } from "./cancellations.mjs";
 import { birthDateRequired, countryName } from "./passenger-id.mjs";
 import { splitName } from "./uetds.mjs";
 import { buildXlsx } from "./xlsx.mjs";
@@ -962,7 +963,14 @@ export async function createWorkflow(
           );
         // Özel işi yalnız acente iptal eder: ödenmemiş olsa da müşteri yalnız talep gönderir.
         if (r.status === "pending_agency" && r.net_paid === 0 && r.kind !== "custom") {
-          await db.update("reservations", { _id: r.id }, { status: "cancelled" });
+          await db.update(
+            "reservations",
+            { _id: r.id },
+            {
+              status: "cancelled",
+              cancellation: { reason: "customer_site", note: "", at: clock(), by: null },
+            },
+          );
           await db.remove("seat_locks", { owner: r.reference });
           await members.releaseCoupons();
           await touched(reference);
@@ -1124,17 +1132,24 @@ export async function createWorkflow(
     // "iade ayrıca yürütülür" yerine yazılır. invoicing: false → fatura kontrolü burada yapılmaz;
     // iadeli iptalde panel ucu iadeden sonra çağırır (kapora henüz kayıttayken "faturasız
     // tahsilat" uyarısı yanlış çıkmasın).
-    async cancel(reference, { refundNote = "", invoicing = true } = {}) {
+    // reason, note, by: iptalin nedeni, açıklaması ve iptal eden (server/cancellations.mjs); panel
+    // ucunda zorunludur. Açıklama serbest metindir: denetim satırına yalnız neden yazılır.
+    async cancel(reference, { refundNote = "", invoicing = true, reason = null, note = "", by = null } = {}) {
       return tx(async () => {
         await cleanup();
         const r = await api.get(reference);
         if (r.status === "completed")
           throw new AppError(409, "Tamamlanmış tur iptal edilemez.");
         if (r.status === "cancelled") return r;
-        await db.update("reservations", { _id: r.id }, { status: "cancelled" });
+        const actor = by ? { id: by.id || null, name: by.name || "" } : null;
+        await db.update(
+          "reservations",
+          { _id: r.id },
+          { status: "cancelled", cancellation: { reason, note, at: clock(), by: actor } },
+        );
         await db.remove("seat_locks", { owner: r.reference });
         await members.releaseCoupons();
-        await audit(r, "cancelled", { refundDue: r.net_paid });
+        await audit(r, "cancelled", { refundDue: r.net_paid, ...(reason ? { cancelReason: reason, by: actor } : {}) });
         if (invoicing) await touched(reference);
         const updated = await api.get(reference);
         await notify(
@@ -1899,6 +1914,28 @@ export async function createWorkflow(
         });
       }
       return rows.sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time) || a.reference.localeCompare(b.reference));
+    },
+    // İptal raporu: bütün iptaller (tur, özel iş, online transfer).
+    async cancellations() {
+      const rs = (await api.list({ all: true })).filter((r) => r.status === "cancelled"),
+        undated = rs.filter((r) => !r.cancellation?.at).map((r) => r.id);
+      return cancellationRows({
+        reservations: rs,
+        audits: undated.length
+          ? await db.find("reservation_audit", {
+              reservation_id: { $in: undated },
+              event: { $in: ["cancelled", "cancellation_requested"] },
+            })
+          : [],
+        nameOf: (r) =>
+          r.kind === "custom"
+            ? CUSTOM_JOB_TYPES[r.custom_job?.type] || "Özel iş"
+            : r.kind === "transfer"
+              ? "Online transfer"
+              : tourName(r),
+        externalCostOf,
+        externalPaidOf,
+      });
     },
     async report(date) {
       const ds = await departures.list({ date }),

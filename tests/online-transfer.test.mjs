@@ -491,6 +491,7 @@ test("iptal talebi ve panelden iade: tur akışıyla aynı kurallar", async (t) 
   const cancelled = await call(
     `/admin/reservations/${created.reference}/cancel`,
     {
+      reason: "customer_gave_up", note: "Test iptali",
       refund: { amount: 40000, method: "cash", note: "ofiste" },
     },
   );
@@ -708,6 +709,7 @@ test("VakıfBank simülatörü: transfer kartla ödenir, onaylanır; iptalde tut
   assert.equal(paid.ledger[0].method, "online:vakifbank");
   // Panelden iptal: aynı gün tamamı karta iade (bankada Cancel).
   const cancelled = await call(`/admin/reservations/${paid.reference}/cancel`, {
+    reason: "customer_gave_up", note: "Test iptali",
     refund: { amount: 40000, method: "card" },
   });
   assert.equal(cancelled.status, 200, JSON.stringify(cancelled.json));

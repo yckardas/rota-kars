@@ -700,7 +700,7 @@ test("iptal: acente karar verir; müşteri talebi otomatik iade ve iptal yapmaz"
   // Acente iptal eder ve iade tutarını kendisi belirler.
   const cancelled = await call(
     `/admin/reservations/${created.reference}/cancel`,
-    { refund: { amount: 200000, method: "cash" } },
+    { reason: "customer_gave_up", note: "Test iptali", refund: { amount: 200000, method: "cash" } },
   );
   assert.equal(cancelled.status, 200, JSON.stringify(cancelled.json));
   assert.equal(cancelled.json.reservation.status, "cancelled");
@@ -766,7 +766,7 @@ test("KVKK: silmede özel işin serbest metinleri anonimleşir, müşteri notu b
     endTime: null,
   });
   assert.equal("extras" in dump.reservations[0], false);
-  await call(`/admin/reservations/${erased.reference}/cancel`, {});
+  await call(`/admin/reservations/${erased.reference}/cancel`, { reason: "customer_gave_up", note: "Test iptali" });
   const result = await store.privacy.eraseByEmail("gizli@example.com");
   assert.equal(result.anonymized, 1);
   const anon = await store.db.one("reservations", {

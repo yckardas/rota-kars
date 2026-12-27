@@ -40,9 +40,11 @@ import {
   Wallet,
   ChevronDown,
   CarFront,
+  CircleX,
   Receipt,
 } from "lucide-react";
 import { MonthReport } from "../components/admin/MonthReport";
+import { CancellationReport } from "../components/admin/CancellationReport";
 import { FinancePanel } from "../components/admin/FinancePanel";
 import { InvoicingSettings } from "../components/admin/InvoicingSettings";
 import { Invoices } from "../components/admin/InvoiceList";
@@ -96,6 +98,7 @@ const ALL_TABS = [
   ["finance", "Finans", Wallet, "Satış"],
   ["invoices", "Faturalar", Receipt, "Satış"],
   ["reports", "Aylık rapor", BarChart3, "Satış"],
+  ["cancellations", "İptal raporu", CircleX, "Satış"],
   ["campaigns", "Kampanyalar", Gift, "Satış"],
   ["content", "Tur ve site metinleri", FileText, "Turlar ve site"],
   ["vehicles", "Hizmet araçları", CarFront, "Turlar ve site"],
@@ -573,6 +576,9 @@ function AdminPanel({
         {tab === "finance" && <FinancePanel key={key("fin")} onReservation={(ref) => pick("reservations", { ref })} />}
         {tab === "invoices" && <Invoices key={key("inv")} />}
         {tab === "reports" && <MonthReport key={key("rep")} />}
+        {tab === "cancellations" && (
+          <CancellationReport key={key("cancel")} onReservation={(ref) => pick("reservations", { ref })} />
+        )}
         {tab === "notifications" && <NotificationManager key={key("notif")} />}
         {tab === "requests" && <RequestManager key={key("req")} initialQuery={nav.q || ""} tours={catalog.tours} catalog={catalog} />}
         {tab === "hotels" && <HotelManager key={key("hotels")} />}

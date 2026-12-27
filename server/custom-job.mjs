@@ -452,7 +452,8 @@ export function createCustomJobs(
       return tx(async () => {
         const r = await workflow.get(reference),
           amount = externalCostOf(r);
-        if (!amount || !EXTERNAL_STATUSES.includes(r.status))
+        // İptal edilen işte yalnız işaret kaldırılır (firma parayı geri verdiyse).
+        if (!amount || !(EXTERNAL_STATUSES.includes(r.status) || (!paid && r.status === "cancelled")))
           throw new AppError(409, "Bu kayıt dış transfere verilmiş açık bir iş değil.");
         await db.update(
           "reservations",
