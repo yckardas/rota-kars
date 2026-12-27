@@ -254,7 +254,7 @@ export function ExternalJobs({ onReservation }: { onReservation: (reference: str
                 </tbody>
               </table>
             </div>
-            <p className="muted">"Ödendi işaretle" yalnız kayıt tutar, para göndermez.</p>
+            <p className="muted">"Ödendi işaretle" yalnız kayıt tutar, para göndermez. İptal edilen işler "İptal raporu"nda.</p>
           </section>
         </>
       )}

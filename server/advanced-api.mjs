@@ -49,6 +49,8 @@ export async function receipt(reservation, q, env, { customer = false } = {}) {
   }
   // Manuel indirimin açıklaması ve yapan yönetici iç bilgidir; müşteriye yalnız toplam tutar gider.
   if (customer) delete safe.manual_discounts;
+  // İptal nedeni ve açıklaması acentenin iç notudur.
+  if (customer) delete safe.cancellation;
   // Fatura bilgisinden müşteriye yalnız tür ve unvan gider (vergi no, adres gitmez).
   if (customer && safe.invoice_info)
     safe.invoice_info =
@@ -609,6 +611,12 @@ export function attachAdvancedApi(
       if (days > 731) throw new AppError(400, "En fazla iki yıllık aralık seçilebilir.");
       r.json(await store.workflow.services({ from, to }));
     }),
+  );
+  // İptal raporu: iptal edilen kayıtlar, nedenleri ve tutarları.
+  app.get(
+    "/api/admin/cancellations",
+    requireAdmin,
+    route(async (_q, r) => r.json(await store.workflow.cancellations())),
   );
   // Dış transfere verilen işler (kime, ne kadar, ödendi mi).
   app.get(

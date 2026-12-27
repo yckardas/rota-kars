@@ -924,7 +924,7 @@ test("iptal + karta iade: aynı gün kısmi iade iptalden önce reddedilir, tama
   const p = await paidByCard(t);
   const ref = p.r.reference,
     cancel = (refund, cookie = p.owner) =>
-      p.call(`/admin/reservations/${ref}/cancel`, { body: refund ? { refund } : {}, cookie });
+      p.call(`/admin/reservations/${ref}/cancel`, { body: { reason: "customer_gave_up", note: "Test iptali", ...(refund ? { refund } : {}) }, cookie });
   // Aynı gün kısmi karta iade: bankaya gitmez, rezervasyon iptal edilmez.
   const partial = await cancel({ amount: p.r.deposit - 1000, method: "card" });
   assert.equal(partial.status, 409);
@@ -956,7 +956,7 @@ test("iptal + karta iade: ertesi gün kapora kesilerek kısmi iade yapılır", a
   const ref = p.r.reference,
     amount = p.r.deposit - 10000;
   const ok = await p.call(`/admin/reservations/${ref}/cancel`, {
-    body: { refund: { amount, method: "card" } },
+    body: { reason: "customer_gave_up", note: "Test iptali", refund: { amount, method: "card" } },
     cookie: owner,
   });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));
@@ -977,7 +977,7 @@ test("POS tahsilatı ve POS / havale iadesiyle iptal kaydedilir; rapor POS ve on
   assert.equal(pos.status, 200, JSON.stringify(pos.json));
   // Dekont / makbuz alanı serbest: elle iade referanssız da kaydedilir.
   const ok = await p.call(`/admin/reservations/${ref}/cancel`, {
-    body: { refund: { amount: 5000, method: "pos" } },
+    body: { reason: "customer_gave_up", note: "Test iptali", refund: { amount: 5000, method: "pos" } },
     cookie: p.ops,
   });
   assert.equal(ok.status, 200, JSON.stringify(ok.json));

@@ -2496,6 +2496,15 @@
   display: block;
   color: var(--ochre);
 }
+.rk-admin .service-jobs .cancel-note {
+  display: block;
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.rk-admin .cancel-reason {
+  margin: 4px 0;
+  overflow-wrap: anywhere;
+}
 .rk-admin .service-jobs td .btn {
   margin-top: 6px;
 }
