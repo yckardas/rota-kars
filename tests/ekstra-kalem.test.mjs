@@ -898,3 +898,108 @@ test("KVKK: silmede ek hizmet adları anonimleşir, tür ve tutar kalır; dökü
   });
   assert.equal("extras" in bare, false, "ekstrasız kayda alan eklenmez");
 });
+
+// ---- Ekstralar ve tura ekli transfer operasyon listelerinde ----
+test("ekstra kendi gününde operasyon listelerinde; tarihsizse tur gününde, iptalde düşer", async (t) => {
+  const { call, book, input, store } = await fixture(t),
+    r = await book([1, 2], { pay: 60000, confirm: true });
+  await call(ex(r), {
+    extra: input({
+      type: "private_transfer",
+      label: "Havalimanı → otel",
+      date: "2026-10-24",
+    }),
+    notify: false,
+  });
+  await call(ex(r), {
+    extra: input({ type: "other", label: "Fotoğraf çekimi" }),
+    notify: false,
+  });
+
+  const day = (await call("/admin/reports?date=2026-10-24")).json;
+  assert.equal(day.services.length, 1);
+  const [row] = day.services;
+  assert.equal(row.kind, "extra");
+  assert.equal(row.type, "Özel transfer");
+  assert.equal(row.title, "Havalimanı → otel");
+  assert.equal(row.date, "2026-10-24");
+  assert.equal(row.time, "");
+  assert.equal(row.pax, 2);
+  assert.equal(row.name, "Ayşe Yılmaz");
+  assert.equal(row.phone, "05551112233");
+  assert.equal(row.reference, r.reference);
+  assert.match(row.route, /Tura ek · .+ · 25\.10\.2026/);
+  // Rezervasyonun kalan borcu ekstranın borcu gibi görünmesin.
+  assert.ok(!("balanceDue" in row));
+
+  const plan = (await call("/admin/services?from=2026-10-17&to=2026-10-31"))
+    .json;
+  assert.deepEqual(
+    plan.map((x) => [x.date, x.title]),
+    [
+      ["2026-10-24", "Havalimanı → otel"],
+      ["2026-10-25", "Fotoğraf çekimi"],
+    ],
+  );
+  assert.equal(new Set(plan.map((x) => x.id)).size, 2);
+  assert.deepEqual(
+    (await call("/admin/services?from=2026-10-26&to=2026-10-31")).json,
+    [],
+  );
+
+  await store.workflow.cancel(r.reference);
+  assert.deepEqual(
+    (await call("/admin/services?from=2026-10-17&to=2026-10-31")).json,
+    [],
+  );
+});
+
+test("turla birlikte sitede alınan transfer 'Online transfer' olarak tur gününde görünür", async (t) => {
+  const { call, d, store } = await fixture(t),
+    h = await store.hold(d.id, [3, 4]),
+    r = await store.reserve({
+      holdToken: h.token,
+      name: "Fatma Demir",
+      email: "fatma@example.com",
+      phone: "05552223344",
+      passengers: ["Fatma Demir", "Ali Demir"],
+      paymentMode: "deposit",
+      transfer: {
+        point: "airport",
+        destination: "kars",
+        direction: "arrival",
+        info: "TK2734 14:30",
+      },
+    });
+  const rows = (await call("/admin/services?from=2026-10-17&to=2026-10-31"))
+    .json;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].kind, "tour_transfer");
+  assert.equal(rows[0].type, "Online transfer");
+  assert.equal(rows[0].date, "2026-10-25");
+  assert.equal(rows[0].name, "Fatma Demir");
+  assert.equal(rows[0].phone, "05552223344");
+  assert.equal(rows[0].reference, r.reference);
+  assert.match(rows[0].title, /geliş/);
+  assert.match(
+    rows[0].route,
+    /Kars Harakani Havalimanı → Kars merkez konaklama yeri · TK2734 14:30/,
+  );
+});
+
+test("seferin yolcu listesi ekstraları tarihiyle, tutarsız yazar", async (t) => {
+  const { call, book, input, d } = await fixture(t),
+    r = await book([1, 2]);
+  await call(ex(r), {
+    extra: input({
+      type: "private_transfer",
+      label: "Havalimanı → otel",
+      date: "2026-10-24",
+    }),
+    notify: false,
+  });
+  const list = (await call(`/admin/departures/${d.id}/passengers`)).json;
+  assert.deepEqual(list.bookings[0].extras, [
+    "Özel transfer — Havalimanı → otel · 24.10.2026",
+  ]);
+});

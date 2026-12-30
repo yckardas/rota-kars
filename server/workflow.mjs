@@ -35,7 +35,7 @@ import { openInvoiceInfo } from "./invoice-info.mjs";
 import { buildFinance, tourRows } from "./finance.mjs";
 import { childrenDetail, tripInfoLines } from "./trip-info.mjs";
 import { choiceOf, priceParty } from "./stay.mjs";
-import { extraInputSchema, extraLine, extrasAmount, extrasOf, tourBase } from "./extras.mjs";
+import { EXTRA_TYPES, extraInputSchema, extraLine, extraOpsLine, extrasAmount, extrasOf, tourBase } from "./extras.mjs";
 import {
   assertNonNegative,
   depositAfter,
@@ -1811,8 +1811,14 @@ export async function createWorkflow(
     // için satır satır: tarih aralığına (iki uç dahil) giren her hizmet. Online transferde her
     // bacak (geliş / dönüş) kendi gününde ayrı satırdır; birden çok güne yayılan özel iş (ör.
     // kiralık araç) başlangıcından bitişine her güne düşer. İptal ve süresi dolmuş kayıt yazılmaz.
+    // Tur rezervasyonuna eklenen ekstralar kendi gününde (tarihi yoksa tur gününde), turla
+    // birlikte alınan transfer tur gününde yazılır; ikisinin de saati kayıtta yoktur (time: "").
     async services({ from, to }) {
       const live = { $in: ["pending_agency", "confirmed", "completed", "no_show"] },
+        inRange = (date) => date >= from && date <= to,
+        tourDays = (
+          await db.find("departures", { date: { $gte: from, $lte: to } }, { projection: { id: 1 } })
+        ).map((d) => d.id),
         found = await db.find(
           "reservations",
           {
@@ -1826,6 +1832,12 @@ export async function createWorkflow(
               {
                 kind: "transfer",
                 "transfer_booking.legs": { $elemMatch: { date: { $gte: from, $lte: to } } },
+              },
+              { kind: null, extras: { $elemMatch: { date: { $gte: from, $lte: to } } } },
+              {
+                kind: null,
+                departure_id: { $in: tourDays },
+                $or: [{ "extras.0": { $exists: true } }, { transfer: { $ne: null } }],
               },
             ],
           },
@@ -1860,6 +1872,56 @@ export async function createWorkflow(
             // Ekip bildirimi: işten kaç gün önce (0 = yok). Online transferde genel ayar geçerli.
             reminderDays: job.reminderDays ?? DEFAULT_REMINDER_DAYS,
           });
+          continue;
+        }
+        if (!r.kind) {
+          const { balanceDue: _balance, ...person } = base,
+            // Kalan borç ve biniş turun kendisine aittir; ekstranınmış gibi yazılmaz.
+            row = {
+              ...person,
+              pax: r.seats.length,
+              checkedIn: false,
+              time: "",
+              endDate: null,
+              endTime: null,
+              vehicle: "",
+              reminderDays: null,
+            },
+            tourText = `Tura ek · ${tourName(r)} · ${r.date.split("-").reverse().join(".")}`;
+          extrasOf(r).forEach((e, i) => {
+            const date = e.date || r.date;
+            if (!inRange(date)) return;
+            rows.push({
+              ...row,
+              id: `${r.reference}:extra:${e.id || i}`,
+              kind: "extra",
+              type: EXTRA_TYPES[e.type] || e.type,
+              title: e.label,
+              date,
+              route: tourText,
+            });
+          });
+          if (r.transfer && inRange(r.date)) {
+            const x = r.transfer,
+              place = x.destinationLabel || "Konaklama yeri",
+              [way, route] =
+                x.direction === "arrival"
+                  ? ["geliş", `${x.pointLabel} → ${place}`]
+                  : x.direction === "departure"
+                    ? ["dönüş", `${place} → ${x.pointLabel}`]
+                    : ["gidiş-dönüş", `${x.pointLabel} ⇄ ${place}`];
+            rows.push({
+              ...row,
+              id: `${r.reference}:transfer`,
+              kind: "tour_transfer",
+              type: "Online transfer",
+              title: `turla birlikte · ${way}`,
+              date: r.date,
+              route: [route, x.info, r.pickup_address && `alınış: ${r.pickup_address}`, tourText]
+                .filter(Boolean)
+                .join(" · "),
+            });
+          }
           continue;
         }
         const b = r.transfer_booking || {};
@@ -2071,6 +2133,8 @@ export async function createWorkflow(
           notes: r.notes || "",
           // Rehberin telefonunda: karşılanacak misafirler (havalimanı/otogar/gar).
           transfer: r.transfer ? transferLine(r.transfer) : "",
+          // Tura sonradan eklenen hizmetler, günüyle (tutarsız).
+          extras: extrasOf(r).map(extraOpsLine),
           // Operasyon: sizi nereden alalım, çocuk koltuğu ve müşterinin notu.
           pickupAddress: r.pickup_address || "",
           children: childrenDetail(r.children),
@@ -2260,7 +2324,7 @@ export async function createWorkflow(
                 r.reference,
                 STATUS[r.status] || r.status,
                 i === 0
-                  ? [r.transfer ? transferLine(r.transfer) : "", childrenDetail(r.children) || "", r.customer_note || ""]
+                  ? [r.transfer ? transferLine(r.transfer) : "", ...extrasOf(r).map(extraOpsLine), childrenDetail(r.children) || "", r.customer_note || ""]
                       .filter(Boolean)
                       .join(" · ")
                   : "",

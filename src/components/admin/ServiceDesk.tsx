@@ -20,7 +20,7 @@ const PERIODS = [
   ["past", "Geçmiş"],
   ["external", "Dış transferler"],
 ] as const;
-const TYPES = ["Özel transfer", "Kiralık araç", "Diğer", "Online transfer"];
+const TYPES = ["Özel transfer", "Kiralık araç", "Konaklama", "Diğer", "Online transfer"];
 
 // Seferi olmayan işlerin kendi bölümü: panelden açılan özel işler (özel transfer, kiralık araç,
 // diğer) ve sitedeki online transferler tek listede. Yeni özel iş buradan açılır; satır
@@ -87,8 +87,9 @@ export function ServiceDesk({
   return (
     <>
       <p className="muted">
-        Panelden açılan özel transfer, kiralık araç ve diğer işler ile sitedeki online transferler. Satıra dokununca
-        rezervasyon açılır; tahsilat, onay ve düzenleme oradan yapılır.
+        Panelden açılan özel transfer, kiralık araç ve diğer işler, sitedeki online transferler ve tur
+        rezervasyonlarına eklenen ekstralar. Referansa dokununca rezervasyon açılır; tahsilat, onay ve düzenleme oradan
+        yapılır.
       </p>
       <div className="desk-toolbar">
         <button className="btn" onClick={() => setCreating(true)}>

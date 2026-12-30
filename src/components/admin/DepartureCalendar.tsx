@@ -131,7 +131,7 @@ export function DepartureCalendar({
                 >
                   <span className="chip-line">
                     <CarFront size={12} aria-hidden="true" className="service-icon" />
-                    <strong>{j.date === date ? j.time : "…"}</strong> <span className="chip-name">{j.type}</span>
+                    {(j.time || j.date !== date) && <strong>{j.date === date ? j.time : "…"}</strong>} <span className="chip-name">{j.type}</span>
                     {j.status === "pending_agency" && <span className="chip-vehicle chip-pending">Onaysız</span>}
                   </span>
                   <span className="chip-service">
@@ -158,7 +158,7 @@ export function DepartureCalendar({
         </li>
         {services.length > 0 && (
           <li>
-            <CarFront size={12} aria-hidden="true" /> özel transfer, kiralık araç ve online transfer; dokununca rezervasyon açılır
+            <CarFront size={12} aria-hidden="true" /> özel transfer, kiralık araç, online transfer ve tura eklenen ekstralar; dokununca rezervasyon açılır
           </li>
         )}
         <li>Soluk günler geçmiş tarihtir.</li>

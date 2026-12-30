@@ -1630,7 +1630,10 @@ function BookingControls({
                 {r.extras!.map((x, i) => (
                   <li key={x.id || i}>
                     <span>Ek hizmet</span> {x.label} · {currency(x.amount)}
-                    <small>{x.nonRefundable ? "İade edilmez" : "İade edilebilir"}</small>
+                    <small>
+                      {x.date ? dateLabel(x.date) + " · " : ""}
+                      {x.nonRefundable ? "İade edilmez" : "İade edilebilir"}
+                    </small>
                   </li>
                 ))}
               </ul>
