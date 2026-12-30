@@ -7,6 +7,9 @@
 // bunların saati kayıtta olmadığından bildirim gününden önce saat 09:00'da gider (tarihsiz
 // ekstra ve turla alınan transfer: tur günü).
 //
+// Buna ek olarak iş günü sabahı 07:00'de ikinci bir hatırlatma gider; 08:00'den erken başlayan
+// işte sabah geç kalacağı için önceki akşam 20:00'de. Süre 0 (bildirim yok) ise o da gitmez.
+//
 // Bildirim zamanı gelince (başlangıç − gün) iş başlayana kadar bir kez gider; tarih, saat ya da
 // süre değişirse yeni değer için yeniden gider (push_log anahtarı bunları içerir). Hatırlatma
 // anı kayıt açılmadan önce geçmişse (ör. iki gün sonraki işe 3 günlük hatırlatma) gönderilmez:
@@ -26,6 +29,12 @@ const SETTINGS_ID = "service_reminders";
 const DAY = 86400000;
 // Saati olmayan (tura ek) işlerin bildirim saati.
 const ADDON_TIME = "09:00";
+// İş günü hatırlatması: sabah saati, bu saatten erken başlayan işte önceki akşam.
+const MORNING_TIME = "07:00";
+const EARLY_BEFORE = "08:00";
+const EVENING_TIME = "20:00";
+// Saati olmayan işin sabah hatırlatması en geç bu saate kadar gider (sunucu gecikirse).
+const ADDON_UNTIL = "18:00";
 const LIVE = ["pending_agency", "confirmed"];
 // En uzun seçenek kadar ileriye bakılır.
 const HORIZON = Math.max(...REMINDER_DAY_OPTIONS);
@@ -55,9 +64,30 @@ export function createServiceReminders(db, { clock, push, localDate }) {
     }
     return true;
   };
-  // Hatırlatma zamanı geldi mi: başlangıç − gün ≤ şimdi < başlangıç ve o an kayıttan sonra.
-  const due = (now, start, days, createdAt) =>
-    days > 0 && Number.isFinite(start) && start > now && start - days * DAY <= now && start - days * DAY >= (createdAt || 0);
+  // Hatırlatma zamanı geldi mi: an ≤ şimdi < bitiş ve o an kayıttan sonra.
+  const due = (now, at, until, createdAt) =>
+    Number.isFinite(at) && at <= now && now < until && at >= (createdAt || 0);
+  // Bir işin iki hatırlatması: gününden önce (seçilen süre) ve iş günü sabahı. time yoksa
+  // (tura ek işler) saat yazılmaz. Gönderilen bildirim sayısını döner.
+  const remind = async (now, { key, date, time = "", days, createdAt, type, body, reference }) => {
+    if (!date || !(days > 0)) return 0;
+    const start = startAt(date, time || ADDON_TIME),
+      early = Boolean(time) && time < EARLY_BEFORE,
+      dayAt = early ? startAt(date, EVENING_TIME) - DAY : startAt(date, MORNING_TIME),
+      message = (when) => ({
+        title: `${when}: ${type} · ${trDate(date)}${time ? " " + time : ""}`.slice(0, 110),
+        body: body.filter(Boolean).join(" · ").slice(0, 240),
+        url: "/yonetim?sekme=reservations&ref=" + reference,
+      });
+    let sent = 0;
+    if (due(now, start - days * DAY, start, createdAt) && (await send(`${key}:${days}`, message(whenText(days))))) sent++;
+    if (
+      due(now, dayAt, time ? start : startAt(date, ADDON_UNTIL), createdAt) &&
+      (await send(`${key}:day`, message(early ? "Yarın" : "Bugün")))
+    )
+      sent++;
+    return sent;
+  };
 
   return {
     settings,
@@ -80,28 +110,23 @@ export function createServiceReminders(db, { clock, push, localDate }) {
         service_date: { $gte: from, $lte: to },
       });
       for (const r of customs) {
-        const job = r.custom_job || {},
-          days = job.reminderDays ?? DEFAULT_REMINDER_DAYS,
-          start = startAt(r.service_date, r.service_time);
-        if (!due(now, start, days, r.created_at)) continue;
-        const type = CUSTOM_JOB_TYPES[job.type] || "Özel iş";
-        if (
-          await send(`service_reminder:${r.reference}:${r.service_date}:${r.service_time}:${days}`, {
-            title: `${whenText(days)}: ${type} · ${trDate(r.service_date)} ${r.service_time}`.slice(0, 110),
-            body: [
-              job.title,
-              job.destination ? `${job.pickup} → ${job.destination}` : job.pickup,
-              `${r.pax} kişi${job.vehicle ? " · " + job.vehicle : ""}`,
-              r.name,
-              r.status === "pending_agency" ? "Onay bekliyor" : "",
-            ]
-              .filter(Boolean)
-              .join(" · ")
-              .slice(0, 240),
-            url: "/yonetim?sekme=reservations&ref=" + r.reference,
-          })
-        )
-          sent++;
+        const job = r.custom_job || {};
+        sent += await remind(now, {
+          key: `service_reminder:${r.reference}:${r.service_date}:${r.service_time}`,
+          date: r.service_date,
+          time: r.service_time,
+          days: job.reminderDays ?? DEFAULT_REMINDER_DAYS,
+          createdAt: r.created_at,
+          type: CUSTOM_JOB_TYPES[job.type] || "Özel iş",
+          body: [
+            job.title,
+            job.destination ? `${job.pickup} → ${job.destination}` : job.pickup,
+            `${r.pax} kişi${job.vehicle ? " · " + job.vehicle : ""}`,
+            r.name,
+            r.status === "pending_agency" && "Onay bekliyor",
+          ],
+          reference: r.reference,
+        });
       }
       if (transferDays > 0) {
         const transfers = await db.find("reservations", {
@@ -112,21 +137,23 @@ export function createServiceReminders(db, { clock, push, localDate }) {
         for (const r of transfers) {
           const b = r.transfer_booking || {};
           for (const l of b.legs || []) {
-            const start = startAt(l.date, l.time);
-            if (!due(now, start, transferDays, r.created_at)) continue;
-            const point = pointLabel(b.point),
-              route = l.type === "arrival" ? `${point} → ${b.address}` : `${b.address} → ${point}`;
-            if (
-              await send(`service_reminder:${r.reference}:${l.type}:${l.date}:${l.time}:${transferDays}`, {
-                title: `${whenText(transferDays)}: Online transfer (${l.type === "arrival" ? "geliş" : "dönüş"}) · ${trDate(l.date)} ${l.time}`.slice(0, 110),
-                body: [route, l.flight && `uçuş/sefer ${l.flight}`, `${r.pax} kişi`, r.name, r.status === "pending_agency" ? "Ödeme bekliyor" : ""]
-                  .filter(Boolean)
-                  .join(" · ")
-                  .slice(0, 240),
-                url: "/yonetim?sekme=reservations&ref=" + r.reference,
-              })
-            )
-              sent++;
+            const point = pointLabel(b.point);
+            sent += await remind(now, {
+              key: `service_reminder:${r.reference}:${l.type}:${l.date}:${l.time}`,
+              date: l.date,
+              time: l.time,
+              days: transferDays,
+              createdAt: r.created_at,
+              type: `Online transfer (${l.type === "arrival" ? "geliş" : "dönüş"})`,
+              body: [
+                l.type === "arrival" ? `${point} → ${b.address}` : `${b.address} → ${point}`,
+                l.flight && `uçuş/sefer ${l.flight}`,
+                `${r.pax} kişi`,
+                r.name,
+                r.status === "pending_agency" && "Ödeme bekliyor",
+              ],
+              reference: r.reference,
+            });
           }
         }
         // Tura ekler: ekstralar kendi gününde (yoksa tur gününde), turla alınan transfer tur gününde.
@@ -163,20 +190,16 @@ export function createServiceReminders(db, { clock, push, localDate }) {
               date: tourDate,
               createdAt: r.created_at,
             });
-          for (const x of items) {
-            if (!x.date || !due(now, startAt(x.date, ADDON_TIME), transferDays, x.createdAt)) continue;
-            if (
-              await send(`service_reminder:${r.reference}:${x.key}:${x.date}:${transferDays}`, {
-                title: `${whenText(transferDays)}: ${x.type} · ${trDate(x.date)}`.slice(0, 110),
-                body: [x.text, `${r.seats.length} kişi`, r.name, r.status === "pending_agency" ? "Onay bekliyor" : ""]
-                  .filter(Boolean)
-                  .join(" · ")
-                  .slice(0, 240),
-                url: "/yonetim?sekme=reservations&ref=" + r.reference,
-              })
-            )
-              sent++;
-          }
+          for (const x of items)
+            sent += await remind(now, {
+              key: `service_reminder:${r.reference}:${x.key}:${x.date}`,
+              date: x.date,
+              days: transferDays,
+              createdAt: x.createdAt,
+              type: x.type,
+              body: [x.text, `${r.seats.length} kişi`, r.name, r.status === "pending_agency" && "Onay bekliyor"],
+              reference: r.reference,
+            });
         }
       }
       return sent;

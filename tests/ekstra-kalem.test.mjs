@@ -1081,6 +1081,20 @@ test("ekip bildirimi: ekstra ve turla alınan transfer gününden önce 09:00'da
     rest[1].body,
     /Kars Harakani Havalimanı → Kars merkez konaklama yeri · TK2734 14:30 · 1 kişi · Fatma Demir/,
   );
+
+  // İş günü sabahı 07:00: önce 24 Ekim'deki transfer, ertesi gün tur günündekiler.
+  tick(21 * HOUR); // 24 Ekim 06:00
+  assert.equal(await store.serviceReminders.run(), 0);
+  tick(HOUR);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.equal(
+    sent.at(-1).title,
+    "Bugün: Özel transfer (tura ek) · 24.10.2026",
+  );
+  tick(24 * HOUR);
+  assert.equal(await store.serviceReminders.run(), 2);
+  assert.ok(sent.slice(-2).every((m) => m.title.startsWith("Bugün: ")));
+  assert.equal(await store.serviceReminders.run(), 0);
   assert.ok(!sent.some((m) => /İptal edilen/.test(m.body)));
 });
 

@@ -483,7 +483,7 @@ export function CustomJobDialog({
                 </option>
               ))}
             </select>
-            <small className="muted">Yönetim uygulamasına, işin saatinden bu kadar önce.</small>
+            <small className="muted">Yönetim uygulamasına, işin saatinden bu kadar önce ve iş günü sabahı.</small>
           </label>
         </div>
         <label className="field">

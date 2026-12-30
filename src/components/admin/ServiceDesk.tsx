@@ -77,7 +77,7 @@ export function ServiceDesk({
     try {
       const s = await post<{ transferDays: number }>("/admin/service-reminders", { transferDays: days });
       setTransferDays(s.transferDays);
-      feedback.ok(days ? `Online transfer ve tura eklenen ekstralarda ekibe ${reminderLabel(days)} bildirim gider.` : "Online transfer ve ekstralarda ekip bildirimi kapatıldı.");
+      feedback.ok(days ? `Online transfer ve tura eklenen ekstralarda ekibe ${reminderLabel(days)} ve iş günü sabahı bildirim gider.` : "Online transfer ve ekstralarda ekip bildirimi kapatıldı.");
     } catch (e) {
       feedback.error(e);
     } finally {
@@ -159,7 +159,8 @@ export function ServiceDesk({
         <p className="muted">
           Yönetim uygulamasını telefonuna kuran Sahip ve Operasyon hesaplarına işten önce anlık bildirim gider. Özel
           işte süre iş formunda seçilir (varsayılan 3 gün önce). Tura eklenen ekstralarda ve turla alınan transferde
-          saat kayıtlı olmadığı için bildirim sabah 09:00'da gider.
+          saat kayıtlı olmadığı için bildirim sabah 09:00'da gider. Ayrıca iş günü sabahı 07:00'de bir kez daha
+          hatırlatılır; 08:00'den erken başlayan işte bu hatırlatma önceki akşam 20:00'de gider.
         </p>
         <label className="field">
           Online transfer ve ekstra bildirimi
