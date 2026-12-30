@@ -2,7 +2,10 @@
 // başlamadan belirli gün önce yönetim uygulamasına anlık bildirim (Sahip ve Operasyon; rehber
 // almaz, bkz. push.mjs). Süre özel işte işin kendisinde (custom_job.reminderDays, panel
 // formunda seçilir; varsayılan 3 gün, 0 = bildirim yok); müşterinin sitede açtığı online
-// transferde panelden tek genel ayardır (integration_settings "service_reminders").
+// transferde panelden tek genel ayardır (integration_settings "service_reminders"). Aynı genel
+// ayar tur rezervasyonuna eklenen ekstralar ve turla birlikte alınan transfer için de geçerlidir;
+// bunların saati kayıtta olmadığından bildirim gününden önce saat 09:00'da gider (tarihsiz
+// ekstra ve turla alınan transfer: tur günü).
 //
 // Bildirim zamanı gelince (başlangıç − gün) iş başlayana kadar bir kez gider; tarih, saat ya da
 // süre değişirse yeni değer için yeniden gider (push_log anahtarı bunları içerir). Hatırlatma
@@ -15,10 +18,14 @@ import {
   REMINDER_DAY_OPTIONS,
   reminderDaysSchema,
 } from "./custom-job.mjs";
+import { EXTRA_TYPES, extrasOf } from "./extras.mjs";
+import { transferRoute } from "./transfer.mjs";
 import { pointLabel } from "./transfer-booking.mjs";
 
 const SETTINGS_ID = "service_reminders";
 const DAY = 86400000;
+// Saati olmayan (tura ek) işlerin bildirim saati.
+const ADDON_TIME = "09:00";
 const LIVE = ["pending_agency", "confirmed"];
 // En uzun seçenek kadar ileriye bakılır.
 const HORIZON = Math.max(...REMINDER_DAY_OPTIONS);
@@ -113,6 +120,55 @@ export function createServiceReminders(db, { clock, push, localDate }) {
               await send(`service_reminder:${r.reference}:${l.type}:${l.date}:${l.time}:${transferDays}`, {
                 title: `${whenText(transferDays)}: Online transfer (${l.type === "arrival" ? "geliş" : "dönüş"}) · ${trDate(l.date)} ${l.time}`.slice(0, 110),
                 body: [route, l.flight && `uçuş/sefer ${l.flight}`, `${r.pax} kişi`, r.name, r.status === "pending_agency" ? "Ödeme bekliyor" : ""]
+                  .filter(Boolean)
+                  .join(" · ")
+                  .slice(0, 240),
+                url: "/yonetim?sekme=reservations&ref=" + r.reference,
+              })
+            )
+              sent++;
+          }
+        }
+        // Tura ekler: ekstralar kendi gününde (yoksa tur gününde), turla alınan transfer tur gününde.
+        const tourDates = new Map(
+            (
+              await db.find("departures", { date: { $gte: from, $lte: to } }, { projection: { id: 1, date: 1 } })
+            ).map((d) => [d.id, d.date]),
+          ),
+          tourBookings = await db.find("reservations", {
+            kind: null,
+            status: { $in: LIVE },
+            $or: [
+              { extras: { $elemMatch: { date: { $gte: from, $lte: to } } } },
+              {
+                departure_id: { $in: [...tourDates.keys()] },
+                $or: [{ "extras.0": { $exists: true } }, { transfer: { $ne: null } }],
+              },
+            ],
+          });
+        for (const r of tourBookings) {
+          const tourDate = tourDates.get(r.departure_id),
+            items = extrasOf(r).map((e, i) => ({
+              key: `extra:${e.id || i}`,
+              type: `${EXTRA_TYPES[e.type] || e.type} (tura ek)`,
+              text: e.label,
+              date: e.date || tourDate,
+              createdAt: e.created_at,
+            }));
+          if (r.transfer)
+            items.push({
+              key: "transfer",
+              type: "Online transfer (turla birlikte)",
+              text: [transferRoute(r.transfer).route, r.transfer.info].filter(Boolean).join(" · "),
+              date: tourDate,
+              createdAt: r.created_at,
+            });
+          for (const x of items) {
+            if (!x.date || !due(now, startAt(x.date, ADDON_TIME), transferDays, x.createdAt)) continue;
+            if (
+              await send(`service_reminder:${r.reference}:${x.key}:${x.date}:${transferDays}`, {
+                title: `${whenText(transferDays)}: ${x.type} · ${trDate(x.date)}`.slice(0, 110),
+                body: [x.text, `${r.seats.length} kişi`, r.name, r.status === "pending_agency" ? "Onay bekliyor" : ""]
                   .filter(Boolean)
                   .join(" · ")
                   .slice(0, 240),

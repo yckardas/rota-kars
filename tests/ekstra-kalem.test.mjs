@@ -159,8 +159,8 @@ const OWNER = {
   password: "sahip-parolasi-2026",
 };
 async function fixture(t) {
-  const now = Date.parse("2026-10-17T06:00:00Z"),
-    env = {
+  let now = Date.parse("2026-10-17T06:00:00Z");
+  const env = {
       ADMIN_PASSWORD: "ilk-kurulum-parolasi",
       SITE_URL: "https://rotakarsturizm.com",
       PAYMENT_PROVIDER: "test",
@@ -237,7 +237,8 @@ async function fixture(t) {
     (await store.db.find("notification_outbox", {})).filter(
       (m) => m.kind === kind,
     );
-  return { store, call, d, book, input, mails, base };
+  const tick = (ms) => (now += ms);
+  return { store, call, d, book, input, mails, base, tick };
 }
 const ex = (r) => `/admin/reservations/${r.reference}/extras`;
 
@@ -1002,4 +1003,93 @@ test("seferin yolcu listesi ekstraları tarihiyle, tutarsız yazar", async (t) =
   assert.deepEqual(list.bookings[0].extras, [
     "Özel transfer — Havalimanı → otel · 24.10.2026",
   ]);
+});
+
+test("ekip bildirimi: ekstra ve turla alınan transfer gününden önce 09:00'da bir kez", async (t) => {
+  // Saat 17 Ekim 09:00 (İstanbul); tur 25 Ekim, genel ayar 2 gün önce.
+  const { store, call, d, book, input, tick } = await fixture(t),
+    HOUR = 3600000,
+    sent = [];
+  store.push.notifyAdmins = async (m) => {
+    sent.push(m);
+    return { sent: 1 };
+  };
+  await call("/admin/service-reminders", { transferDays: 2 });
+  const r = await book([1, 2], { pay: 60000, confirm: true }),
+    cancelled = await book([5], { pay: 60000, confirm: true });
+  await call(ex(r), {
+    extra: input({
+      type: "private_transfer",
+      label: "Havalimanı → otel",
+      date: "2026-10-24",
+    }),
+    notify: false,
+  });
+  // Tarihsiz ekstra: tur günü.
+  await call(ex(r), {
+    extra: input({ type: "other", label: "Fotoğraf çekimi" }),
+    notify: false,
+  });
+  await call(ex(cancelled), {
+    extra: input({ label: "İptal edilen", date: "2026-10-24" }),
+    notify: false,
+  });
+  await store.workflow.cancel(cancelled.reference);
+  const h = await store.hold(d.id, [3]),
+    online = await store.reserve({
+      holdToken: h.token,
+      name: "Fatma Demir",
+      email: "fatma@example.com",
+      phone: "05552223344",
+      passengers: ["Fatma Demir"],
+      paymentMode: "deposit",
+      transfer: {
+        point: "airport",
+        destination: "kars",
+        direction: "arrival",
+        info: "TK2734 14:30",
+      },
+    });
+  await store.db.update(
+    "reservations",
+    { reference: online.reference },
+    { status: "confirmed", expires_at: null },
+  );
+  sent.length = 0;
+
+  tick(5 * 24 * HOUR - HOUR); // 22 Ekim 08:00
+  assert.equal(await store.serviceReminders.run(), 0);
+  tick(HOUR);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.equal(
+    sent[0].title,
+    "2 gün sonra: Özel transfer (tura ek) · 24.10.2026",
+  );
+  assert.match(sent[0].body, /^Havalimanı → otel · 2 kişi · Ayşe Yılmaz$/);
+  assert.match(sent[0].url, new RegExp(r.reference));
+  assert.equal(await store.serviceReminders.run(), 0, "ikinci kez gitmez");
+
+  tick(24 * HOUR); // 23 Ekim: tur günündekiler
+  assert.equal(await store.serviceReminders.run(), 2);
+  const rest = sent.slice(1).sort((a, b) => a.title.localeCompare(b.title));
+  assert.equal(rest[0].title, "2 gün sonra: Diğer (tura ek) · 25.10.2026");
+  assert.equal(
+    rest[1].title,
+    "2 gün sonra: Online transfer (turla birlikte) · 25.10.2026",
+  );
+  assert.match(
+    rest[1].body,
+    /Kars Harakani Havalimanı → Kars merkez konaklama yeri · TK2734 14:30 · 1 kişi · Fatma Demir/,
+  );
+  assert.ok(!sent.some((m) => /İptal edilen/.test(m.body)));
+});
+
+test("ekip bildirimi kapalıysa ekstralar için de gitmez", async (t) => {
+  const { store, call, book, input, tick } = await fixture(t);
+  store.push.notifyAdmins = async () => ({ sent: 1 });
+  await call("/admin/service-reminders", { transferDays: 0 });
+  const r = await book([1], { pay: 60000, confirm: true });
+  await call(ex(r), { extra: input({ date: "2026-10-24" }), notify: false });
+  tick(6 * 86400000);
+  assert.equal(await store.serviceReminders.run(), 0);
 });

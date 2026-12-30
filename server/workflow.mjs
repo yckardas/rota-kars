@@ -1,4 +1,4 @@
-import { normalizeTransfer, priceTransfer, tierFor, transferLine } from "./transfer.mjs";
+import { normalizeTransfer, priceTransfer, tierFor, transferLine, transferRoute } from "./transfer.mjs";
 import { randomBytes, randomUUID } from "node:crypto";
 import { AppError } from "./store.mjs";
 import { fromJson } from "./database.mjs";
@@ -1903,13 +1903,7 @@ export async function createWorkflow(
           });
           if (r.transfer && inRange(r.date)) {
             const x = r.transfer,
-              place = x.destinationLabel || "Konaklama yeri",
-              [way, route] =
-                x.direction === "arrival"
-                  ? ["geliş", `${x.pointLabel} → ${place}`]
-                  : x.direction === "departure"
-                    ? ["dönüş", `${place} → ${x.pointLabel}`]
-                    : ["gidiş-dönüş", `${x.pointLabel} ⇄ ${place}`];
+              { way, route } = transferRoute(x);
             rows.push({
               ...row,
               id: `${r.reference}:transfer`,
