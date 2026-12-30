@@ -1549,8 +1549,11 @@ test("ekip bildirimi: özel işten seçilen gün kadar önce bir kez; geç açı
   assert.equal(await store.serviceReminders.run(), 0);
 
   // 1 günlük iş: başlangıçtan 24 saat önce (açılıştan 48 saat sonra).
+  // O gün 12:00'deki "Geç Açılan" işe yalnız iş günü sabahı bildirimi gider.
   tick(46 * HOUR);
-  assert.equal(await store.serviceReminders.run(), 0);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.match(sent.at(-1).title, /^Bugün: Özel transfer/);
+  assert.match(sent.at(-1).body, /Geç Açılan/);
   tick(HOUR);
   assert.equal(await store.serviceReminders.run(), 1);
   assert.match(sent.at(-1).title, /^Yarın: Özel transfer/);
@@ -1567,8 +1570,9 @@ test("ekip bildirimi: özel işten seçilen gün kadar önce bir kez; geç açı
   assert.equal(edited.status, 200, JSON.stringify(edited.json));
   assert.equal(edited.json.reservation.custom_job.reminderDays, 1);
   assert.equal(await store.serviceReminders.run(), 1);
-  assert.equal(sent.length, 3);
-  assert.ok(!sent.some((m) => /Geç Açılan|Bildirimsiz/.test(m.body)));
+  assert.equal(sent.length, 4);
+  assert.equal(sent.filter((m) => /Geç Açılan/.test(m.body)).length, 1);
+  assert.ok(!sent.some((m) => /Bildirimsiz/.test(m.body)));
 
   // Sefer planı satırı bildirim gününü taşır.
   const rows = (await call(`/admin/services?from=${at(now(), 0).date}&to=${at(now(), 30).date}`)).json;
@@ -1663,4 +1667,37 @@ test("dış transfer listesi: firma, ödeme işareti ve kalan; tutar artınca fa
   assert.equal((await pay(plain.reference, true)).status, 409);
   await call(`/admin/custom-jobs/${a.reference}`, { ...body, externalCost: 0 });
   assert.deepEqual(await list(), []);
+});
+
+test("ekip bildirimi: iş günü sabahı 07:00'de bir kez; 08:00'den erken işte önceki akşam 20:00'de", async (t) => {
+  // Başlangıç 27 Kasım 12:00 (İstanbul).
+  const { call, store, now, tick } = await fixture(t);
+  const sent = [];
+  store.push.notifyAdmins = async (m) => {
+    sent.push(m);
+    return { sent: 1 };
+  };
+  const on = (startDate, startTime, over) => create(call, job(now(), { startDate, startTime, ...over }));
+  await on("2026-11-28", "14:00", { name: "Öğlen İşi" });
+  await on("2026-11-29", "05:30", { name: "Erken İş" });
+  await on("2026-11-28", "15:00", { name: "Bildirimsiz", reminderDays: 0 });
+  await on("2026-11-27", "20:00", { name: "Bugün Açılan" });
+  assert.equal(await store.serviceReminders.run(), 0, "bugün açılan işe sabah bildirimi gitmez");
+
+  tick(18 * HOUR); // 28 Kasım 06:00
+  assert.equal(await store.serviceReminders.run(), 0);
+  tick(HOUR); // 07:00
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.equal(sent[0].title, "Bugün: Özel transfer · 28.11.2026 14:00");
+  assert.match(sent[0].body, /Öğlen İşi/);
+  assert.equal(await store.serviceReminders.run(), 0, "ikinci kez gitmez");
+
+  tick(12 * HOUR); // 19:00
+  assert.equal(await store.serviceReminders.run(), 0);
+  tick(HOUR); // 20:00
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.equal(sent[1].title, "Yarın: Özel transfer · 29.11.2026 05:30");
+  tick(11 * HOUR); // 29 Kasım 07:00: iş başladı
+  assert.equal(await store.serviceReminders.run(), 0);
+  assert.equal(sent.length, 2);
 });

@@ -773,8 +773,15 @@ test("ekip bildirimi: online transferin her bacağına genel ayardaki gün kadar
   assert.equal(await store.serviceReminders.run(), 1);
   assert.match(sent[0].title, /^Yarın: Online transfer \(geliş\)/);
   assert.match(sent[0].body, /Kars Harakani Havalimanı → Kars Otel, Faikbey Cad\. · uçuş\/sefer TK2734 · 3 kişi · Ayşe Yılmaz/);
-  tick(72 * HOUR);
+  // İş günü sabahı (geliş 12:00'de).
+  tick(20 * HOUR);
   assert.equal(await store.serviceReminders.run(), 1);
-  assert.match(sent[1].title, /^Yarın: Online transfer \(dönüş\)/);
+  assert.match(sent[1].title, /^Bugün: Online transfer \(geliş\)/);
+  tick(52 * HOUR);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.match(sent[2].title, /^Yarın: Online transfer \(dönüş\)/);
   assert.equal(await store.serviceReminders.run(), 0, "ikinci kez gitmez");
+  tick(20 * HOUR);
+  assert.equal(await store.serviceReminders.run(), 1);
+  assert.match(sent[3].title, /^Bugün: Online transfer \(dönüş\)/);
 });
