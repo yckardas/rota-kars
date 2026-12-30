@@ -15,9 +15,6 @@ export const serviceWhen = (j: ServiceJob, withDate: boolean) => {
   return end ? `${start} → ${end}` : start;
 };
 
-// Tura eklenen ekstra ya da turla alınan transfer: ekip bildirimi bu işlere gitmez.
-export const isTourAddon = (j: ServiceJob) => j.kind === "extra" || j.kind === "tour_transfer";
-
 // Seferi olmayan işler (özel transfer, kiralık araç, diğer, online transfer) ve tura ekler: günlük operasyon
 // ve sefer planında seferlerin altında ayrı tablo. onOpen verilirse referans rezervasyonu açar.
 export function ServiceJobs({
@@ -29,7 +26,7 @@ export function ServiceJobs({
 }: {
   jobs: ServiceJob[];
   withDate?: boolean;
-  // Özel işin ekip bildirimi zamanı (online transferde genel ayar yazılır).
+  // Özel işin ekip bildirimi zamanı (online transferde ve tura eklerde genel ayar yazılır).
   showReminder?: boolean;
   onOpen?: (reference: string) => void;
   title?: string;
@@ -57,7 +54,7 @@ export function ServiceJobs({
                   <strong>{j.type}</strong>
                   {j.title && ` · ${j.title}`}
                   <small>{serviceWhen(j, withDate)}</small>
-                  {showReminder && !isTourAddon(j) && (
+                  {showReminder && (
                     <small className="service-reminder">
                       Bildirim:{" "}
                       {j.reminderDays == null

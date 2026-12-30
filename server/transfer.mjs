@@ -122,6 +122,14 @@ export const transferLine = (t) =>
     ? `Transfer: ${t.pointLabel}${t.destinationLabel ? ` ↔ ${t.destinationLabel}` : ""} · ${t.directionLabel} · ${t.tierLabel}${t.info ? ` · ${t.info}` : ""}`
     : "";
 
+// Operasyon satırı ve ekip bildirimi: tura ekli transferin yönü ve güzergâhı.
+export function transferRoute(t) {
+  const place = t.destinationLabel || "Konaklama yeri";
+  if (t.direction === "arrival") return { way: "geliş", route: `${t.pointLabel} → ${place}` };
+  if (t.direction === "departure") return { way: "dönüş", route: `${place} → ${t.pointLabel}` };
+  return { way: "gidiş-dönüş", route: `${t.pointLabel} ⇄ ${place}` };
+}
+
 // Kasım 2026 (15 Kasım güncellemesi): acentenin verdiği tek yön transfer fiyatları (grup
 // başına toplam, üç noktada da aynı). Gidiş-dönüş tek yönün iki katı.
 //   Kars merkez konaklama:   1 kişi 400 · 2–3 kişi 1.000 · 4–6 kişi 1.800 · 7–15 kişi 2.500 TL
