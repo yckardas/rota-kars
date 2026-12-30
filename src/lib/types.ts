@@ -239,10 +239,12 @@ export type Departure = {
 export type ServiceJob = {
   id: string;
   reference: string;
-  kind: "custom" | "transfer";
+  // extra: tur rezervasyonuna eklenen hizmet; tour_transfer: sitede turla birlikte alınan transfer.
+  kind: "custom" | "transfer" | "extra" | "tour_transfer";
   type: string;
   title: string;
   date: string;
+  // Tura ek işlerde boş (saati kayıtta yok).
   time: string;
   endDate: string | null;
   endTime: string | null;

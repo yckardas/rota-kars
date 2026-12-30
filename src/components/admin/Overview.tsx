@@ -172,7 +172,7 @@ export function Overview({
           {todayRows.map(({ departure: d, job: j }) =>
             j ? (
               <li key={j.id} className="service-today">
-                {j.date === data.today ? <time>{j.time}</time> : <time className="ongoing">Sürüyor</time>}
+                {j.date === data.today ? <time>{j.time || "—"}</time> : <time className="ongoing">Sürüyor</time>}
                 <span>
                   <strong>
                     <CarFront size={15} aria-hidden="true" /> {j.type}

@@ -10,12 +10,15 @@ export const SERVICE_STATUS: Record<string, string> = {
 };
 // "21 Aralık 09:00 → 24 Aralık 18:00" ya da aynı günde "09:00 → 18:00".
 export const serviceWhen = (j: ServiceJob, withDate: boolean) => {
-  const start = (withDate ? dateLabel(j.date) + " · " : "") + j.time,
+  const start = (withDate ? dateLabel(j.date) + " · " : "") + (j.time || (j.kind === "tour_transfer" ? "tur günü" : "saat girilmedi")),
     end = j.endDate && j.endDate !== j.date ? `${dateLabel(j.endDate)}${j.endTime ? " " + j.endTime : ""}` : j.endTime || "";
   return end ? `${start} → ${end}` : start;
 };
 
-// Seferi olmayan işler (özel transfer, kiralık araç, diğer, online transfer): günlük operasyon
+// Tura eklenen ekstra ya da turla alınan transfer: ekip bildirimi bu işlere gitmez.
+export const isTourAddon = (j: ServiceJob) => j.kind === "extra" || j.kind === "tour_transfer";
+
+// Seferi olmayan işler (özel transfer, kiralık araç, diğer, online transfer) ve tura ekler: günlük operasyon
 // ve sefer planında seferlerin altında ayrı tablo. onOpen verilirse referans rezervasyonu açar.
 export function ServiceJobs({
   jobs,
@@ -54,7 +57,7 @@ export function ServiceJobs({
                   <strong>{j.type}</strong>
                   {j.title && ` · ${j.title}`}
                   <small>{serviceWhen(j, withDate)}</small>
-                  {showReminder && (
+                  {showReminder && !isTourAddon(j) && (
                     <small className="service-reminder">
                       Bildirim:{" "}
                       {j.reminderDays == null

@@ -404,6 +404,8 @@ type PassengerData = {
     passengerDetails?: { nationality: string; idNumber: string; gender: "K" | "E" }[];
     notes: string;
     transfer?: string;
+    // Tura sonradan eklenen hizmetler (ör. havalimanı transferi), günüyle.
+    extras?: string[];
     // Müşterinin yazdığı alınış yeri, çocuk bilgisi ve not (boş olabilir).
     pickupAddress?: string;
     children?: string;
@@ -447,6 +449,7 @@ function printManifest(data: PassengerData) {
               ? [
                   b.notes,
                   b.transfer,
+                  ...(b.extras || []),
                   b.children && "Çocuk: " + b.children,
                   b.customerNote && "Müşteri notu: " + b.customerNote,
                 ]
@@ -624,6 +627,11 @@ export function PassengerList({ departureId, onClose }: { departureId: string; o
                 )}
                 {b.notes && <p className="passenger-notes">Not: {b.notes}</p>}
                 {b.transfer && <p className="passenger-notes">{b.transfer}</p>}
+                {b.extras?.map((x, i) => (
+                  <p key={i} className="passenger-notes">
+                    Ekstra: {x}
+                  </p>
+                ))}
                 {b.children && (
                   <p className="passenger-notes">Çocuk: {b.children}</p>
                 )}

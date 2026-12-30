@@ -76,6 +76,10 @@ export function extraLine(e, lang = "tr", { price = true } = {}) {
     : `${name} — ${e.label}${note}`;
 }
 
+// Operasyon satırı (yolcu listesi, Excel): tür, açıklama ve varsa günü; tutar yazılmaz.
+export const extraOpsLine = (e) =>
+  `${EXTRA_TYPES[e.type] || e.type} — ${e.label}${e.date ? ` · ${e.date.split("-").reverse().join(".")}` : ""}`;
+
 // Müşteriye dönen kalem: kimin eklediği ve iç kimlik çıkarılır.
 export const customerExtra = (e) => ({
   type: e.type,
